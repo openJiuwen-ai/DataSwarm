@@ -63,17 +63,19 @@
 
 ## 架构总览
 
-```
-┌─────────────────────────────────────────────────────┐
-│  DataSwarm 工作台（Web）  CLI（dwcli）               │
-├─────────────────────────────────────────────────────┤
-│  DataSwarm 能力域（本仓库）                          │
-│  数据接入（datasource/元数据/知识派生）                │
-│  数据分析（dw-analysis 链路/指标 metric-v2/术语/语义）  │
-├─────────────────────────────────────────────────────┤
-│  JiuwenSwarm 基座（多智能体协作 / 渠道 / 工具 / 记忆）│
-└─────────────────────────────────────────────────────┘
-```
+![整体架构图](docs/assets/images/architecture.png)
+
+DataSwarm 主要基于 openJiuwen JiuwenSwarm 基座构建，可对接不同大模型及企业数据设施。系统主要由以下部分组成：
+
+**DataSwarm 架构**
+
+- **应用层**：提供用户工作台（会话、上传、产物管理）与管理控制台（空间、资源、知识、审核、策略）两类入口
+- **接入层**：统一提供渠道、账号、鉴权、路由等接入能力
+- **数据与知识服务**：提供知识接入、存储、加工、检索、管理等知识全生命周期能力
+- **智能协作运行时**：提供数据开发、分析、治理、运维、科学等数据能力，以及上下文、轨迹、SubAgent、语义编译等内核扩展，并内嵌输入防护、工具准入、执行授权、沙箱、审计等安全防护
+- **JiuwenSwarm 执行底座**：提供 Harness / Swarm / RSI 引擎与 Agent Memory 等执行基础
+- **集成适配层**：通过 MCP、OpenLineage 等开放协议提供元数据查询与数据访问能力
+- **企业基础设施**：接入企业既有的湖仓计算、调度与治理设施
 
 技术栈：Python ≥ 3.11 · FastAPI · React + TypeScript + Vite · sqlglot · SQLite / MySQL 双方言元数据库。
 
@@ -96,6 +98,8 @@ python scripts/dataswarm/assemble_build.py     # 还原：clone 基座 tag + app
 贡献与验证流程详见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
 ## 快速开始
+
+![快速使用指南](docs/assets/images/quick-start-guide.gif)
 
 > 使用已发布 whl 包安装？见 [docs/zh/DataSwarmWHL安装指南.md](./docs/zh/DataSwarmWHL安装指南.md)。
 
@@ -211,6 +215,23 @@ cd build
 还原项目（clone 基座 tag + apply patch）→ 在还原出的项目里改码验证 → 以补丁形式提交贡献
 （issue 说明动机与验证，详见 [CONTRIBUTING.md](./CONTRIBUTING.md)）。提交信息使用中文
 Conventional Commits。
+
+欢迎一切形式的贡献：报告问题、提出功能建议、改进文档、提交代码、分享使用经验。
+
+### 贡献规范
+
+- 单个补丁聚焦一处逻辑变更，保持小而精，便于评审与合入
+- 纯文档类改动（README、示例、docstring 等）同样受欢迎，评审周期通常更短
+- 涉及代码的改动须同步新增或更新对应测试，并在提交前确认本地测试通过
+- 遵循仓库既有代码风格，提交前请运行仓库提供的格式化工具（如 `ruff`）
+- 严禁提交密钥、凭证及其他个人敏感信息
+
+## 社区
+
+- 项目主页：https://gitcode.com/openJiuwen/DataSwarm
+- 官方网站：https://www.openjiuwen.com
+- 联系邮箱：[dataswarm_email](mailto:dataswarm@jyaidgrjt.wecom.work)
+- 问题反馈：[Issues](https://gitcode.com/openJiuwen/DataSwarm/issues)
 
 ## 致谢
 
