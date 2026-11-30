@@ -64,19 +64,19 @@ From natural language straight to trustworthy analytical conclusions, audited en
 
 ## Architecture Overview
 
-```
-┌─────────────────────────────────────────────────────┐
-│  DataSwarm Workbench (Web)       CLI (dwcli)        │
-├─────────────────────────────────────────────────────┤
-│  DataSwarm Capability Domain (this repository)      │
-│  Data Onboarding (datasource/metadata/knowledge)    │
-│  Data Analysis (dw-analysis chain/metric-v2/        │
-│  glossary/semantic)                                 │
-├─────────────────────────────────────────────────────┤
-│  JiuwenSwarm Foundation (multi-agent collaboration/ │
-│  channels/tools/memory)                             │
-└─────────────────────────────────────────────────────┘
-```
+![Architecture Overview](docs/assets/images/architecture_en.png)
+
+DataSwarm is built primarily on the openJiuwen JiuwenSwarm foundation and can connect to different LLMs and enterprise data infrastructure. The system consists of the following components:
+
+**DataSwarm Architecture**
+
+- **Application layer**: two entry points — the user workbench (sessions, uploads, artifact management) and the admin console (workspaces, resources, knowledge, review, and policies)
+- **Access layer**: unified channel, account, authentication, and routing capabilities
+- **Data & Knowledge Services**: full knowledge lifecycle — ingestion, storage, processing, retrieval, and management
+- **Intelligent Collaboration Runtime**: data capabilities (development, analysis, governance, operations, data science), kernel extensions (context, traces, sub-agents, semantic compilation), and built-in safeguards (input protection, tool admission, execution authorization, sandboxing, auditing)
+- **JiuwenSwarm execution foundation**: Harness / Swarm / RSI engines and Agent Memory
+- **Integration layer**: metadata query and data access via open protocols such as MCP and OpenLineage
+- **Enterprise infrastructure**: integrates with the enterprise's existing lakehouse computing, scheduling, and governance facilities
 
 Tech stack: Python ≥ 3.11 · FastAPI · React + TypeScript + Vite · sqlglot · SQLite / MySQL dual-dialect metadata database.
 
@@ -101,6 +101,8 @@ python scripts/dataswarm/assemble_build.py     # restore: clone base tag + apply
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for the contribution and verification flow.
 
 ## Quick Start
+
+![Quick-start guide](docs/assets/images/quick-start-guide.gif)
 
 > Installing from a released whl package instead? See [docs/en/DataSwarmInstallGuideWHL.md](./docs/en/DataSwarmInstallGuideWHL.md).
 
@@ -220,9 +222,27 @@ See [TESTING.md](./TESTING.md) for details.
 ## Contributing
 
 Restore the project (clone the base tag + apply patch) → code and verify on the
-restored project → submit contributions as patches (see
-[CONTRIBUTING.md](./CONTRIBUTING.md) for the flow). Commit messages follow
-Conventional Commits, written in Chinese.
+restored project → submit contributions as patches (state motivation and
+verification in the issue; see [CONTRIBUTING.md](./CONTRIBUTING.md) for the
+flow). Commit messages follow Conventional Commits, written in Chinese.
+
+All forms of contribution are welcome: reporting issues, suggesting features,
+improving documentation, submitting code, and sharing experience.
+
+### Contribution Guidelines
+
+- Keep each patch focused on a single logical change — small and precise, easy to review and merge
+- Docs-only changes (README, examples, docstrings, etc.) are equally welcome and usually reviewed faster
+- Code changes must come with new or updated tests, and local tests must pass before submitting
+- Follow the existing code style of the repository; run the formatter the repo provides (e.g. `ruff`) before submitting
+- Never commit secrets, credentials, or any personal or sensitive information
+
+## Community
+
+- Project homepage: https://gitcode.com/openJiuwen/DataSwarm
+- Official website: https://www.openjiuwen.com
+- Contact email: [dataswarm_email](mailto:dataswarm@jyaidgrjt.wecom.work)
+- Feedback: [Issues](https://gitcode.com/openJiuwen/DataSwarm/issues)
 
 ## Acknowledgements
 
