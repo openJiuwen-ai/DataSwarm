@@ -2,6 +2,9 @@
 
 感谢关注 DataSwarm!本文说明如何获取可运行的项目、验证改动并提交贡献。
 
+不确定从哪里入手?可以看看[推荐选题](docs/DataSwarm推荐选题.md)
+([English](docs/DataSwarmRecommendedTopics.md)),里面列了几个欢迎贡献的特性方向和起步做法。
+
 ## 项目形态
 
 DataSwarm 基于基座 [JiuwenSwarm](https://gitcode.com/openJiuwen/jiuwenswarm)
