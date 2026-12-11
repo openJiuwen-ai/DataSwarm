@@ -13,15 +13,13 @@ from types import SimpleNamespace
 
 import pymysql
 
-from jiuwenswarm.channels.web.dataagent.analysis.model import RecallHit, RoadResult
-from jiuwenswarm.channels.web.dataagent.analysis.rerank import mark_ambiguity
-from jiuwenswarm.channels.web.dataagent.analysis.service import _collect_ambiguities
-from jiuwenswarm.channels.web.dataagent.analysis.shortcut import term_view
-from jiuwenswarm.channels.web.dataagent.glossary import db as gdb
-from jiuwenswarm.channels.web.dataagent.glossary import recall
-from jiuwenswarm.channels.web.dataagent.knowledge import (
-    conflict_judge, schema_candidates, schema_enrichment, store,
-)
+from dataswarm.knowledge.engine.analysis.model import RecallHit, RoadResult
+from dataswarm.knowledge.engine.analysis.rerank import mark_ambiguity
+from dataswarm.knowledge.engine.analysis.service import _collect_ambiguities
+from dataswarm.knowledge.engine.analysis.shortcut import term_view
+from dataswarm.knowledge.engine.glossary import db as gdb
+from dataswarm.knowledge.engine.glossary import recall
+from dataswarm.knowledge.engine.knowledge import conflict_judge, schema_candidates, schema_enrichment, store
 
 MYSQL_HOST = os.environ.get("E2E_MYSQL_HOST", "127.0.0.1")
 MYSQL_PORT = int(os.environ.get("E2E_MYSQL_PORT", "3307"))

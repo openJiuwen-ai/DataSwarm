@@ -1,22 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""release_dataswarm.py —— DataSwarm 一键发布：跨平台 whl（对齐基座仓 Release 形态）。
+"""Build a DataSwarm wheel from a complete source tree.
 
-发布主产物 = dataswarm-<version>-py3-none-any.whl（后端源码 + 前端 dist + resources
-经 package-data 进包；pip install 后 dataswarm-init -> dataswarm-start），
-附 sha256 与 release-manifest；不再产出 patch（delta 镜像本身即分发形态）。
-
-开发/CI 共用同一条命令；内置产物自检，失败即退出，产物不外发。
-构建机布局：develop_oss 全树（jiuwenswarm/）直接构建；MR 分支 / 交付仓的归档检出
-（dataswarm/patch）先在归档根用 assemble_build.py 回放出 build/、在 build/ 内本地提交后
-再运行本命令——CI 全流程见 CI 工程脚本 ci_build.sh。
-
-用法:
-    python scripts/dataswarm/release_dataswarm.py [--skip-frontend-build]
-
-发布机要求：git / Python / Node.js（npm，构建前端；--skip-frontend-build 可跳过）。
+Both ordinary public MRs and patch MRs first call assemble_build.py, which creates
+a complete independent build repository from public product code and the pinned base subtree.
 """
+
 from __future__ import annotations
 
 import subprocess

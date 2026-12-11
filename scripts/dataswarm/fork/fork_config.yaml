@@ -1,0 +1,9 @@
+# Shared format defaults only. Contributor endpoints belong to local Git settings:
+# dataswarm.delivery.hub-remote / hub-branch / fork-remote / archive-branch.
+# Use onboard.py or explicit archive_delta.py options, not a personal topology in this file.
+mr_hub:
+archive:
+  branch: MR # Generated output name; locally overridable, not a required development branch.
+baseline:
+  repo: https://gitcode.com/openJiuwen/jiuwenswarm.git
+  ref: workswarm0.2.6 # Legacy fallback; dataswarm/baseline.json takes precedence.

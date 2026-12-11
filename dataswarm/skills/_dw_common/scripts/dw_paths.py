@@ -2,7 +2,7 @@
 """DataSwarm skill 侧运行时根目录解析（唯一入口，skill 脚本勿再散落硬编码）。
 
 优先级：
-1. ``JIUWENSWARM_DATA_DIR`` 环境变量——``dataswarm_boot.py``（dataswarm* 入口）
+1. ``JIUWENSWARM_DATA_DIR`` 环境变量——``dataswarm/boot.py``（dataswarm* 入口）
    默认注入 ``~/.dataswarm``；skill 脚本在 agent 服务子进程里跑，天然继承；
    独立调试时 ``export JIUWENSWARM_DATA_DIR=<工作区>`` 即可指向目标。
 2. ``~/.dataswarm``——release 形态的回退默认（未注入 env 的裸跑场景；
@@ -40,8 +40,3 @@ def artifact_root() -> Path:
 def agent_root() -> Path:
     """agent 工作区目录：``<workspace_root>/agent``。"""
     return workspace_root() / "agent"
-
-
-def llm_config_path() -> Path:
-    """LLM 配置 yaml：``<workspace_root>/config/config.yaml``。"""
-    return config_root() / "config.yaml"

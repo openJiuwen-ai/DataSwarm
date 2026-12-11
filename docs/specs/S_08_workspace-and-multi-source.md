@@ -5,9 +5,9 @@
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `jiuwenswarm/channels/web/dataagent/{workspace,datasource}`、`semantic/{source_changes,impact,associations,side_effects}.py`、`orchestration/scheduler.py` |
-| 最近一次修订日期 | 2026-12-01 |
-| 关联 feature | （暂无） |
+| 关联模块 | `dataswarm/knowledge/engine/{workspace,datasource}`、`semantic/{source_changes,impact,associations,side_effects}.py`、`jobs.py` |
+| 最近一次修订日期 | 2026-12-10 |
+| 关联 feature | [F_03](../features/F_03_standalone-dwcli.md) |
 
 ## 范围 / 边界
 
@@ -18,7 +18,7 @@
 ## 不变量
 
 1. 数据源接入后即属于一个工作空间；同一工作空间**不能重复接入同一物理数据库**。删除源即解除归属，没有默认业务源或"已接入但未绑定"状态。
-2. 业务接口**显式传 `source_id`**；服务端验证工作空间归属后解析内部连接。即使只有一个候选源，提交执行请求也不能省略 `source_id`。
+2. 业务接口**显式传 `source_id`**；服务端验证工作空间归属后解析内部连接。即使只有一个候选源，提交执行请求也不能省略 `source_id`。知识派生同样先校验工作空间，再按 `source_id` 校验归属、启用状态和连接一致性；不要求或回退工作空间的旧 `business_db_ref` 默认绑定。
 3. 一次分析可以有多个源的任务，每项 SQL 执行只访问其任务指定的一个源；跨源结果可在分析层计算，**不生成联邦 SQL**。
 4. 用户未指定源时，Agent 先查看空间内源目录，按结构和业务语义选源；多个源都合理且答案会随选源变化时先向用户澄清。
 5. 父侧计算可组合多个源分别取得的有效证据，记录每份输入的证据与源身份；任一输入失效，计算结果随之失效。公共取数任务和 SQL 仍单源。
@@ -33,14 +33,28 @@
 14. 异步清理期间，召回路径按元库有效源、代际及关联过滤，**不能返回失效内容**。已提交到业务库执行的 SQL 由现有运行时兜底；事务提交后不得发起新的该源 SQL。
 15. 源地址改变时，在一个元库事务内使旧物理绑定及关联失效、更新连接配置；**编辑路径不入队独立的旧索引清理任务**。新代际首次向量对账替换旧文档；图的新代际发布先构建并验证投影再切换当前，随后清理旧代际节点。单纯凭据轮换不触发影响传播。
 16. 同一资产依赖多个源时，保留所有原始关联，只让被删源的关联退出当前使用；重新接入同一物理库**不会自动复活旧资产**。
+17. 分析流程里访问数据库的动作（执行 SQL、探查表结构、按指标取数、确认空结果）必须带数据源编号，以**动作上声明的 `source_id`** 为准，登记结果与编译请求全链路透传。不访问数据库的动作不强制要求；计算和复用结果没带编号时，取输入证据所属的数据源。中间结构缺少这个字段时，不得把「缺少编号」判成「未授权」。
+18. 表名的规范形式是最后一段：`表`、`库.表`、`目录.库.表` 指向同一张表。临时授权范围、探查接口和表定位都按最后一段或后两段比较；库名与连接声明的库不一致时仍然拒绝。
+
+## CLI 公共上下文
+
+`GET /api/dataagent/datasource/current` 返回选中空间的 `workspace_id`、`sources`、
+`source_count`、`metadata` 和脱敏 `summary`；`GET /api/dataagent/datasource/meta`
+返回 `workspace_id`、`metadata` 和 `summary`。`metadata` 为 `{type, database, dialect}`，
+`sources` 每项为 `{source_id, type, dialect, database}`。源目录读取失败必须返回错误，
+不能把不可读伪装成没有源。缺少/无效空间沿用工作空间错误协议。
+
+上下文由服务端解析，不依赖客户端所在机器的配置或元库。响应不含原始业务/元库 URI、
+配置路径、凭据或默认业务源；业务执行仍要求显式 `source_id`。独立客户端见 S12 与 F03。
 
 ## 接口契约
 
 - `datasource/access.py`：`resolve_source(source_id)` 归属校验与连接解析；`read` 只读执行。
+- 页面直连引擎（F05）：数据域接口由页面直接请求知识引擎，web 入口不转发。引擎地址默认是「与页面同一台主机、端口 30003」，构建变量 `VITE_DATASWARM_ENGINE_URL` 可覆盖。引擎默认允许所有页面来源跨域访问，需要限制时用环境变量 `DATASWARM_ENGINE_CORS_ORIGINS` 指定名单；监听地址默认是本机，环境变量 `DATASWARM_ENGINE_HOST` 可以改成其他地址。接口没有登录校验，引擎对外开放之前要先补上身份校验。
 - `semantic/source_changes.py`：删源/改址的源级事件、旧快照归档、指标/知识/术语/Verified SQL 失效及源状态写入同一元库事务。
 - `semantic/impact.py`：表列事件事务内传播旧物理影响。
 - `semantic/associations.py`：保存带源代际的原始物理关联及逐条失效事件；知识和术语当前视图只投影有效关联。
-- `semantic/side_effects.py`：向量/图清理任务，由 `orchestration/scheduler.py` 按工作空间调度、失败持久重试，全部完成后事件才 `resolved`。
+- `semantic/side_effects.py`：向量/图清理任务，由 `jobs.py` 按工作空间调度、失败持久重试，全部完成后事件才 `resolved`。
 - `semantic/repository.py`：当前源/代际检查保护快照与维值读侧，采集最终发布在写事务中再次校验代际。
 - `semantic/vector_store.py`：以源代际和快照过滤旧索引。
 - `knowledge/lifecycle.py`：知识派生在最终写入前重新核验源代际。

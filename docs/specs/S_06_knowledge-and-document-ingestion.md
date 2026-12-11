@@ -5,7 +5,7 @@
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `jiuwenswarm/channels/web/dataagent/knowledge/{documents,document_cleaning,extraction_admission,pdf_bounded_parser}.py` 及 `knowledge/` 其余模块 |
+| 关联模块 | `dataswarm/knowledge/engine/knowledge/{documents,document_cleaning,extraction_admission,pdf_bounded_parser}.py` 及 `knowledge/` 其余模块 |
 | 最近一次修订日期 | 2026-12-01 |
 | 关联 feature | （暂无） |
 

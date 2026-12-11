@@ -20,12 +20,6 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        getattr(_stream, "reconfigure")(encoding="utf-8")
-    except Exception:  # noqa: BLE001
-        pass
-
 from inline_assets import inline_echarts  # noqa: E402
 from plan_schema import validate as validate_spec  # noqa: E402
 from render.markdown import render_markdown  # noqa: E402

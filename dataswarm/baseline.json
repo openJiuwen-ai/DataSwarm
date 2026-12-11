@@ -1,0 +1,10 @@
+{
+  "format_version": 6,
+  "repo": "https://gitcode.com/openJiuwen/jiuwenswarm.git",
+  "ref": "workswarm0.2.6",
+  "commit": "70aa6715992d9cb2c3ec81ee35991d13747e5ce0",
+  "source_paths": [
+    "jiuwenswarm/",
+    "jiuwenbox/"
+  ]
+}

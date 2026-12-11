@@ -27,13 +27,13 @@ for _parent in Path(__file__).resolve().parents:
         break
 
 from charts.options import ChartRequest, chart_option, json_safe, normalize_option  # noqa: E402
-from llm_json import LLMJsonError, load_file  # noqa: E402
+from dataswarm.knowledge.engine.common.validation_feedback import LLMJsonError, load_file  # noqa: E402
 from render.normalize import normalize_spec  # noqa: E402
 from report_context import bind_analysis_context, has_evidence_references  # noqa: E402
 
 
 def load_json(path: str | Path) -> dict[str, Any]:
-    """读取 JSON 文件（utf-8-sig 兼容 BOM；围栏/语法漂移交给 llm_json 标准化）。"""
+    """读取 JSON 文件（utf-8-sig 兼容 BOM；围栏/语法漂移交给 validation_feedback.load_file 标准化）。"""
     value = load_file(path)
     if not isinstance(value, dict):
         raise LLMJsonError(f"{path}: 顶层必须是对象，实际是 {type(value).__name__}")
@@ -171,7 +171,7 @@ def _chart_dataframe(
     strict: bool,
 ) -> pd.DataFrame | None:
     if evidence:
-        from jiuwenswarm.channels.web.dataagent.analysis.report_contract import chart_evidence
+        from dataswarm.knowledge.engine.analysis.report_contract import chart_evidence
 
         # Older snapshots may omit column metadata. Resolve it from the same
         # bounded, owned, hash-checked CSV before applying the shared rule.
@@ -340,12 +340,8 @@ def resolve(
     strict = strict or manifest is not None
     manifest_dir = manifest_path.parent if manifest_path else None
     if manifest is not None:
-        from jiuwenswarm.channels.web.dataagent.analysis.report_validation import (
-            chart_requirement_errors,
-            minimum_charts,
-            report_gate,
-        )
-        from jiuwenswarm.channels.web.dataagent.analysis.report_contract import normalize_evidence_refs
+        from dataswarm.knowledge.engine.analysis.report_validation import chart_requirement_errors, minimum_charts, report_gate
+        from dataswarm.knowledge.engine.analysis.report_contract import normalize_evidence_refs
 
         if manifest.get("protocol_version") != 1:
             raise ValueError("analysis snapshot must use the current task protocol")
@@ -358,18 +354,18 @@ def resolve(
         raw_limitations = resolved.get("limitations") or []
         resolved["limitations"] = ([raw_limitations] if isinstance(raw_limitations, str)
                                     else list(raw_limitations)) + disclosures
-        from jiuwenswarm.channels.web.dataagent.analysis.perspectives import coverage
+        from dataswarm.knowledge.engine.analysis.perspectives import coverage
 
         breadth = coverage(manifest, resolved.get("sections", []))
         resolved["limitations"] += ["章节关联未确认的分析视角：" + item["question"] for item in breadth["items"]
                                      if item["required"] and item["status"] != "answered"]
         resolved["limitations"] += ["取数任务未回答：" + question for task in manifest.get("tasks", {}).values()
                                      for question in (task.get("completion") or {}).get("remaining_questions", [])]
-        from jiuwenswarm.channels.web.dataagent.analysis.report_contract import EVIDENCE_FIELDS
+        from dataswarm.knowledge.engine.analysis.report_contract import EVIDENCE_FIELDS
 
         refs = {ref for field in EVIDENCE_FIELDS for item in resolved.get(field, [])
                 if isinstance(item, dict) for ref in item.get("evidence_refs", [])}
-        from jiuwenswarm.channels.web.dataagent.analysis.evidence import available
+        from dataswarm.knowledge.engine.analysis.evidence import available
 
         usable_evidence = available(manifest)
         cited = [task for eid, task in usable_evidence.items() if eid in refs]
@@ -401,7 +397,7 @@ def resolve(
             if presentation_errors:
                 raise ValueError("; ".join(presentation_errors))
             resolved["_min_charts"] = minimum_charts(resolved, manifest)
-            from jiuwenswarm.channels.web.dataagent.analysis.report_numbers import fill_numbers
+            from dataswarm.knowledge.engine.analysis.report_numbers import fill_numbers
 
             resolved = fill_numbers(resolved, gate["numeric_check"])
         if persist:

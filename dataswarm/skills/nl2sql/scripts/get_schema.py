@@ -5,7 +5,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _db_client import (emit, emit_error, classify_error, database_name, schema, failure, tables)
+from _db_client import (emit, emit_error, classify_error, database_name, schema, failure, tables,
+                        add_selection_args, apply_selection_args)
 
 
 def _available_tables() -> list[str]:
@@ -60,7 +61,9 @@ def main():
     parser = argparse.ArgumentParser(description="On-demand full schema pull")
     parser.add_argument("--table", required=True)
     parser.add_argument("--include_partitions", action="store_true")
+    add_selection_args(parser)
     args = parser.parse_args()
+    apply_selection_args(args)
     emit(get_schema(args.table, args.include_partitions))
 
 

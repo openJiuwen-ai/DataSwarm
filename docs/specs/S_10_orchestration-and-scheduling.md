@@ -1,12 +1,16 @@
 # 编排与调度
 
+> **状态：已废止（2026-12-03）。** 数据开发（任务、工作流、编排、调度、执行器、血缘）已经从产品中删除，本规约描述的能力不再存在，正文保留作为历史记录。
+>
+> 仍然保留的两部分：元库访问层（原来的 `db.py`）和启动接线（原来的 `bootstrap.py`）；原来由调度器顺带驱动的三个定时任务，现在由 `jobs.py` 驱动。
+
 ## 元信息
 
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `jiuwenswarm/channels/web/orchestration/{workflow_engine,node_graph,bootstrap,db,api,artifact,scheduler,seed_etl_tasks}.py`、`executors/{base,sql_executor,python_executor,stream_load_executor}.py` |
-| 最近一次修订日期 | 2026-12-01 |
+| 关联模块 | `dataswarm/knowledge/engine/common/{workflow_engine,node_graph,bootstrap,db,api,artifact,scheduler,seed_etl_tasks}.py`、`executors/{base,sql_executor,python_executor,stream_load_executor}.py` |
+| 最近一次修订日期 | 2026-12-03 |
 | 关联 feature | （暂无） |
 
 ## 范围 / 边界

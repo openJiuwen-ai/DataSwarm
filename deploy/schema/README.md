@@ -8,9 +8,9 @@
   `.ddl.doris.sql`；两份方言必须同时修改。
 - **全字段首装即终态**：MVP 不做版本化迁移。改结构 = 同步修改双方言文件 + 对存量库手工 ALTER，并在下方「升级记录」追加一行。
 - 命名保留 `dw_` 前缀（历史决策）；`column`/`table` 等关键字列名在 SQLite/MySQL 访问时一律走 `db_connector.quote_ident` 引号包裹。
-- JSON 类字段统一存文本：SQLite 用 TEXT，MySQL 用 LONGTEXT，存 canonical JSON（`_dw_common/scripts/digest.canonical_json`）。
+- JSON 类字段统一存文本：SQLite 用 TEXT，MySQL 用 LONGTEXT，存 canonical JSON（`dataswarm/knowledge/engine/common/digest.canonical_json`）。
 - 已退役的空表 `dw_column_lineage` 不在真相源内（已于 2026-08-27 从存量库删除）。
-- 当前共 **36 张表**（编排、建仓、BI 看板、指标语义、业务知识、语义采集与巡检等），
+- 当前共 **33 张表**（数据源、分析、BI 看板、指标语义、业务知识、语义采集与巡检等），
   以 `ddl/` 目录为准：同名 `.ddl.sqlite.sql` + `.ddl.mysql.sql` 各一份，缺一即门禁报错。
   新增表直接在 `ddl/` 落两份方言即可，`ensure_system_schema` 会幂等建表。
 - 运行期逻辑不迁移：血缘 writer 的 `task_id` 幂等加列、bootstrap 的 `reuse_of_plan_id`
@@ -49,3 +49,5 @@
 | 2026-10-08 | dw_metric_defs / dw_metric_revisions / dw_metric_bindings / dw_metric_releases / dw_metric_concept_map / dw_metric_query_log | 新增指标语义层六表（v1.6） | **按「元数据库 Doris 已弃用」决策，本批起新表 DDL 写 sqlite + mysql 双方言，不再写 doris**——mysql 文件须等 `ensure.py` 的 `_DIALECT_SUFFIX` 扩展后才被执行（阶段 0 前置）；`dw_metric_verified_sql`（经确认 SQL 复用池）留待 LLM 层提交一并加 |
 | 2026-11-06 | dw_business_knowledge | 加 active/source_ref 两列（换源伪删除） | 知识派生资产跟数据源走：换源 active=0、重绑激活（召回/评审/派生只看激活，物理删除仅在删工作空间）；source_ref = 脱敏 db-ref 锚点；**存量库需手工 ALTER ADD COLUMN 2 列 + 回填 source_ref（schema_json→列），或重建元库** |
 | 2026-11-08 | dw_business_knowledge | source_ref 改为物理身份摘要（无结构变更） | 派生资产以 `physical:<SHA256(规范化无凭据 ref)>` 记录数据源物理身份，用于换绑时的资产隔离与重绑激活；展示摘要保留于 `source_json.schema.db_ref`。默认创建新工作空间使用当前结构。 |
+| 2026-11-25 | dw_business_knowledge / dw_semantic_asset_impacts | 知识 lineage/version_no/supersedes_asset_id 与指标过时事件审计 | SQLite/MySQL 首装 DDL 同步。存量库显式运行 `uv run python scripts/dw-ops/migrate_semantic_availability.py --db-ref <元库引用>`；幂等补三列、回填 lineage=asset_id/v1，并将仅 dimensions 等无真实表列目标的发布 mapping 置 outdated，保留正文/事件。新增 impacts 表由 ensure 幂等建表，不清库。脚本在隔离测试库验证，未迁移运行库。 |
+| 2026-12-08 | dw_knowledge_derivation_jobs | 新增知识派生任务状态表 | `schema_enrichment` 每次任务状态变化写一份到元库，主键 (workspace_id, source_id)，进程重启后读回。重启前未跑完的任务在下次读取时记为 failed 并注明已中断。存量库由 ensure 幂等建表，无需手工 ALTER。 |

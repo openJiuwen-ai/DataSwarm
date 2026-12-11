@@ -1,0 +1,201 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+"""Trusted session operations, owned and executed inside the knowledge service."""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import os
+import re
+import threading
+import time
+from pathlib import Path
+
+from ..engine.analysis import budget_service as budget, fetch_service, lifecycle, task_store
+from ..engine.analysis import behavior_policy, evidence
+from ..engine.analysis.handoff import runtime_status, task_summary
+from ..engine.analysis.session_runtime import AnalysisSession
+from ..engine.common import workspace_context
+from .internal_auth import get_struct_change_token
+
+SESSION_PATH = "/internal/analysis/session"
+_SESSIONS: dict[tuple[str, str], AnalysisSession] = {}
+_LOCK = threading.Lock()
+
+
+def _session(session_id: str, workspace_id: str) -> AnalysisSession:
+    with _LOCK:
+        key = (workspace_id, session_id)
+        if key not in _SESSIONS:
+            owner = AnalysisSession(session_id, workspace_id)
+            _SESSIONS[key] = owner
+        return _SESSIONS[key]
+
+
+def _owned(analysis_id: str, session_id: str) -> dict:
+    state = task_store.get(analysis_id)
+    if state.get("session_id") != session_id:
+        raise PermissionError("analysis does not belong to this session")
+    return state
+
+
+def _state_view(state: dict) -> dict:
+    """Only the chat adapter's control facts, never the full persisted ledger."""
+    view = {key: state.get(key) for key in ("status", "phase", "report", "usage", "behavior_policy_version")}
+    view["tasks"] = {key: {field: task.get(field) for field in ("status", "needs_revision", "completion")}
+                     for key, task in state["tasks"].items()}
+    return view
+
+
+def _mark_sent(analysis_id: str, paths: list[str]) -> None:
+    report = fetch_service.check_delivery_versions(analysis_id)
+    expected = [report[key] for key in ("html_path", "md_path") if report.get(key)]
+    if report.get("validation") != "passed" or not expected or {
+            str(Path(path).resolve()) for path in paths} != {str(Path(path).resolve()) for path in expected}:
+        raise ValueError("delivery confirmation must match the validated report files")
+    with task_store.mutate(analysis_id) as state:
+        if state["report"].get("delivery_status") != "sent":
+            state["report"].update(delivery_status="sent", delivered_paths=expected)
+            budget.event(state, "delivery", "file_sent", paths=expected)
+
+
+def handle(body: dict) -> dict:
+    """Execute an authenticated host operation with explicit session ownership."""
+    operation = str(body.get("operation") or "")
+    session_id = str(body.get("session_id") or "").strip()
+    if not session_id or len(session_id) > 256:
+        raise ValueError("session_id is required")
+    context = workspace_context.resolve(str(body.get("workspace_id") or "") or None)
+    token = workspace_context.set_current(context.workspace_id or None)
+    try:
+        owner = _session(session_id, context.workspace_id)
+        with owner.operation_lock:
+            return _handle(owner, operation, body)
+    finally:
+        workspace_context.reset(token)
+
+
+def _handle(owner: AnalysisSession, operation: str, body: dict) -> dict:
+    aid = str(body.get("analysis_id") or "")
+    if aid:
+        _owned(aid, owner.session_id)
+        if owner.analysis_id and owner.analysis_id != aid:
+            current = task_store.get(owner.analysis_id)
+            if current["status"] == "running" or owner._fetch_batch.contains(owner.analysis_id):
+                raise PermissionError("another analysis is active in this session")
+        owner.analysis_id = aid
+    if operation == "begin":
+        if owner.analysis_id:
+            current = _owned(owner.analysis_id, owner.session_id)
+            if current["status"] != "running":
+                owner.analysis_id = ""
+        if not owner.analysis_id:
+            # Reconstruct ownership from persistent state when the service restarted.
+            candidates = task_store.list_states(limit=20, owner_session_id=owner.session_id)
+            active = [s for s in candidates if s["status"] == "running"]
+            if active:
+                owner.analysis_id = active[0]["analysis_id"]
+        return {"analysis_id": owner.analysis_id}
+    if operation == "invoke":
+        if not owner.analysis_id and body.get("action") == "start":
+            candidates = task_store.list_states(limit=20, owner_session_id=owner.session_id)
+            active = [state for state in candidates if state["status"] == "running"]
+            if active:
+                owner.analysis_id = active[0]["analysis_id"]
+        owner.analysis_effort = str(body.get("analysis_effort") or "standard")
+        usage = body.get("initial_usage") or {}
+        owner._initial_usage = {key: max(0, int(usage.get(key) or 0)) for key in ("model_calls", "model_tokens")}
+        owner._analysis_skill_loaded = body.get("skill_loaded") is True
+        available = body.get("skill_available") is True
+        owner._visible_skills_provider = lambda: {"dw-analysis"} if available else set()
+        owner._entry_source_text = str(body.get("source_text") or "")
+        payload = body.get("payload")
+        if not isinstance(payload, dict):
+            raise ValueError("payload must be an object")
+        receipt = asyncio.run(owner.invoke(str(body.get("action") or ""), payload))
+        return {"analysis_id": owner.analysis_id, "receipt": receipt, "executor_pid": os.getpid()}
+    if not owner.analysis_id:
+        raise ValueError("no analysis belongs to this session")
+    aid = owner.analysis_id
+    state = _owned(aid, owner.session_id)
+    if operation == "view":
+        state = lifecycle.refresh(aid)
+        return {"analysis_id": aid, "state": _state_view(state),
+                "snapshot": runtime_status(state, pending=owner._fetch_batch.contains(aid)),
+                "recovery": {key: task_summary(task) for key, task in state["tasks"].items()},
+                "behavior_policy": behavior_policy.receipt(state) if state.get("behavior_policy_version") else {}}
+    if operation == "reserve-model":
+        state = lifecycle.refresh(aid)
+        delivery = bool(body.get("delivery")) or (
+            state.get("phase") == "closing" or state["status"] != "running"
+            or state["usage"]["model_calls"] >= state["limits"]["max_model_calls"] - 2
+            or state.get("sql_budget_scope") != "task"
+            and state["usage"].get("sql", 0) >= state["limits"].get("max_sql", float("inf"))
+            or state["usage"].get("query_attempts", 0) >= (state["limits"].get("max_query_attempts") or float("inf"))
+            or state["deadline"] - time.time() <= budget.delivery_reserve(state)
+            or bool(state["tasks"]) and all(t["status"] in {"succeeded", "qualified", "failed", "cancelled"}
+                                           for t in state["tasks"].values()))
+        try:
+            request_id = str(body.get("request_id") or "")
+            ticket = budget.model_ticket(aid, str(body.get("input_text") or ""),
+                max_output_tokens=int(body["max_output_tokens"]), delivery=delivery,
+                **({"ticket_id": "model-" + request_id} if request_id else {}))
+        except budget.BudgetExceeded as exc:
+            with task_store.mutate(aid) as current:
+                lifecycle.transition(current, str(exc))
+            return {"analysis_id": aid, "closing_snapshot": runtime_status(task_store.get(aid))}
+        return {"analysis_id": aid, "ticket": ticket}
+    if operation == "settle-model":
+        ticket = str(body.get("ticket") or "")
+        record = state.get("attempts", {}).get(ticket)
+        if not record or not ticket.startswith("model-") or record.get("task_id"):
+            raise PermissionError("model ticket is not a parent request in this analysis")
+        actual = body.get("actual_tokens")
+        if actual is not None and (isinstance(actual, bool) or not isinstance(actual, int) or actual < 0):
+            raise ValueError("actual_tokens must be a nonnegative integer")
+        budget.settle(aid, ticket, {"status": "model_completed"}, actual)
+        return {"analysis_id": aid, "state": _state_view(task_store.get(aid))}
+    if operation == "budget-report":
+        return {"analysis_id": aid, "report": fetch_service.budget_report(aid, str(body.get("reason") or ""))}
+    if operation == "delivery-check":
+        return {"analysis_id": aid, "report": fetch_service.check_delivery_versions(aid)}
+    if operation == "delivery-complete":
+        _mark_sent(aid, body.get("paths") or [])
+        return {"analysis_id": aid}
+    if operation == "delivery-result":
+        report = state.get("report") or {}
+        expected = [report[key] for key in ("html_path", "md_path") if report.get(key)]
+        supplied = re.sub(r"[\\/]+", "/", str(body.get("arguments") or {}))
+        sent = re.search(r"成功发送\s*(\d+)\s*个文件", str(body.get("result") or ""))
+        if expected and sent and int(sent.group(1)) >= len(expected) and all(
+                re.sub(r"[\\/]+", "/", path) in supplied for path in expected):
+            _mark_sent(aid, expected)
+        return {"analysis_id": aid}
+    if operation == "current-answer":
+        answer = state.get("current_answer")
+        if answer and set(answer["evidence_refs"]) <= set(evidence.available(state)):
+            return {"analysis_id": aid, "summary": answer["summary"]}
+        return {"analysis_id": aid, "summary": ""}
+    raise ValueError("unknown internal analysis operation")
+
+
+def handle_http(handler) -> None:
+    """Expose host-only operations, separate from model-callable runtime actions."""
+    if handler.client_address[0] not in {"127.0.0.1", "::1"}:
+        handler._write_json(403, {"error": "forbidden_origin"})
+        return
+    supplied = handler.headers.get("X-Jiuwen-Struct-Change-Token", "")
+    if not supplied or not hmac.compare_digest(get_struct_change_token(), supplied):
+        handler._write_json(403, {"error": "unauthorized"})
+        return
+    try:
+        length = int(handler.headers.get("Content-Length") or "0")
+        if length <= 0 or length > 16 * 1024 * 1024:
+            raise ValueError("internal request size must be between 1 byte and 16 MiB")
+        body = handler._read_body_json()
+        if not isinstance(body, dict):
+            raise ValueError("request must be an object")
+        handler._write_json(200, handle(body))
+    except PermissionError as exc:
+        handler._write_json(403, {"error": "forbidden", "detail": str(exc)})
+    except (ValueError, TypeError, KeyError) as exc:
+        handler._write_json(400, {"error": "bad_request", "detail": str(exc)})

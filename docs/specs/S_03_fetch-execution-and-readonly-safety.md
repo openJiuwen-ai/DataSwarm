@@ -5,8 +5,8 @@
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `jiuwenswarm/channels/web/dataagent/{connectors,sql,datasource/access.py}`、`jiuwenswarm/channels/web/dataagent/analysis/{query_coordinator,query_store}.py`、`jiuwenswarm/common/{sql_accounting,sql_dialect_ops}.py` |
-| 最近一次修订日期 | 2026-12-01 |
+| 关联模块 | `dataswarm/knowledge/engine/{access/connectors,sql,datasource/access.py}`、`dataswarm/knowledge/engine/analysis/{query_coordinator,query_store}.py`、`dataswarm/knowledge/engine/access/{sql_accounting,sql_dialect_ops}.py` |
+| 最近一次修订日期 | 2026-12-10 |
 | 关联 feature | （暂无） |
 
 ## 范围 / 边界

@@ -5,8 +5,8 @@
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `jiuwenswarm/channels/web/dataagent/{semantic,metrics,glossary}`、`metrics/{store,versioning,semantic_link}` |
-| 最近一次修订日期 | 2026-12-01 |
+| 关联模块 | `dataswarm/knowledge/engine/{semantic,metrics,glossary}`、`metrics/{store,versioning,semantic_link}` |
+| 最近一次修订日期 | 2026-12-10 |
 | 关联 feature | （暂无） |
 
 ## 范围 / 边界
@@ -35,7 +35,7 @@
 
 - 导入：`metrics/api_v2.py` → `versioning/ossie_import.py` → `metrics/import_sources.py`。
 - 发布：`versioning/publish.py`（校验 + 提交前锁定/复核）+ `metrics/semantic_link/core.py`（校验全部必需绑定）。
-- 影响：`semantic/source_changes.py`（源级事件、旧快照归档、失效、源状态同事务）、`semantic/impact.py`（表列事件事务内传播旧物理影响）、`semantic/associations.py`（带源代际的原始物理关联及逐条失效事件）、`semantic/side_effects.py`（向量/图清理任务，由 `orchestration/scheduler.py` 按工作空间调度、失败持久重试）、`semantic/availability_impact.py`（发布资格）。
+- 影响：`semantic/source_changes.py`（源级事件、旧快照归档、失效、源状态同事务）、`semantic/impact.py`（表列事件事务内传播旧物理影响）、`semantic/associations.py`（带源代际的原始物理关联及逐条失效事件）、`semantic/side_effects.py`（向量/图清理任务，由 `jobs.py` 按工作空间调度、失败持久重试）、`semantic/availability_impact.py`（发布资格）。
 - 读侧保护：`semantic/repository.py`（当前源/代际检查保护快照与维值读侧）、`semantic/vector_store.py`（以源代际和快照过滤旧索引）、`knowledge/lifecycle.py`（派生最终写入前重新核验源代际）。
 - 资格：`semantic/eligibility.py`；知识选择 `knowledge/selection.py`。
 - 术语：`glossary/db.py`（active 概念与有效关联）。

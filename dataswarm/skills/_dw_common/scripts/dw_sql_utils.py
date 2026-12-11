@@ -7,7 +7,7 @@
 skill 侧需要的 db-ref 结构解析与标识符引号抽到本文件——纯函数、无网络、
 无 import jiuwenswarm，供 skill 侧 import。
 
-与 jiuwenswarm.common.db_connector 的同名函数语义一致（服务端是真相源，
+与 dataswarm.knowledge.engine.access.db_connector 的同名函数语义一致（服务端是真相源，
 本文件是其纯函数子集的 skill 侧副本，避免 skill 因 SQL 文本处理又引入连接层）。
 （占位符适配/只读判定/LIMIT 护栏的镜像副本经全仓核实零消费方，已删——
 真相源在服务端 db_connector。）

@@ -4,7 +4,7 @@
 
 `skill_directory` 来自 `skill_tool(skill_name="nl2sql")`；用脚本绝对路径调用，命令工具显式 `shell_type: bash`。SQL 脚本接收 `--sql`，不支持 `--sql-file`；复杂 SQL 先保存文件，用 `--sql "$(cat '/absolute/query.sql')"` 读取。保留完整查询 JSON 后再解析预览，不用 head/tail 截断 JSON。
 
-需要确认当前数据源时执行 `python -m jiuwenswarm.cli.dwcli datasource current`。缺上下文返回 `WORKSPACE_CONTEXT_REQUIRED`，未绑源返回 `MISSING_CONFIG`；配置排查见 dw-db-connector，不能改空间或连接绕过错误。
+多源选源（必读）：本 skill 全部脚本接收 `--source-id <source_id>`（多源 workspace 必传）与 `--workspace-id <workspace_id>`（多工作空间下传）。可用源清单用 `dwcli datasource current` 查询（`sources` 字段）；漏传 source_id 会直接报错并列出可用源，不回退默认库。缺 workspace 上下文返回 `WORKSPACE_CONTEXT_REQUIRED`；配置排查见 dw-db-connector，不能改空间或连接绕过错误。
 
 ## 第一段：备料（召回表 → 定表 → 采维值）
 

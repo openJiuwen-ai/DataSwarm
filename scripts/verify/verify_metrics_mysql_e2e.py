@@ -96,7 +96,7 @@ def _reset_database(meta_ref: str, user: str, password: str) -> None:
     """DROP + CREATE 目标库（连 server 级不带 database）。"""
     import pymysql
 
-    from jiuwenswarm.common import db_connector
+    from dataswarm.knowledge.engine.access import db_connector
 
     spec = db_connector.parse_db_ref(meta_ref)
     if spec.get("type") != "mysql":
@@ -117,7 +117,7 @@ def _reset_database(meta_ref: str, user: str, password: str) -> None:
 
 def _sqlite_baseline_tables() -> set[str]:
     """sqlite 基线表集合（文件驱动，DDL 增删自动适配）。"""
-    from jiuwenswarm.channels.web.schema import ensure
+    from dataswarm.knowledge.engine.common.schema import ensure
 
     return ensure._table_names(ensure._load_statements(ensure.resolve_schema_dir(), "sqlite"))
 
@@ -143,7 +143,7 @@ def main() -> int:
 
     spec_host = None
     try:
-        from jiuwenswarm.common import db_connector
+        from dataswarm.knowledge.engine.access import db_connector
         s = db_connector.parse_db_ref(args.meta_ref)
         spec_host = (s.get("host"), int(s.get("port") or 3306))
         pymysql.connect(host=s["host"], port=int(s["port"]), user=args.mysql_user,
@@ -177,7 +177,7 @@ def main() -> int:
         _step_done(t0, "sqlite orders 5 行")
 
         # 3. workspace_context 打桩（finally 恢复）
-        from jiuwenswarm.common import workspace_context
+        from dataswarm.knowledge.engine.common import workspace_context
         saved = {fn: getattr(workspace_context, fn) for fn in (
             "current_workspace", "metadata_db_ref",
             "validate_ref_in_workspace", "resolve_business_ref")}
@@ -193,8 +193,8 @@ def main() -> int:
             #    ensure 主体执行前就把表建好（重入让位语义），所以断言依据是
             #    SHOW TABLES 的真实集合，而非本次执行的 ensured_tables。
             t0 = _step("ensure-system-schema")
-            from jiuwenswarm.channels.web.schema.ensure import ensure_system_schema
-            from jiuwenswarm.common import db_connector
+            from dataswarm.knowledge.engine.common.schema.ensure import ensure_system_schema
+            from dataswarm.knowledge.engine.access import db_connector
             result = ensure_system_schema(args.meta_ref)
             actual = {str(x) for x in db_connector.tables(args.meta_ref).get("tables", [])}
             baseline = _sqlite_baseline_tables()
@@ -208,7 +208,7 @@ def main() -> int:
             # 5. dw_datasources 注册业务库（Ossie 导入的 alias 解析）
             t0 = _step("register-datasource")
             from datetime import datetime, timezone
-            from jiuwenswarm.channels.web.orchestration.db import _connect, _exec
+            from dataswarm.knowledge.engine.common.meta_db import _connect, _exec
             now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
             conn = _connect()
             try:
@@ -227,8 +227,7 @@ def main() -> int:
             #    深集成后指标 schema 供给只读这张表（严格单一通道）；发布时的
             #    绑定校验（ensure_semantic_refs）依赖它产出 manifest.semantic_refs
             t0 = _step("semantic-snapshot")
-            from jiuwenswarm.channels.web.dataagent.semantic.model import (
-                ColumnMeta, DatabaseMeta, DataSourceMeta, MetadataSnapshot, TableMeta)
+            from dataswarm.knowledge.engine.semantic.model import ColumnMeta, DatabaseMeta, DataSourceMeta, MetadataSnapshot, TableMeta
             with sqlite3.connect(str(business_db)) as biz:
                 columns = [
                     ColumnMeta("biz_sales", "mysql", "app", "orders", col[1],
@@ -243,8 +242,8 @@ def main() -> int:
                 tables=[TableMeta("biz_sales", "mysql", "app", "orders",
                                   comment="订单宽表", columns=columns)],
                 scope={"schemas": ["app"]}, status="published")
-            from jiuwenswarm.channels.web.orchestration.db import _connect as _meta_connect
-            from jiuwenswarm.channels.web.orchestration.db import _exec as _meta_exec
+            from dataswarm.knowledge.engine.common.meta_db import _connect as _meta_connect
+            from dataswarm.knowledge.engine.common.meta_db import _exec as _meta_exec
             mconn = _meta_connect()
             try:
                 _meta_exec(mconn, """INSERT INTO dw_semantic_snapshots
@@ -262,7 +261,7 @@ def main() -> int:
 
             # 7. 导入 Ossie → 确认映射 → 发布
             t0 = _step("import-ossie")
-            from jiuwenswarm.channels.web.dataagent.metrics import versioning
+            from dataswarm.knowledge.engine.metrics import versioning
             imported = versioning.import_ossie(
                 OSSIE_EXAMPLE.read_text(encoding="utf-8"), WORKSPACE,
                 target_db_type="sqlite",
@@ -273,7 +272,7 @@ def main() -> int:
             _step_done(t0, "3 修订")
 
             t0 = _step("confirm-mappings")
-            from jiuwenswarm.channels.web.dataagent.metrics import store
+            from dataswarm.knowledge.engine.metrics import store
             revision_ids: list[str] = []
             for metric in store.list_defs(WORKSPACE):
                 revision_ids.extend(r.revision_id for r in store.list_revisions(metric.metric_id))
@@ -305,8 +304,8 @@ def main() -> int:
                            f"projection={release.projection_status}")
 
             # 8. 结构化查询（编译 → guard → 业务库执行 → 追溯落 MySQL）
-            from jiuwenswarm.channels.web.dataagent.metrics import service
-            from jiuwenswarm.channels.web.dataagent.metrics.model import QuerySpec, TimeRange
+            from dataswarm.knowledge.engine.metrics import service
+            from dataswarm.knowledge.engine.metrics.model import QuerySpec, TimeRange
             spec = QuerySpec(
                 metrics=("commerce.aov",),
                 group_by=("orders.region",),
@@ -364,7 +363,7 @@ def main() -> int:
                 setattr(workspace_context, fn, original)
             # Windows：SQLAlchemy 池占着 sqlite 业务库文件，不 dispose 则
             # TemporaryDirectory 清理报 WinError 32（脚本进程即将退出，全部放掉）
-            from jiuwenswarm.common import db_connector
+            from dataswarm.knowledge.engine.access import db_connector
             for key, eng in list(db_connector._ENGINES.items()):
                 try:
                     db_connector._ENGINES.pop(key, None)

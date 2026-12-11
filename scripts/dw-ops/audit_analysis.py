@@ -14,7 +14,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from jiuwenswarm.channels.web.dataagent.analysis.report_validation import report_gate  # noqa: E402
+from dataswarm.knowledge.engine.analysis.report_validation import report_gate  # noqa: E402
 
 
 def audit(snapshot: Path) -> dict:

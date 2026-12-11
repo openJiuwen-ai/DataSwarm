@@ -25,7 +25,7 @@ cd "$SCRIPT_DIR"
 
 ACTION="${1:-restart}"
 
-# 服务端口——DataSwarm 独立端口组（基座默认组整组 +11000，dataswarm_boot.py 同款）：
+# 服务端口——DataSwarm 独立端口组（基座默认组整组 +11000，dataswarm/boot.py 同款）：
 # 与基座 jiuwenswarm 同机共存互不抢占；GW_PORT 是 app 进程的 web 槽位（基座 19000 对应位）。
 # all 模式 app_web 监听 WEB_PORT（前端静态 + /api 一体），无 dev 模式的独立 API_PORT
 WEB_PORT=16173
@@ -33,7 +33,7 @@ GW_PORT=30000
 AGENT_PORT=29092
 
 # DataSwarm 运行时隔离：默认根目录 ~/.dataswarm + 端口基准组。
-# shell 已显式设置优先（与 dataswarm_boot.py 的 setdefault 语义一致）；dataswarm-start
+# shell 已显式设置优先（与 dataswarm/boot.py 的 setdefault 语义一致）；dataswarm-start
 # 入口会注入同值默认，此处 shell 层显式导出与 restart-dev.sh 保持同一基准
 export JIUWENSWARM_DATA_DIR="${JIUWENSWARM_DATA_DIR:-$HOME/.dataswarm}"
 export JIUWENSWARM_AGENT_SERVER_PORT="${JIUWENSWARM_AGENT_SERVER_PORT:-29092}"

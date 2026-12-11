@@ -1,0 +1,57 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+# M1 歧义问题集（AmbiQT 式构造，调研修订版 §7.1）：歧义组。
+# 约定：
+# - ambiguity_kind: mapping（选哪张表/列）| reasoning（口径理解）
+# - expected_clarify: 是否应触发澄清
+# - expected_options: 期望的澄清选项集（qualified_name 为「表.列」形态）
+version: 1
+questions:
+  - id: amb-001
+    question: 订单状态是什么
+    ambiguity_kind: mapping
+    expected_clarify: true
+    expected_options:
+      - {qualified_name: orders.status, name: 订单状态, source: {db: db_a, table: orders}}
+      - {qualified_name: approvals.status, name: 审批状态, source: {db: db_a, table: approvals}}
+    rationale: 同名片段命中不同表/实体
+  - id: amb-002
+    question: 交易总额是多少
+    ambiguity_kind: reasoning
+    expected_clarify: true
+    expected_options:
+      - {qualified_name: orders.amount, name: 商品交易总额, source: {db: db_a, table: orders}}
+      - {qualified_name: orders.net_amount, name: 净交易总额, source: {db: db_a, table: orders}}
+    rationale: 同一业务对象不同口径
+  - id: amb-003
+    question: 订单表的金额是多少
+    ambiguity_kind: mapping
+    expected_clarify: true
+    expected_options:
+      - {qualified_name: orders.amount, name: 订单金额, source: {db: db_a, table: orders}}
+      - {qualified_name: order_hdr.amount, name: 订单金额, source: {db: db_clone, table: order_hdr}}
+    rationale: AmbiQT 克隆表——同名不同表
+  - id: amb-004
+    question: 用户编号是什么
+    ambiguity_kind: mapping
+    expected_clarify: true
+    expected_options:
+      - {qualified_name: crm.customer_no, name: 客户编号, source: {db: db_a, table: crm}}
+      - {qualified_name: orders.user_id, name: 用户 ID, source: {db: db_a, table: orders}}
+    rationale: 同义异名候选（P3 的召回侧）
+  - id: amb-005
+    question: 销售额是多少
+    ambiguity_kind: reasoning
+    expected_clarify: true
+    expected_options:
+      - {qualified_name: sales.amount, name: 销售额, source: {db: db_a, table: sales}}
+      - {qualified_name: sales.region_amount, name: 区域销售额, source: {db: db_a, table: sales}}
+    rationale: 上下位/口径歧义
+  - id: amb-006
+    question: 状态是什么
+    ambiguity_kind: mapping
+    expected_clarify: true
+    expected_options:
+      - {qualified_name: orders.status, name: 订单状态, source: {db: db_a, table: orders}}
+      - {qualified_name: approvals.status, name: 审批状态, source: {db: db_a, table: approvals}}
+      - {qualified_name: order_hdr.status, name: 订单状态, source: {db: db_clone, table: order_hdr}}
+    rationale: 三候选同名场景

@@ -5,8 +5,8 @@
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `jiuwenswarm/channels/web/dataagent/analysis/{report_contract,report_validation,report_recovery,report_numbers,perspectives,trace_view,views,notify}.py`、`fetch_service.py`、`skills/dw-report/scripts/*`、`frontend/src/features/analysisTrace` |
-| 最近一次修订日期 | 2026-12-01 |
+| 关联模块 | `dataswarm/knowledge/engine/analysis/{report_contract,report_validation,report_recovery,report_numbers,perspectives,trace_view,views,notify}.py`、`fetch_service.py`、`skills/dw-report/scripts/*`、`frontend/src/features/analysisTrace` |
+| 最近一次修订日期 | 2026-12-04 |
 | 关联 feature | （暂无） |
 
 ## 范围 / 边界
@@ -40,6 +40,7 @@
 - `analysis/fetch_service.py`：`finish/render_report/check_delivery_versions/budget_report`。
 - `analysis/trace_view.py` / `views.py`：只读追踪投影。
 - `analysis/notify.py`：会话级分析更新通知。
+- `service/analysis_session.py`：报告版本校验和可信发送确认；客户端 SDK 只实际发送文件及回传结果，分析账本由知识服务更新，不能由普通模型 payload 声称已发送。
 - `skills/dw-report/scripts/*`：渲染、来源 SQL 展示、复验。
 
 ## 数据结构 / 状态机

@@ -1,5 +1,6 @@
 CREATE TABLE IF NOT EXISTS "dw_semantic_change_events" (
   "event_id" TEXT PRIMARY KEY,
+  "operation_id" TEXT,
   "run_id" TEXT NOT NULL,
   "source_id" TEXT NOT NULL,
   "object_id" TEXT NOT NULL,

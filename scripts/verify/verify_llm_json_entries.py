@@ -26,8 +26,8 @@ import sys
 from pathlib import Path
 
 DEFAULT_ROOTS = (
-    "jiuwenswarm/resources/agent/workspace/skills",
-    "jiuwenswarm/channels/web/dataagent",
+    "dataswarm/skills",
+    "dataswarm/knowledge/engine",
 )
 PARSERS = ("json.loads", "json.load", "repair_json", "json_repair.loads")
 

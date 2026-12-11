@@ -1,0 +1,34 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+# M1 对照组问题集：不应触发澄清（用于测误澄清率，Gate 3）。
+version: 1
+questions:
+  - id: ctl-001
+    question: db_a 的订单状态是什么
+    expected_clarify: false
+    reason: explicit_domain
+    rationale: 显式指定域，无歧义
+  - id: ctl-002
+    question: GMV 和退款金额分别是多少
+    expected_clarify: false
+    reason: multi_intent
+    rationale: 两个不同诉求 ≠ 歧义（现状 mark_ambiguity 行为保持）
+  - id: ctl-003
+    question: 按门店统计销售额
+    expected_clarify: false
+    reason: single_intent
+    rationale: 单诉求，维度明确
+  - id: ctl-004
+    question: 华东销售额是多少
+    expected_clarify: false
+    reason: single_intent
+    rationale: 限定词已消解上下位歧义
+  - id: ctl-005
+    question: 订单状态按天统计
+    expected_clarify: false
+    reason: single_intent
+    rationale: 单表单指标，无需澄清
+  - id: ctl-006
+    question: db_a.orders 的金额合计是多少
+    expected_clarify: false
+    reason: explicit_domain
+    rationale: 限定名显式指定表列

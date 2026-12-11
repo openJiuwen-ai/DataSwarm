@@ -157,18 +157,18 @@ test = [
 # 对外标识层 2026-10-24 起 jiuwenswarm* 入口更名为 dataswarm*（模块路径不动，overlay 基线对齐）
 # 2026-10-31 起 dataswarm* 入口统一经 dataswarm_boot 引导：默认注入 JIUWENSWARM_DATA_DIR
 # (~/.dataswarm) 与端口基准组（与基座同机共存互不抢占）；dwcli/jiuwenbox* 不经引导
-dataswarm = "jiuwenswarm.dataswarm_boot:main"
-dwcli = "jiuwenswarm.cli.dwcli:main"
-dataswarm-app = "jiuwenswarm.dataswarm_boot:app_main"
-dataswarm-agentserver = "jiuwenswarm.dataswarm_boot:agentserver_main"
-dataswarm-gateway = "jiuwenswarm.dataswarm_boot:gateway_main"
-dataswarm-web = "jiuwenswarm.dataswarm_boot:web_main"
-dataswarm-start = "jiuwenswarm.dataswarm_boot:start_main"
-dataswarm-stop = "jiuwenswarm.dataswarm_boot:stop_main"
-dataswarm-init = "jiuwenswarm.dataswarm_boot:init_main"
-dataswarm-desktop = "jiuwenswarm.dataswarm_boot:desktop_main"
-dataswarm-acp = "jiuwenswarm.dataswarm_boot:acp_main"
-dataswarm-acp-chat = "jiuwenswarm.dataswarm_boot:acp_chat_main"
+dataswarm = "dataswarm.boot:main"
+dwcli = "dwcli.main:main"
+dataswarm-app = "dataswarm.boot:app_main"
+dataswarm-agentserver = "dataswarm.boot:agentserver_main"
+dataswarm-gateway = "dataswarm.boot:gateway_main"
+dataswarm-web = "dataswarm.boot:web_main"
+dataswarm-start = "dataswarm.boot:start_main"
+dataswarm-stop = "dataswarm.boot:stop_main"
+dataswarm-init = "dataswarm.boot:init_main"
+dataswarm-desktop = "dataswarm.boot:desktop_main"
+dataswarm-acp = "dataswarm.boot:acp_main"
+dataswarm-acp-chat = "dataswarm.boot:acp_chat_main"
 jiuwenbox = "jiuwenbox.cli.jiuwenbox:main"
 jiuwenbox-server = "jiuwenbox.server.launcher:main"
 
@@ -177,16 +177,17 @@ jiuwenbox-server = "jiuwenbox.server.launcher:main"
 py-modules = []
 include-package-data = true
 license-files = ["LICENSE", "OPEN_SOURCE_SOFTWARE_NOTICE.md"]
-package-dir = {"jiuwenbox" = "jiuwenbox/src/jiuwenbox"}
+package-dir = {"jiuwenbox" = "jiuwenbox/src/jiuwenbox", "dwcli" = "packages/dwcli/src/dwcli"}
 
 [tool.setuptools.packages.find]
-where = [".", "jiuwenbox/src"]
-include = ["jiuwenswarm*", "jiuwenbox*"]
+where = [".", "jiuwenbox/src", "packages/dwcli/src"]
+include = ["jiuwenswarm*", "jiuwenbox*", "dataswarm*", "dwcli*"]
 exclude = ["jiuwenswarm.web*"]
 namespaces = false
 
 [tool.setuptools.package-data]
 "*" = ["LICENSE"]
+dataswarm = ["skills/**/*", "skills/*", "knowledge/engine/analysis/references/*.md", "baseline.json"]
 jiuwenswarm = [
     "channels/web/frontend/dist/**/*",
     "channels/web/frontend/dist/*",
@@ -203,10 +204,8 @@ jiuwenswarm = [
     "extensions/**/*.yml",
     "extensions/**/*.md",
 ]
-jiuwenbox = [
-    "configs/**/*",
-    "configs/*",
-]
+
+jiuwenbox = ["configs/**/*", "configs/*"]
 
 [tool.setuptools.exclude-package-data]
 jiuwenswarm = [

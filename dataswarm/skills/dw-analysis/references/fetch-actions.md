@@ -10,16 +10,16 @@ inspect_result读取已有完整CSV，可仅传evidence_refs批量读取；需�
 
 | proposal.action | 参数 |
 |---|---|
-| propose_query | sql：来自授权材料的只读 SQL，可跨表；不传 query_spec 或客户端 temp_scope |
-| compile_metric | metric_query：selected_metrics、dimensions、time、filters、order_by、top_n、row_limit，按已召回发布定义填写 |
-| request_evidence | tool、arguments、missing：缺少的具体字段、值或关联；reason 不能代替 missing |
+| propose_query | sql：来自授权材料的只读 SQL，可跨表；不传 query_spec 或客户端 temp_scope；必填 source_id：本条 SQL 的目标数据源（可用源=工作空间全部已注册源，见材料 source_catalog/execution_environment.sources） |
+| compile_metric | metric_query：selected_metrics、dimensions、time、filters、order_by、top_n、row_limit，按已召回发布定义填写；必填 source_id：目标数据源 |
+| request_evidence | tool、arguments、missing：缺少的具体字段、值或关联；reason 不能代替 missing；必填 source_id（顶层字段）：本次探查的目标数据源 |
 | cannot_execute | reason：无可执行合法解释的原因 |
 | describe_compute | algorithm：计算能力目录中的算子名、custom_code或aggregate/distribution helper名；只读说明，其他执行字段不填 |
 
 metric_query.time 用 dimension/start/end_exclusive/grain；top_n 同时指定 order_by。row_limit 默认500、上限5000；截断时调整查询或明确提高上限，不把部分结果当全量。
 
 ```json
-{"analysis_id":"返回的ID","task_id":"region","attempt_id":"region-query-1","proposal":{"action":"propose_query","sql":"SELECT region, SUM(amount) AS total FROM orders GROUP BY region"}}
+{"analysis_id":"返回的ID","task_id":"region","attempt_id":"region-query-1","proposal":{"action":"propose_query","source_id":"sales_db","sql":"SELECT region, SUM(amount) AS total FROM orders GROUP BY region"}}
 ```
 
 补资料 tool 参数：describe 用 table；probe 用 table/column/like?/limit?；join 用 left/right（各含 table/column）及 sample?；list_tables 无需表名。以上 tool/arguments/missing 均放 proposal 内。

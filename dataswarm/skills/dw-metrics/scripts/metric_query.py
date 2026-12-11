@@ -40,15 +40,10 @@ _DW_COMMON_DIR = (Path(__file__).resolve().parent.parent.parent
                   / "_dw_common" / "scripts")
 if str(_DW_COMMON_DIR) not in sys.path:
     sys.path.insert(0, str(_DW_COMMON_DIR))
+import dw_cli  # noqa: E402
 import dw_paths  # noqa: E402
-from llm_json import load_file  # noqa: E402
+from dataswarm.knowledge.engine.common.validation_feedback import load_file  # noqa: E402
 
-
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        _stream.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
 
 ARTIFACT_DIR = Path(os.environ.get(
     "JIUWENSWARM_ARTIFACT_DIR",
@@ -64,7 +59,7 @@ def _dwcli(args: list[str], *, json_body: dict | None = None) -> dict:
     subprocess 必须显式 ``encoding="utf-8"``：Windows 下 ``text=True`` 默认
     GBK，dwcli 输出含中文（指标名/口径）时 reader 线程直接 UnicodeDecodeError。
     """
-    cmd = [sys.executable, "-m", "jiuwenswarm.cli.dwcli", *args]
+    cmd = dw_cli.command(*args)
     stdin_text = json.dumps(json_body, ensure_ascii=False) if json_body is not None else None
     try:
         proc = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True,
@@ -112,16 +107,30 @@ def _run(fn, args: argparse.Namespace) -> int:
 # =========================================================================
 # 只读子命令
 # =========================================================================
-def cmd_list(_args: argparse.Namespace) -> int:
+def cmd_list(args: argparse.Namespace) -> int:
     payload = _dwcli(["metric-v2", "list"])
-    cards = [{
-        "metric_key": m.get("metric_key"),
-        "name": (m.get("current_revision") or {}).get("display_name") or m.get("name"),
-        "status": m.get("status"),
-        "unit": (m.get("current_revision") or {}).get("unit"),
-        "metric_type": (m.get("current_revision") or {}).get("metric_type"),
-        "published": m.get("current_revision") is not None,
-    } for m in payload.get("metrics") or []]
+    metrics = payload.get("metrics") or []
+
+    def _card(m: dict) -> dict:
+        cr = m.get("current_revision") or {}
+        return {
+            "metric_key": m.get("metric_key"),
+            "name": cr.get("display_name") or m.get("name"),
+            "status": m.get("status"),
+            "unit": cr.get("unit"),
+            "metric_type": cr.get("metric_type"),
+            "revision_status": cr.get("status"),
+            # 服务端权威事实：has_published 走 published_revision → current_metric 校验，
+            # 能正确排除 outdated / 归档 / 无当前发布修订的指标。
+            # 禁止从 current_revision 指针是否非空推导 published（outdated 时指针按设计保留）。
+            "published": bool(m.get("has_published")),
+        }
+
+    # 默认只返回当前有效指标，count 与返回集合一致；历史（draft/outdated）需显式 --include-history。
+    if getattr(args, "include_history", False):
+        cards = [_card(m) for m in metrics]
+    else:
+        cards = [_card(m) for m in metrics if m.get("has_published")]
     _emit({"count": len(cards), "metrics": cards})
     return 0
 
@@ -396,7 +405,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="dw-metrics V2 指标语义层 CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("list", help="指标清单").set_defaults(func=cmd_list)
+    p = sub.add_parser("list", help="当前有效指标清单（默认仅返回 published；历史需 --include-history）")
+    p.add_argument("--include-history", action="store_true",
+                   help="返回全部指标（含 draft/outdated 及 revision_status 失效原因），不可混入默认可取数列表")
+    p.set_defaults(func=cmd_list)
 
     p = sub.add_parser("get", help="指标详情")
     p.add_argument("--key", required=True, help="metric_key，如 commerce.gmv")

@@ -5,7 +5,7 @@
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `jiuwenswarm/channels/web/dataagent/analysis/{evidence,data_products,algorithm_tools,compute_helpers,compute_runner,parent_compute,task_acceptance,result_tools,result_reader,task_citations}.py`、`jiuwenswarm/resources/agent/workspace/skills/data-insight` |
+| 关联模块 | `dataswarm/knowledge/engine/analysis/{evidence,data_products,algorithm_tools,compute_helpers,compute_runner,parent_compute,task_acceptance,result_tools,result_reader,task_citations}.py`、`jiuwenswarm/resources/agent/workspace/skills/data-insight` |
 | 最近一次修订日期 | 2026-12-01 |
 | 关联 feature | （暂无） |
 
