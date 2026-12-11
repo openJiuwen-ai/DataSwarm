@@ -156,13 +156,23 @@ TASK_PREFIX = "bld_"
 WF_PREFIX = "bld_wf_"
 
 
-def _dwcli(*args: str, stdin_json: dict | None = None, timeout: int = 1800) -> dict:
+def _dwcli(*args: str, stdin_json: dict | None = None, timeout: int | None = None) -> dict:
     """通过 dwcli 调用 dataagent API；任务/工作流禁止绕过此边界直写元数据库。"""
+    if timeout is None:
+        try:
+            timeout = int(os.environ.get("DATASWARM_DWCLI_TIMEOUT", "1800"))
+        except ValueError:
+            timeout = 1800
+        if timeout <= 0:
+            timeout = 1800
     cmd = [sys.executable or "python", "-m", "jiuwenswarm.cli.dwcli", *args]
     input_bytes = None
     if stdin_json is not None:
         input_bytes = json.dumps(stdin_json, ensure_ascii=False).encode("utf-8")
-    proc = subprocess.run(cmd, input=input_bytes, capture_output=True, timeout=timeout)  # noqa: S603
+    proc = subprocess.run(
+        cmd, input=input_bytes, capture_output=True,
+        timeout=timeout, stdin=subprocess.DEVNULL,
+    )  # noqa: S603
     stdout = proc.stdout.decode("utf-8", errors="replace") if proc.stdout else ""
     stderr = proc.stderr.decode("utf-8", errors="replace") if proc.stderr else ""
     try:

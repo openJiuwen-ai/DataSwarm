@@ -35,7 +35,16 @@ def _dwcli(*args, workspace_id: str = "") -> dict:
     cmd = [sys.executable, "-m", "jiuwenswarm.cli.dwcli"] + list(args)
     if workspace_id:
         cmd += ["--workspace-id", workspace_id]
-    result = subprocess.run(cmd, capture_output=True)
+    try:
+        timeout = int(os.environ.get("DATASWARM_DWCLI_TIMEOUT", "120"))
+    except ValueError:
+        timeout = 120
+    if timeout <= 0:
+        timeout = 120
+    try:
+        result = subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": f"dwcli timed out after {timeout}s"}
     stdout = result.stdout.decode("utf-8", errors="replace") if result.stdout else ""
     try:
         return json.loads(stdout)
@@ -69,6 +78,9 @@ def _get_biz_database(plan_id: str, workspace_id: str = "") -> str:
     """
     r = _dwcli("plan", "get", "--plan-id", plan_id, workspace_id=workspace_id)
     if not isinstance(r, dict):
+        return ""
+    if r.get("ok") is False and r.get("error"):
+        print(f"[warn] _get_biz_database: {r['error']}", file=sys.stderr)
         return ""
     biz = r.get("biz_database") or r.get("business") or r.get("biz_domain") or ""
     if biz:
@@ -122,7 +134,7 @@ def action_run(args) -> None:
     cmd = [sys.executable, str(_PLAN_TO_TASKS), "--plan-id", args.plan_id]
     if args.no_run:
         cmd.append("--no-run")
-    result = subprocess.run(cmd, capture_output=True, env=_subprocess_env(args))
+    result = subprocess.run(cmd, capture_output=True, env=_subprocess_env(args), stdin=subprocess.DEVNULL)
     stdout = result.stdout.decode("utf-8", errors="replace") if result.stdout else ""
     stderr = result.stderr.decode("utf-8", errors="replace") if result.stderr else ""
     _emit_subprocess_result("run", result, stdout, stderr, plan_id=args.plan_id,
@@ -140,7 +152,7 @@ def action_append(args) -> None:
         cmd += ["--table-spec-file", args.table_spec_file]
     if args.table_spec:
         cmd += ["--table-spec", args.table_spec]
-    result = subprocess.run(cmd, capture_output=True, env=_subprocess_env(args))
+    result = subprocess.run(cmd, capture_output=True, env=_subprocess_env(args), stdin=subprocess.DEVNULL)
     stdout = result.stdout.decode("utf-8", errors="replace") if result.stdout else ""
     stderr = result.stderr.decode("utf-8", errors="replace") if result.stderr else ""
     _emit_subprocess_result("append", result, stdout, stderr, plan_id=args.plan_id,
