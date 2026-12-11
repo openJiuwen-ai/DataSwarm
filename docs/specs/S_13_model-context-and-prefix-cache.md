@@ -5,8 +5,8 @@
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `jiuwenswarm/channels/web/dataagent/analysis/worker_dialogue.py`、分析状态快照、provider 适配器、`.claude/rules/ai-coding-principles.md` |
-| 最近一次修订日期 | 2026-12-01 |
+| 关联模块 | `dataswarm/knowledge/engine/analysis/worker_dialogue.py`、分析状态快照、provider 适配器、`.claude/rules/ai-coding-principles.md` |
+| 最近一次修订日期 | 2026-12-04 |
 | 关联 feature | （暂无） |
 
 ## 范围 / 边界
@@ -36,6 +36,7 @@
 
 - `analysis/worker_dialogue.py`：worker 持久化追加对话的组装与恢复（首包材料顺序、后续差异追加、控制变化触发）。
 - 父侧状态快照：持久 `UserMessage`（`analysis_id` + 序号 + 观测时间）。
+- 父侧适配运行于 `dataswarm/knowledge/client/analysis_rail.py`：从内部接口获取控制快照并追加历史；预算准入/结算在知识服务，稳定模型请求 ID 支持票据幂等，重放不重复扣额。跨进程迁移不得改变最终工具窗口和既有消息顺序。
 - provider 适配器：OpenAI / Anthropic 消息转换；状态不得提升为顶部 system。
 - `model_request_usage` 事件：审计用量与缓存计数。
 

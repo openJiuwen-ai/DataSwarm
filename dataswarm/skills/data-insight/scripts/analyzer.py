@@ -37,7 +37,7 @@ import numpy as np
 import pandas as pd
 
 # 输出固定为 UTF-8
-if hasattr(sys.stdout, "reconfigure"):
+if __name__ == "__main__" and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # ── 判定参数 ──────────────────────────────────────────────────────

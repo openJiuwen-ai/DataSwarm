@@ -12,13 +12,21 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
+
+_DW_COMMON_DIR = Path(__file__).resolve().parents[3] / "_dw_common" / "scripts"
+if str(_DW_COMMON_DIR) not in sys.path:
+    sys.path.insert(0, str(_DW_COMMON_DIR))
+import dw_cli  # noqa: E402
+
+
 
 DWCLI_TIMEOUT = int(os.environ.get("DWCLI_TIMEOUT_S", "600"))
 
 
 def _dwcli(args: list[str], *, json_body: dict | None = None) -> dict:
     """调 dwcli；json_body 经 stdin 传给 --json-file -。"""
-    cmd = [sys.executable, "-m", "jiuwenswarm.cli.dwcli", *args]
+    cmd = dw_cli.command(*args)
     stdin_text = json.dumps(json_body, ensure_ascii=False) if json_body is not None else None
     try:
         proc = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True,

@@ -4,15 +4,8 @@ import json
 import os
 import sys
 
-# 固定标准输出编码，不跟系统 locale（中文 Windows 是 cp936）走，见 _db_client.py
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        _stream.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _db_client import preflight, emit, classify_error, failure  # noqa: E402
+from _db_client import (preflight, emit, classify_error, failure, add_selection_args, apply_selection_args)  # noqa: E402
 
 
 def explain_sql(sql: str, static_only: bool = False) -> dict:
@@ -32,7 +25,9 @@ def main():
     parser = argparse.ArgumentParser(description="SQL explain plan precheck")
     parser.add_argument("--sql", required=True)
     parser.add_argument("--static-only", action="store_true", help="Validate syntax without database execution")
+    add_selection_args(parser)
     args = parser.parse_args()
+    apply_selection_args(args)
     result = explain_sql(args.sql, static_only=args.static_only)
     if not result.get("ok"):
         print(json.dumps(result, ensure_ascii=True, default=str), file=sys.stderr)

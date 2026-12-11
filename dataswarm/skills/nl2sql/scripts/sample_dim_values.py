@@ -4,7 +4,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _db_client import emit, schema, classify_error, emit_error
+from _db_client import emit, schema, classify_error, emit_error, add_selection_args, apply_selection_args
 
 
 def sample_dim_values(table: str, columns: list[str]) -> dict:
@@ -29,7 +29,9 @@ def main():
     parser = argparse.ArgumentParser(description="Adaptive dimension value recall")
     parser.add_argument("--table", required=True)
     parser.add_argument("--columns", required=True, help="Comma-separated column names")
+    add_selection_args(parser)
     args = parser.parse_args()
+    apply_selection_args(args)
     cols = [c.strip() for c in args.columns.split(",") if c.strip()]
     try:
         emit(sample_dim_values(args.table, cols))

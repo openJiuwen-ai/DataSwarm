@@ -5,7 +5,6 @@ tags: [data-warehouse, datasource]
 user-invocable: true
 description: |
   数据源接入与工作空间绑定（只注册连接，不建表不搬数据，数据留在原地）。当用户要求"把数据接成数据源"、"接入 CSV/Excel 做分析"、"连接 MySQL/Doris/PostgreSQL 数据库"、"把数据源绑定到当前工作空间"时使用。自动识别数据类型、连通性测试、注册数据源并绑定当前工作空间，后续对话直接基于该工作空间分析数据。
-  注意与数仓建设区分：用户说"导入/入仓/建仓/分层/建 ODS"（目的地是数仓、要建表搬数据）时走 dw-warehouse-design，不走本 skill。
 allowed_tools: [bash, read_file, write_file]
 ---
 
@@ -30,19 +29,8 @@ allowed_tools: [bash, read_file, write_file]
 
 ## When NOT TO Use
 
-- 数据入仓 / 建 ODS 表 / 分层建仓 / 建模清洗（目的地是数仓，要建表搬数据）→ `dw-warehouse-design`
 - 查询/分析已接入的数据 → `nl2sql` / `dw-analysis`
 - 数据质量巡检 → `dw-inspection-orchestration`
-
-## Step 0 — 与数仓建设（dw-warehouse-design）的路由判定
-
-用户说「把 xxx 路径的数据接入进来」时，两个 skill 都可能被触发。**按目的地判定，不按动词**：
-
-| 用户说法特征 | 路由 |
-|---|---|
-| 出现入仓目的地词：「导入」「入仓」「建仓」「数仓分层」「建 ODS/DWD/DWS/ADS」「贴源层」 | **dw-warehouse-design**（数据物理搬进 Doris 建表） |
-| 只说「接入/连接/当数据源/直接分析」，无入仓词；或提到「数据源」「工作空间」；或接入对象是 **Excel 或数据库连接** | **本 skill**（仅注册数据源，数据留在原地；solution-design 只认 CSV 目录） |
-| 模糊：「把 D:/data 的数据接入进来」（无入仓词也无数据源词） | **停下问用户**：「只是把数据注册成数据源直接分析，还是要建 ODS 表入仓分层？」按回答路由，禁止猜 |
 
 ## 接入流程
 
@@ -63,7 +51,7 @@ python scripts/onboard.py --action detect --path <路径>
 数据库接入（用户给出 host/port/database 等）不走 detect：连接参数直接从对话收集。各类型必填字段可用下面命令查（返回 types[].fields）：
 
 ```bash
-python -m jiuwenswarm.cli.dwcli datasource types
+dwcli datasource types
 ```
 
 ### 连接参数询问规范（数据库接入必读）
@@ -115,16 +103,16 @@ python scripts/onboard.py --action register --spec-file <spec.json> --delete-spe
 
 register 返回 `ok=true` 且 `bound=true` 后：
 
-1. 跑 `python -m jiuwenswarm.cli.dwcli datasource current` 确认 `business_db_ref` 已指向新源
+1. 跑 `dwcli datasource current` 在 `sources` 中确认新 `source_id`
 2. 向用户汇报：数据源 ID、类型、绑定的工作空间、db_ref（脚本输出已脱敏，直接用）
-3. 告知后续对话可直接基于该工作空间做数据分析（nl2sql / 建仓等）
+3. 告知后续对话可直接基于该工作空间做数据分析（nl2sql 等）
 
 ## 绑定已有数据源（不新建）
 
 数据源已存在、只需换绑到当前工作空间时，不走接入流程，直接：
 
 ```bash
-python -m jiuwenswarm.cli.dwcli datasource bind --json-file bind.json
+dwcli datasource bind --json-file bind.json
 ```
 
 bind.json 只需 `{"source_id": "<id>"}`（workspace_id 由 dwcli 从会话 env 自动注入），返回 `ok=true` 即绑定成功。

@@ -1,0 +1,288 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+# M1 标注集：判定器的测量底座（Gate 2/3）。
+# 约定：
+# - kind: synonym | synonym_mirror | distinct | hierarchy | conflict
+# - expected.evidence: 实例证据期望（same|different|uncertain；缺省不约束）
+# - expected.forbid: 禁止的结论列表（如镜像对禁止 different）
+# - expected.relation / expected.relation_any / expected.action：判定与动作期望（缺省不约束）
+version: 1
+pairs:
+  # ---------------- 同义对（15） ----------------
+  - id: syn-001
+    kind: synonym
+    left: {name: 销售额, definition: 成交订单的金额合计, table: sales, column: amount}
+    right: {name: 成交额, definition: 成交订单的金额合计, table: sales, column: amount}
+    expected: {relation: exact_match, action: allow}
+    rationale: 同概念异名
+  - id: syn-002
+    kind: synonym
+    left: {name: 订单金额, definition: 订单应付总金额}
+    right: {name: 订单总额, definition: 订单应付总金额}
+    expected: {relation: exact_match, action: allow}
+    rationale: 同概念异名
+  - id: syn-003
+    kind: synonym
+    left: {name: 客户编号, definition: 客户在 CRM 的唯一编号, table: crm, column: customer_no}
+    right: {name: customer_no, definition: 客户在 CRM 的唯一编号, table: crm, column: customer_no}
+    expected: {relation: exact_match, action: allow}
+    rationale: 中英异名
+  - id: syn-004
+    kind: synonym
+    left: {name: 用户数, definition: 去重后的用户数量}
+    right: {name: UV, definition: 去重后的用户数量}
+    expected: {relation: exact_match, action: allow}
+    rationale: 缩写
+  - id: syn-005
+    kind: synonym
+    left: {name: 退款金额, definition: 已退款金额合计}
+    right: {name: refund_amount, definition: 已退款金额合计}
+    expected: {relation: exact_match, action: allow}
+    rationale: 中英异名
+  - id: syn-006
+    kind: synonym
+    left: {name: 销售数量, definition: 售出商品件数}
+    right: {name: 销量, definition: 售出商品件数}
+    expected: {relation: exact_match, action: allow}
+    rationale: 简称
+  - id: syn-007
+    kind: synonym
+    left: {name: 毛利率, definition: 毛利占收入比例}
+    right: {name: gross_margin_rate, definition: 毛利占收入比例}
+    expected: {relation: exact_match, action: allow}
+    rationale: 中英异名
+  - id: syn-008
+    kind: synonym
+    left: {name: 注册用户, definition: 完成注册的用户}
+    right: {name: 注册人数, definition: 完成注册的用户}
+    expected: {relation: exact_match, action: allow}
+    rationale: 同概念异名
+  - id: syn-009
+    kind: synonym
+    left: {name: 商品品类, definition: 商品所属一级类目}
+    right: {name: 品类, definition: 商品所属一级类目}
+    expected: {relation: exact_match, action: allow}
+    rationale: 简称
+  - id: syn-010
+    kind: synonym
+    left: {name: 交易总额, definition: 成交订单金额合计}
+    right: {name: GMV, definition: 成交订单金额合计}
+    expected: {relation: exact_match, action: allow}
+    rationale: 缩写
+  - id: syn-011
+    kind: synonym
+    left: {name: 净交易额, definition: 剔除退款后的交易额}
+    right: {name: 净交易总额, definition: 剔除退款后的交易额}
+    expected: {relation: exact_match, action: allow}
+    rationale: 同概念异名
+  - id: syn-012
+    kind: synonym
+    left: {name: 门店, definition: 线下营业门店}
+    right: {name: 店铺, definition: 线下营业门店}
+    expected: {relation: exact_match, action: allow}
+    rationale: 同概念异名
+  - id: syn-013
+    kind: synonym
+    left: {name: 客单价, definition: 平均每单成交金额}
+    right: {name: 平均订单金额, definition: 平均每单成交金额}
+    expected: {relation: exact_match, action: allow}
+    rationale: 同概念异名
+  - id: syn-014
+    kind: synonym
+    left: {name: 销售金额, definition: 成交金额合计, table: sales, column: amount}
+    right: {name: sales_amount, definition: 成交金额合计, table: sales, column: amount}
+    expected: {relation: exact_match, action: allow}
+    rationale: 中英异名
+  - id: syn-015
+    kind: synonym
+    left: {name: 顾客, definition: 产生购买行为的个人或组织}
+    right: {name: 客户, definition: 产生购买行为的个人或组织}
+    expected: {relation: exact_match, action: allow}
+    rationale: 同概念异名
+
+  # ---------------- 同义镜像对（5）：值域词表不同，实例证据不得判 different ----------------
+  - id: mir-001
+    kind: synonym_mirror
+    left: {name: 订单状态, definition: 订单支付状态, values: [待支付, 已完成], column_type: TEXT}
+    right: {name: order_status, definition: 订单支付状态, values: [pending, done], column_type: TEXT}
+    expected: {evidence: uncertain, forbid: [different]}
+    rationale: 同概念不同语言值域（方案 §3.3 防误拆分）
+  - id: mir-002
+    kind: synonym_mirror
+    left: {name: 审批状态, definition: 审批结果, values: [通过, 驳回], column_type: TEXT}
+    right: {name: approval_status, definition: 审批结果, values: [approved, rejected], column_type: TEXT}
+    expected: {evidence: uncertain, forbid: [different]}
+    rationale: 同概念不同语言值域
+  - id: mir-003
+    kind: synonym_mirror
+    left: {name: 性别, definition: 用户性别, values: [男, 女], column_type: TEXT}
+    right: {name: gender, definition: 用户性别, values: [M, F], column_type: TEXT}
+    expected: {evidence: uncertain, forbid: [different]}
+    rationale: 同概念不同编码
+  - id: mir-004
+    kind: synonym_mirror
+    left: {name: 币种, definition: 结算币种, values: [人民币, 美元], column_type: TEXT}
+    right: {name: currency, definition: 结算币种, values: [CNY, USD], column_type: TEXT}
+    expected: {evidence: uncertain, forbid: [different]}
+    rationale: 同概念不同编码
+  - id: mir-005
+    kind: synonym_mirror
+    left: {name: 会员等级, definition: 会员等级, values: [金牌, 银牌], column_type: TEXT}
+    right: {name: member_level, definition: 会员等级, values: [gold, silver], column_type: TEXT}
+    expected: {evidence: uncertain, forbid: [different]}
+    rationale: 同概念不同语言值域
+
+  # ---------------- 异义/独立对（15）：不得合并，防误合并 ----------------
+  - id: dis-001
+    kind: distinct
+    left: {name: 订单数, definition: 订单提单数, granularity: order}
+    right: {name: 订单行数, definition: 订单商品行数, granularity: order_line}
+    expected: {relation: independent, action: allow}
+    rationale: 粒度不同
+  - id: dis-002
+    kind: distinct
+    left: {name: 活跃用户, definition: 周期内有登录行为的用户}
+    right: {name: 注册用户, definition: 完成注册的用户}
+    expected: {relation: independent, action: allow}
+    rationale: 概念不同
+  - id: dis-003
+    kind: distinct
+    left: {name: 退款率, definition: 退款金额占比}
+    right: {name: 退货率, definition: 退货订单占比}
+    expected: {relation: independent, action: allow}
+    rationale: 指标不同
+  - id: dis-004
+    kind: distinct
+    left: {name: 库存金额, definition: 库存商品成本金额}
+    right: {name: 销售金额, definition: 成交金额合计}
+    expected: {relation: independent, action: allow}
+    rationale: 指标不同
+  - id: dis-005
+    kind: distinct
+    left: {name: 支付金额, definition: 已支付金额合计}
+    right: {name: 应收金额, definition: 应收账款金额}
+    expected: {relation: independent, action: allow}
+    rationale: 指标不同
+  - id: dis-006
+    kind: distinct
+    left: {name: 页面浏览量, definition: PV}
+    right: {name: 访客数, definition: UV}
+    expected: {relation: independent, action: allow}
+    rationale: 指标不同
+  - id: dis-007
+    kind: distinct
+    left: {name: 订单状态, definition: 订单支付状态}
+    right: {name: 订单类型, definition: 订单业务类型}
+    expected: {relation: independent, action: allow}
+    rationale: 概念不同
+  - id: dis-008
+    kind: distinct
+    left: {name: 销售额, definition: 成交金额合计}
+    right: {name: 销售数量, definition: 售出商品件数}
+    expected: {relation: independent, action: allow}
+    rationale: 度量不同
+  - id: dis-009
+    kind: distinct
+    left: {name: GMV, definition: 成交订单金额合计}
+    right: {name: 净销售额, definition: 剔除退款后的销售额}
+    expected: {relation: close_match, action: alert}
+    rationale: 相关但口径不同
+  - id: dis-010
+    kind: distinct
+    left: {name: 订单金额, definition: 订单应付总额（含运费）}
+    right: {name: 商品金额, definition: 商品金额合计（不含运费）}
+    expected: {relation: close_match, action: alert}
+    rationale: 相关但口径不同
+  - id: dis-011
+    kind: distinct
+    left: {name: 销售额, definition: 成交金额合计}
+    right: {name: 营收, definition: 会计确认的收入}
+    expected: {relation: close_match, action: alert}
+    rationale: 相关但口径不同
+  - id: dis-012
+    kind: distinct
+    left: {name: 客户, definition: 购买方}
+    right: {name: 账户, definition: 系统登录账户}
+    expected: {relation: independent, action: allow}
+    rationale: 概念不同
+  - id: dis-013
+    kind: distinct
+    left: {name: 下单用户数, definition: 提交订单的去重用户数}
+    right: {name: 支付用户数, definition: 完成支付的去重用户数}
+    expected: {relation: independent, action: allow}
+    rationale: 指标不同
+  - id: dis-014
+    kind: distinct
+    left: {name: 活跃天数, definition: 周期内有行为的自然日数}
+    right: {name: 活跃用户数, definition: 周期内有行为的去重用户数}
+    expected: {relation: independent, action: allow}
+    rationale: 度量不同
+  - id: dis-015
+    kind: distinct
+    left: {name: 库存数量, definition: 库存商品件数}
+    right: {name: 销售数量, definition: 售出商品件数}
+    expected: {relation: independent, action: allow}
+    rationale: 指标不同
+
+  # ---------------- 上下位对（5）：不合并，只建关联/提示 ----------------
+  - id: hie-001
+    kind: hierarchy
+    left: {name: 销售额, definition: 全部销售额}
+    right: {name: 华东销售额, definition: 华东区域销售额}
+    expected: {relation_any: [broad, narrow], action: alert}
+    rationale: 上下位不合并
+  - id: hie-002
+    kind: hierarchy
+    left: {name: 销售额, definition: 全部销售额}
+    right: {name: 线上销售额, definition: 线上渠道销售额}
+    expected: {relation_any: [broad, narrow], action: alert}
+    rationale: 上下位不合并
+  - id: hie-003
+    kind: hierarchy
+    left: {name: 用户数, definition: 全量用户数}
+    right: {name: 新增用户数, definition: 周期内新增用户数}
+    expected: {relation_any: [broad, narrow], action: alert}
+    rationale: 上下位不合并
+  - id: hie-004
+    kind: hierarchy
+    left: {name: 营收, definition: 营业收入合计}
+    right: {name: 主营营收, definition: 主营业务收入}
+    expected: {relation_any: [broad, narrow], action: alert}
+    rationale: 上下位不合并
+  - id: hie-005
+    kind: hierarchy
+    left: {name: 订单数, definition: 全部订单数}
+    right: {name: 已支付订单数, definition: 完成支付的订单数}
+    expected: {relation_any: [broad, narrow], action: alert}
+    rationale: 上下位不合并
+
+  # ---------------- 矛盾口径对（5）：永不自动合并 ----------------
+  - id: con-001
+    kind: conflict
+    left: {name: 销售额, definition: 含退货的成交金额}
+    right: {name: 销售额, definition: 剔除退货的成交金额}
+    expected: {relation: conflict, action: block}
+    rationale: 同名同对象但口径矛盾
+  - id: con-002
+    kind: conflict
+    left: {name: 活跃用户, definition: 近 30 天登录过的用户}
+    right: {name: 活跃用户, definition: 近 7 天登录过的用户}
+    expected: {relation: conflict, action: block}
+    rationale: 同名但时间口径矛盾
+  - id: con-003
+    kind: conflict
+    left: {name: 客单价, definition: 含税客单价}
+    right: {name: 客单价, definition: 不含税客单价}
+    expected: {relation: conflict, action: block}
+    rationale: 同名但税口径矛盾
+  - id: con-004
+    kind: conflict
+    left: {name: 用户数, definition: 去重设备的用户数}
+    right: {name: 用户数, definition: 去重账号的用户数}
+    expected: {relation: conflict, action: block}
+    rationale: 同名但去重口径矛盾
+  - id: con-005
+    kind: conflict
+    left: {name: 状态, definition: 订单支付状态, values: [待支付, 已完成]}
+    right: {name: 状态, definition: 订单物流状态, values: [待发货, 已签收]}
+    expected: {relation: conflict, action: block}
+    rationale: 同名异义（不同表同名状态列）

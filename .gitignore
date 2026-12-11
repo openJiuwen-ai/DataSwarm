@@ -30,6 +30,10 @@ pnpm-debug.log*
 # === 项目还原组装目录（assemble_build.py 产出） ===
 /build/
 
+# Public development: restored upstream source is local; only its patch is delivered.
+/jiuwenswarm/
+/jiuwenbox/
+
 # === 环境与凭据（永不入库） ===
 .env
 .env.*
@@ -85,6 +89,8 @@ jiuwenswarm/channels/web/frontend/logs/
 /sqlite
 /m.db
 /meta.db
+/meta.db-shm
+/meta.db-wal
 /.jiuwenswarm/
 
 # === 运行态目录（build/ 内组件产生，防误收编） ===
@@ -95,3 +101,6 @@ workspace/agent-data.json
 jiuwenswarm/agentserver/tools/browser-move/screenshots/
 jiuwenswarm/workspace/.whatsapp-auth/
 jiuwenswarm/resources/tui/bin/
+
+# === OpenSpec 本地规划产物（不归档、不上库） ===
+openspec/

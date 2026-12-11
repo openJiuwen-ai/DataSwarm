@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS "dw_bi_dashboard_cards" (
   "echarts_option" TEXT,
   "sql_query" TEXT,
   "datasource_ref" TEXT,
+  "source_id" TEXT,
+  "binding_generation" INTEGER NOT NULL DEFAULT 1,
   "sparkline_sql" TEXT,
   "grid_pos" TEXT DEFAULT '{}',
   "display_format" TEXT,

@@ -28,12 +28,6 @@ from typing import Any, Callable
 
 sys.path.insert(0, Path(__file__).resolve().parent)
 
-for _s in (sys.stdout, sys.stderr):
-    try:
-        _s.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
-
 CAPABILITY_SCHEMA_VERSION = 1
 
 
@@ -178,7 +172,7 @@ def compute_capability(db_ref: str, table: str, *,
 def _detect_db_type(db_ref: str, connector: Any) -> str:
     if connector is None:
         try:
-            from jiuwenswarm.common import db_connector  # type: ignore  # noqa: E402
+            from dataswarm.knowledge.engine.access import db_connector  # type: ignore  # noqa: E402
             connector = db_connector
         except Exception:
             if "://" in db_ref:
@@ -190,7 +184,7 @@ def _detect_db_type(db_ref: str, connector: Any) -> str:
 def _default_probe(db_ref: str, table: str, key: str, connector: Any):
     """默认探测实现：懒加载连接器，按 key 返回取值闭包（thread-safe：无共享可变态）。"""
     if connector is None:
-        from jiuwenswarm.common import db_connector as connector  # type: ignore  # noqa: E402
+        from dataswarm.knowledge.engine.access import db_connector as connector  # type: ignore  # noqa: E402
     if key == "show_create":
         return lambda: connector.show_create_table(db_ref, table)["create_sql"]
     if key == "version":

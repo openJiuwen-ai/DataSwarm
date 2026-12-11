@@ -5,7 +5,7 @@
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `jiuwenswarm/channels/web/dataagent/analysis/{recall,recall_scoring,rerank,context_pack,graph_expand,field_context,full_context,service}.py`、`metrics/semantic_link/snapshots.py`、`knowledge/selection.py`、`semantic/{graph,vector_docs,repository}.py` |
+| 关联模块 | `dataswarm/knowledge/engine/analysis/{recall,recall_scoring,rerank,context_pack,graph_expand,field_context,full_context,service}.py`、`metrics/semantic_link/snapshots.py`、`knowledge/selection.py`、`semantic/{graph,vector_docs,repository}.py` |
 | 最近一次修订日期 | 2026-12-01 |
 | 关联 feature | （暂无） |
 
@@ -54,4 +54,4 @@
 
 - 上游：S05 提供发布定义与当前快照；S06 提供知识候选；S08 定义源范围。
 - 下游：S02 规划与 worker 消费材料；S04 证据覆盖受召回影响。
-- 能力实现：S12 定义 `nl2sql`/`kb-search` 的 SKILL.md 契约。
+- 能力实现：S12 定义 `nl2sql` 的 SKILL.md 契约。

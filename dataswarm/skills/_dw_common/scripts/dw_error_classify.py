@@ -5,7 +5,7 @@
 
 从 nl2sql/_db_client.py classify_error 提升而来（方言收敛批次 2-G7，
 轻量版）。nl2sql 保留薄委托，其他 skill
-（dw-task-execute / execute_sql 等）按需 import，不再各自裸抛异常文本。
+（execute_sql 等）按需 import，不再各自裸抛异常文本。
 
 error_phase 三值（输出统一阶段归因，帮 Agent 判断失败发生在哪一层）：
   - SQL_VALIDATION：生成期静态校验（render / plan_to_tasks 校验器）

@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from jiuwenswarm.channels.web.dataagent.metrics import embedding  # noqa: E402
+from dataswarm.knowledge.engine.metrics import embedding  # noqa: E402
 
 # 无关问题（负对照）：它们的余弦上界决定 floor 能压到多低
 OFF_TOPIC = ("今天天气怎么样", "帮我写一首诗", "怎么申请年假")
@@ -42,7 +42,7 @@ FALLBACK_DOCS = (
 
 def _real_docs(workspace_id: str) -> tuple[list[tuple[str, str]], str]:
     """取工作空间的真实文档；取不到就退回内置语料（并说明原因）。"""
-    from jiuwenswarm.channels.web.dataagent.metrics import store
+    from dataswarm.knowledge.engine.metrics import store
 
     docs: list[tuple[str, str]] = list(embedding.metric_docs(workspace_id))
     row = store.current_schema_snapshot(workspace_id)
@@ -90,7 +90,7 @@ def main() -> int:
         return 2
 
     workspace_id = args.workspace_id
-    from jiuwenswarm.common import workspace_context
+    from dataswarm.knowledge.engine.common import workspace_context
 
     if workspace_id:
         # store/schema_docs 都经 current_workspace() 解析元库 ref，

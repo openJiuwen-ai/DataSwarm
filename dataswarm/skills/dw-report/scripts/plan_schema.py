@@ -27,10 +27,7 @@ def validate(spec: Any, *, draft: bool = False) -> list[str]:
         bound = spec
     if requires_evidence(bound):
         manifest = None
-        from jiuwenswarm.channels.web.dataagent.analysis.report_contract import (
-            evidence_structure_errors,
-            normalize_evidence_refs,
-        )
+        from dataswarm.knowledge.engine.analysis.report_contract import evidence_structure_errors, normalize_evidence_refs
         from report_context import _read_object
 
         if bound.get("manifest_path"):

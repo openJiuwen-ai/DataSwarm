@@ -21,15 +21,16 @@ cd "$SCRIPT_DIR"
 
 ACTION="${1:-restart}"
 
-# 服务端口——DataSwarm 独立端口组（基座默认组整组 +11000，dataswarm_boot.py 同款）：
+# 服务端口——DataSwarm 独立端口组（基座默认组整组 +11000，dataswarm/boot.py 同款）：
 # 与基座 jiuwenswarm 同机共存互不抢占；GW_PORT 是 app 进程的 web 槽位（基座 19000 对应位）
 WEB_PORT=16173
 GW_PORT=30000
 API_PORT=30002
 AGENT_PORT=29092
+ENGINE_PORT="${DATASWARM_ENGINE_PORT:-30003}"  # 数据知识引擎（独立的进程）
 
 # DataSwarm 运行时隔离（dev 开发期一起切）：默认根目录 ~/.dataswarm + 端口基准组。
-# shell 已显式设置优先（与 dataswarm_boot.py 的 setdefault 语义一致）；
+# shell 已显式设置优先（与 dataswarm/boot.py 的 setdefault 语义一致）；
 # python -m 直启的子进程（app_web）不经 CLI 入口，靠这里的导出拿到同一基准。
 export JIUWENSWARM_DATA_DIR="${JIUWENSWARM_DATA_DIR:-$HOME/.dataswarm}"
 export JIUWENSWARM_AGENT_SERVER_PORT="${JIUWENSWARM_AGENT_SERVER_PORT:-29092}"
@@ -37,11 +38,11 @@ export JIUWENSWARM_WEB_PORT="${JIUWENSWARM_WEB_PORT:-30000}"
 export JIUWENSWARM_GATEWAY_PORT="${JIUWENSWARM_GATEWAY_PORT:-30001}"
 export JIUWENSWARM_FRONTEND_PORT="${JIUWENSWARM_FRONTEND_PORT:-16173}"
 
-# 分析链路 shell 统一（与 dataswarm_boot.py 的 setdefault 同款）：偏好 bash 时
+# 分析链路 shell 统一（与 dataswarm/boot.py 的 setdefault 同款）：偏好 bash 时
 # 系统提示与 shell_type=auto 路由统一走 Git Bash，消除 bash/PowerShell 混用漂移
 export JIUWENSWARM_SHELL_PREFERENCE="${JIUWENSWARM_SHELL_PREFERENCE-bash}"
 
-# 编码统一（UTF-8 everywhere）：与 dataswarm_boot.py 的 L1 注入同款——
+# 编码统一（UTF-8 everywhere）：与 dataswarm/boot.py 的 L1 注入同款——
 # dev 形态服务树（含 skill 脚本/dwcli 子进程）stdio 与 open() 默认编码
 # 不随 Windows locale（GBK）漂移。显式设置优先。
 export PYTHONUTF8="${PYTHONUTF8:-1}"
@@ -189,7 +190,7 @@ PYEOF
 # 所有服务端口均可 bind（输出 1/0；unix 专用）
 all_ports_bindable() {
   local p
-  for p in $WEB_PORT $GW_PORT $API_PORT $AGENT_PORT; do
+  for p in $WEB_PORT $GW_PORT $API_PORT $AGENT_PORT $ENGINE_PORT; do
     if ! port_bindable "$p"; then
       echo 0
       return
@@ -219,6 +220,8 @@ WEB_DEV_DIR="$SCRIPT_DIR/jiuwenswarm/channels/web/frontend"
 stop_services() {
   log "停止 jiuwenswarm 服务..."
 
+  # 数据知识引擎是独立的进程，由 scripts/dev/start-knowledge-engine.sh 管理
+  "$SCRIPT_DIR/scripts/dev/start-knowledge-engine.sh" stop || warn "停止数据知识引擎失败"
   local pids pid
   if [[ "$PLATFORM" == "win" ]]; then
     # 0) 先杀残留的 uv 启动器，避免其继续持有 uv 下载缓存锁
@@ -253,7 +256,7 @@ stop_services() {
 
   # 3) 兜底：按端口杀（防残留进程占着端口；unix 下也负责杀前端 vite）
   local p
-  for p in $WEB_PORT $GW_PORT $API_PORT $AGENT_PORT; do
+  for p in $WEB_PORT $GW_PORT $API_PORT $AGENT_PORT $ENGINE_PORT; do
     for pid in $(port_listener_pids "$p"); do
       kill_owned_pid "$pid" "端口 $p 占用进程"
     done
@@ -319,7 +322,7 @@ load_repo_env() {
 start_services() {
   # 先检查端口是否被 LISTEN 占用（TimeWait 残留不算）
   local p
-  for p in $WEB_PORT $GW_PORT $API_PORT $AGENT_PORT; do
+  for p in $WEB_PORT $GW_PORT $API_PORT $AGENT_PORT $ENGINE_PORT; do
     if [[ "$(port_listening "$p")" == "1" ]]; then
       err "端口 $p 仍被 LISTEN 占用，请先 ./restart-dev.sh stop"
       exit 1
@@ -327,6 +330,15 @@ start_services() {
   done
 
   load_repo_env
+
+  # 数据知识引擎：独立的进程。接口服务把数据域的请求转发给它，命令行可以直接连它。
+  # 要先于接口服务启动，接口服务启动时需要知道引擎的地址。
+  if ! "$SCRIPT_DIR/scripts/dev/start-knowledge-engine.sh" start; then
+    err "数据知识引擎启动失败，请查看 $JIUWENSWARM_DATA_DIR/logs/knowledge-engine.log"
+    exit 1
+  fi
+  export DATASWARM_ENGINE_URL="http://127.0.0.1:$ENGINE_PORT"
+  export DWAGENT_BASE="$DATASWARM_ENGINE_URL"  # 命令行和技能脚本直接连引擎
 
   # 可选数据源驱动（ds-* extras）默认不在同步范围内：--inexact 保留已装的驱动，
   # 不会在每次重启时被卸掉；DATASWARM_UV_EXTRAS="ds-all ds-sqlserver" 可显式声明要装的 extras。
@@ -363,7 +375,7 @@ start_services() {
   local be_pid=$!
   ok "后端启动器 PID=${be_pid}，日志: $be_logfile"
 
-  # ---- 1.5) API 服务器：app_web.py 在 $API_PORT 处理 HTTP API（/api/databases, /api/inspection 等）----
+  # ---- 1.5) API 服务器：app_web.py 在 $API_PORT 处理 HTTP API（/api/databases 等；数据域的接口由页面直接请求知识引擎）----
   local api_logfile="logs/api-${stamp}.log"
   log "后台启动 API 服务器 (app_web) 端口 $API_PORT ..."
   FRONTEND_PORT=$API_PORT nohup uv run --no-sync python -m jiuwenswarm.channels.web.app_web \
@@ -470,8 +482,14 @@ status_services() {
 
   echo "── 端口 ──"
   local p code
-  for p in $WEB_PORT $GW_PORT $API_PORT $AGENT_PORT; do
+  for p in $WEB_PORT $GW_PORT $API_PORT $AGENT_PORT $ENGINE_PORT; do
     code=$(curl -s -m 2 -o /dev/null -w "%{http_code}" "http://127.0.0.1:$p/" 2>/dev/null) || code=down
+    # 启动后紧接着打印状态时，vite 可能还在预打包依赖（事件循环被占住），2 秒超时会误报 down；
+    # 重启实测两遍都复现，这里重试一次再下结论，避免把人骗去排查一个其实健康的服务
+    if [[ "$code" == "down" ]]; then
+      sleep 1
+      code=$(curl -s -m 3 -o /dev/null -w "%{http_code}" "http://127.0.0.1:$p/" 2>/dev/null) || code=down
+    fi
     printf "  %-7s -> %s\n" "$p" "$code"
   done
   echo "  前端访问: http://127.0.0.1:$WEB_PORT"

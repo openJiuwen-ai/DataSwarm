@@ -20,16 +20,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-for _s in (sys.stdout, sys.stderr):
-    try:
-        _s.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+_DW_COMMON_DIR = Path(__file__).resolve().parents[2] / "_dw_common" / "scripts"
+if str(_DW_COMMON_DIR) not in sys.path:
+    sys.path.insert(0, str(_DW_COMMON_DIR))
+import dw_cli  # noqa: E402
 
 
 def _dwcli(*args: str) -> dict:
     """subprocess 调 dwcli；返回 JSON；业务失败时返回带 error 的 dict。"""
-    cmd = [sys.executable or "python", "-m", "jiuwenswarm.cli.dwcli", *args]
+    cmd = dw_cli.command(*args)
     proc = subprocess.run(cmd, capture_output=True, timeout=600)  # noqa: S603
     try:
         payload = json.loads(proc.stdout.decode("utf-8", errors="replace"))
@@ -85,8 +84,8 @@ def cmd_import_report(args) -> None:
     }
     if args.dashboard_name:
         body["dashboard_name"] = args.dashboard_name
-    if args.datasource_ref:
-        body["datasource_ref"] = args.datasource_ref
+    if args.source_id:
+        body["source_id"] = args.source_id
 
     result = _request("POST", "/import-from-report", body)
     if "error" in result:
@@ -139,7 +138,7 @@ def main():
     p_import = sub.add_parser("import-report", help="从 dw-report 产出导入看板")
     p_import.add_argument("--spec-path", required=True, help="spec JSON 文件路径")
     p_import.add_argument("--dashboard-name", help="看板名称（默认取 spec.title）")
-    p_import.add_argument("--datasource-ref", help="数据源引用")
+    p_import.add_argument("--source-id", help="卡片 SQL 所用的已注册数据源 ID")
 
     # create-dashboard
     p_cd = sub.add_parser("create-dashboard", help="新建看板")

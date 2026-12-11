@@ -1,5 +1,6 @@
 CREATE TABLE IF NOT EXISTS "dw_semantic_runs" (
   "run_id" TEXT PRIMARY KEY,
+  "operation_id" TEXT,
   "source_id" TEXT NOT NULL,
   "trigger_type" TEXT NOT NULL,
   "status" TEXT NOT NULL,

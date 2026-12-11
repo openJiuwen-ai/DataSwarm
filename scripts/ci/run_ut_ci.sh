@@ -65,65 +65,16 @@ UV_PATH=$(pip show uv | grep "Location" | awk -F ': ' '{print $2}')
 export PATH="$UV_PATH/bin:$PATH"
 echo "当前uv版本：$(uv --version)"
 
-# assemble/sync 组合脚本依赖 pyyaml（CI 基础镜像未必自带）
-if ! python3 -c "import yaml" &>/dev/null; then
-    pip install pyyaml -i "${HW}"
+# Ordinary source MRs and patch MRs use the same public-checkout reconstruction.
+# The assembler pins the upstream commit, exports jiuwenswarm/ and companion jiuwenbox/, and preserves public source/docs.
+ASSEMBLE_PYTHON="$(uv python find 3.12 2>/dev/null || true)"
+if [ -z "$ASSEMBLE_PYTHON" ]; then
+    uv python install 3.12
+    ASSEMBLE_PYTHON="$(uv python find 3.12)"
 fi
+"$ASSEMBLE_PYTHON" "$DATASWARM_ROOT/scripts/dataswarm/assemble_build.py" --refresh
+( cd "$DATASWARM_ROOT" && uv lock --check )
 
-# ---------- 组合 build/ = 基线 tag 浅 clone + apply patch（V4 patch 自足还原） ----------
-# 归档 checkout 只有 patch + 展示层，没有 jiuwenswarm/ 包，必须组装后才跑得起来；
-# 这里内联 clone+apply，不依赖 assemble_build.py（该脚本仍读 trailer 的 SSH 地址，
-# 目标环境无 gitcode SSH key）。
-# 基线**写死常量**，与 assemble_build.py 口径一致：UT 流水线只认这两个值，
-# 不再从 commit trailer 解析（trailer 记录的是归档时的追溯元信息，基线升级应改常量而非靠 trailer）。
-BASELINE_REPO="https://gitcode.com/openJiuwen/jiuwenswarm.git"
-BASELINE_TAG="workswarm0.2.6"
-BASELINE_REPO="${ASSEMBLE_BASELINE_REPO:-$BASELINE_REPO}"
-echo "[stage] 基线仓=${BASELINE_REPO} @ ${BASELINE_TAG}"
-git -C "$DATASWARM_ROOT" cat-file -e "HEAD:dataswarm/patch/dataswarm.patch" 2>/dev/null || {
-    echo "[错误] HEAD 树缺 dataswarm/patch/dataswarm.patch——当前检出不是归档形态？" >&2
-    exit 1
-}
-# 每个归档 commit 的 patch 都是全量新版，复用旧 build/ 必然 apply 失败——每次重建
-rm -rf "$BUILD_DIR"
-# patch 从 git 对象层导出，不信任工作区字节
-PATCH_TMP="$(mktemp)"
-git -C "$DATASWARM_ROOT" cat-file blob "HEAD:dataswarm/patch/dataswarm.patch" > "$PATCH_TMP"
-echo "[stage] patch 大小 $(wc -c < "$PATCH_TMP") bytes"
-git clone --depth 1 --branch "$BASELINE_TAG" --no-checkout "$BASELINE_REPO" "$BUILD_DIR" || {
-    echo "[错误] 基线 clone 失败——检查网络可达性，或用 ASSEMBLE_BASELINE_REPO=<镜像url> 覆盖" >&2
-    exit 1
-}
-# autocrlf=false 物化：工作区须与 blob 逐字节一致（LF），否则 patch 上下文全失配
-git -C "$BUILD_DIR" -c core.autocrlf=false checkout -f
-git -C "$BUILD_DIR" -c core.autocrlf=false apply --check "$PATCH_TMP" || {
-    echo "[错误] patch 预检失败——基线 tag 与归档记录的 Baseline-Tag 不符？" >&2
-    exit 1
-}
-git -C "$BUILD_DIR" -c core.autocrlf=false apply "$PATCH_TMP" || {
-    echo "[错误] patch 应用失败" >&2
-    exit 1
-}
-rm -f "$PATCH_TMP"
-echo "[stage] ✅ 组合完成：$BUILD_DIR = 基线 $BASELINE_TAG + patch"
-[ -f "$BUILD_DIR/jiuwenswarm/__init__.py" ] || {
-    echo "[错误] 组装产物异常：$BUILD_DIR/jiuwenswarm 包不存在" >&2
-    exit 1
-}
-# 配对一致性预检：pyproject 改了 uv.lock 没跟会让 uv sync --locked 晚死——早失败早提示
-echo "[stage] 配对预检（uv lock --check）..."
-( cd "$DATASWARM_ROOT" && uv lock --check ) || {
-    echo "[错误] 主仓 pyproject 与 uv.lock 配对不一致——先在主仓跑 uv lock 提交后再触发 UT" >&2
-    exit 1
-}
-echo "[stage] ✅ 配对预检通过"
-# 主仓两件套权威覆盖：fresh build 保留基线版 pyproject/uv.lock（无 dataswarm*
-# 入口、缺 DataSwarm 依赖），覆盖后组合树与发布包同语义
-cp "$DATASWARM_ROOT/pyproject.toml" "$DATASWARM_ROOT/uv.lock" "$BUILD_DIR/"
-echo "[stage] ✅ 两件套已覆盖到 $BUILD_DIR/"
-
-# 此后全部在组合树内进行（venv/sync/pytest 的相对路径都以 build 为根）——
-# 漏 cd 会让 uv sync 在主仓根再建一个 .venv 并装空项目，测试全部 import 失败
 cd "$BUILD_DIR"
 
 # ---------- 虚拟环境与依赖（build 内） ----------

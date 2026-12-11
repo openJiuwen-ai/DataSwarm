@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS "dw_bi_dimensions" (
   "value_sql" TEXT,
   "value_list" TEXT,
   "datasource_ref" TEXT,
+  "source_id" TEXT,
   "created_at" TEXT NOT NULL,
   "updated_at" TEXT NOT NULL
 );

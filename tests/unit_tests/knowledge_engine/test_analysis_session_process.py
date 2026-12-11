@@ -1,0 +1,160 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+"""Analysis work and budget mutations belong to the real service process."""
+from __future__ import annotations
+
+import json
+import multiprocessing
+import os
+import sqlite3
+import urllib.error
+import urllib.request
+
+import pytest
+
+
+def _serve(connection):
+    from dataswarm.knowledge.service import __main__ as engine
+    from dataswarm.knowledge.engine.analysis import fetch_service, task_store, worker
+
+    fetch_service.service.build_context = lambda *_a, **_k: {
+        "route": "full_context", "packs": {"schema_tables": [
+            {"source_id": "orders", "table": "orders", "table_id": "orders", "columns": []}]},
+        "semantic_versions": {}}
+
+    def execute(body):
+        with task_store.mutate(body["analysis_id"]) as state:
+            task = state["tasks"][body["task_id"]]
+            task["status"] = "succeeded"
+            task["completion"] = {"status": "completed", "summary": f"executor={os.getpid()}",
+                                  "evidence_refs": [], "remaining_questions": []}
+        return {"ok": True, "status": "completed", "executor_pid": os.getpid()}
+
+    worker.run = execute
+    server = engine.create_server("127.0.0.1", 0)
+    engine.install_handler(server)
+    connection.send((server.server_address[1], os.getpid()))
+    connection.close()
+    server.serve_forever()
+
+
+@pytest.fixture
+def service_process(tmp_path, monkeypatch):
+    from dataswarm.knowledge.engine.common import workspace_store
+    from dataswarm.knowledge.engine.datasource import store as sources
+    from dataswarm.knowledge.service.internal_auth import get_struct_change_token
+
+    monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DATASWARM_METRICS_EMB_ENABLED", "false")
+    for name in ("JIUWENSWARM_ORCH_DB", "JIUWENSWARM_DATASOURCE_DB", "JIUWENSWARM_WORKSPACE_ID"):
+        monkeypatch.delenv(name, raising=False)
+    workspace_store.create_workspace("Owner", workspace_id="owner")
+    workspace_store.create_workspace("Other", workspace_id="other")
+    business = tmp_path / "business.db"
+    with sqlite3.connect(business) as db:
+        db.execute("CREATE TABLE orders (amount INTEGER)")
+    sources.insert_source("orders", "sqlite", "Orders", {"path": str(business)},
+                          f"sqlite://{business}", workspace_id="owner")
+    token = get_struct_change_token()
+    context = multiprocessing.get_context("spawn")
+    processes = []
+
+    def start_process():
+        receiving, sending = context.Pipe(duplex=False)
+        process = context.Process(target=_serve, args=(sending,), daemon=True)
+        processes.append(process)
+        process.start()
+        sending.close()
+        try:
+            assert receiving.poll(30), "knowledge service did not become ready"
+            port, pid = receiving.recv()
+        finally:
+            receiving.close()
+        monkeypatch.setenv("DATASWARM_ENGINE_URL", f"http://127.0.0.1:{port}")
+        return port, pid
+
+    def restart():
+        processes[-1].terminate()
+        processes[-1].join(10)
+        return start_process()
+
+    try:
+        port, pid = start_process()
+        yield port, pid, token, restart
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+            process.join(10)
+
+
+def test_service_process_owns_workers_budget_and_session_recovery(service_process):
+    from dataswarm.knowledge.client.analysis_client import AnalysisClient
+
+    _port, pid, _token, _restart = service_process
+    assert pid != os.getpid()
+    client = AnalysisClient()
+    bound = {"session_id": "chat-owner", "workspace_id": "owner"}
+    started = client.call("invoke", **bound, action="start", payload={"question_raw": "Compare sales"},
+                          skill_loaded=True, skill_available=True, initial_usage={"model_calls": 1, "model_tokens": 10})
+    aid = started["analysis_id"]
+    assert started["executor_pid"] == pid
+    planned = client.call("invoke", **bound, analysis_id=aid, action="submit-plan", payload={
+        "intent": {"question_raw": "Compare sales", "question_std": "Compare sales", "intent": "analysis",
+                   "goals": ["Compare sales"]},
+        "tasks": [{"task_id": "sales", "query_text": "Compare sales", "purpose": "Compare sales",
+                   "source_id": "orders", "goal_ids": ["g1"], "expected_output": "sales comparison"}]})
+    assert planned["executor_pid"] == pid
+    view = client.call("view", **bound, analysis_id=aid)
+    assert view["state"]["tasks"]["sales"]["completion"]["summary"] == f"executor={pid}"
+    # A new host adapter reconnects to the same service-owned analysis.
+    recreated = AnalysisClient()
+    assert recreated.call("begin", **bound)["analysis_id"] == aid
+    ticket = recreated.call("reserve-model", **bound, analysis_id=aid,
+                            input_text="trusted model request", max_output_tokens=32, request_id="parent-call-1")["ticket"]
+    assert recreated.call("reserve-model", **bound, analysis_id=aid,
+        input_text="trusted model request", max_output_tokens=32, request_id="parent-call-1")["ticket"] == ticket
+    recreated.call("settle-model", **bound, analysis_id=aid, ticket=ticket, actual_tokens=12)
+    state = recreated.call("view", **bound, analysis_id=aid)
+    assert state["snapshot"]["analysis_id"] == aid
+    assert state["state"]["usage"]["model_calls"] == 2
+    assert state["state"]["usage"]["model_tokens"] == 22
+    recreated.call("settle-model", **bound, analysis_id=aid, ticket=ticket, actual_tokens=12)
+    assert recreated.call("view", **bound, analysis_id=aid)["state"]["usage"] == state["state"]["usage"]
+    with pytest.raises(ValueError, match="does not belong"):
+        client.call("view", workspace_id="owner", session_id="different-chat", analysis_id=aid)
+    with pytest.raises(ValueError, match="not found"):
+        client.call("view", workspace_id="other", session_id="chat-owner", analysis_id=aid)
+    with pytest.raises(ValueError, match="model ticket"):
+        client.call("settle-model", **bound, analysis_id=aid, ticket="model-forged", actual_tokens=0)
+
+
+def test_internal_budget_operations_require_instance_token(service_process):
+    port, _pid, _token, _restart = service_process
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/internal/analysis/session",
+        data=json.dumps({"operation": "reserve-model"}).encode(), headers={"Content-Type": "application/json"})
+    with pytest.raises(urllib.error.HTTPError) as denied:
+        urllib.request.urlopen(request, timeout=5)
+    assert denied.value.code == 403
+
+
+def test_service_restart_recovers_ownership_and_budget_without_a_new_analysis(service_process):
+    from dataswarm.knowledge.client.analysis_client import AnalysisClient
+
+    _port, pid, _token, restart = service_process
+    client = AnalysisClient()
+    bound = {"session_id": "restart-owner", "workspace_id": "owner"}
+    aid = client.call("invoke", **bound, action="start", payload={"question_raw": "Compare"},
+                      skill_loaded=True, skill_available=True)["analysis_id"]
+    reservation = {"analysis_id": aid, "input_text": "pending request", "max_output_tokens": 32,
+                   "request_id": "stable-parent-request"}
+    ticket = client.call("reserve-model", **bound, **reservation)["ticket"]
+    before = client.call("view", **bound, analysis_id=aid)["state"]["usage"]
+    assert before["model_calls"] == 1
+    _port, new_pid = restart()
+    assert new_pid != pid
+    assert client.call("begin", **bound)["analysis_id"] == aid
+    assert client.call("reserve-model", **bound, **reservation)["ticket"] == ticket
+    assert client.call("view", **bound, analysis_id=aid)["state"]["usage"] == before
+    client.call("settle-model", **bound, analysis_id=aid, ticket=ticket, actual_tokens=9)
+    after = client.call("view", **bound, analysis_id=aid)["state"]["usage"]
+    assert after["model_calls"] == 1 and after["model_tokens"] == 9

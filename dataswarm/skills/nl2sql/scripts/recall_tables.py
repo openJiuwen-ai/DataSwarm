@@ -7,8 +7,9 @@ import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _db_client import (emit, emit_error, database_name, execution_context,
-                        source_type, glossary_resolve, semantic_vector_recall,
-                        schema_columns, value_matches, metric_recall, classify_error, field_context)
+                        source_type, source_id, glossary_resolve, semantic_vector_recall,
+                        schema_columns, value_matches, metric_recall, classify_error, field_context,
+                        add_selection_args, apply_selection_args)
 
 # ---- 语义增强通道参数（一期接线：术语扩展 + 向量混合召回，schema 向量设计 §6 P1）----
 GLOSSARY_MIN_SCORE = 0.6      # 弱命中术语不扩展（与指标侧 GLOSSARY_EXPAND_MIN_SCORE 同刻度）
@@ -225,7 +226,14 @@ def main():
     parser = argparse.ArgumentParser(description="Table recall via information_schema")
     parser.add_argument("--query", required=True)
     parser.add_argument("--top_k", type=int, default=10)
+    add_selection_args(parser)
     args = parser.parse_args()
+    apply_selection_args(args)
+    try:
+        source_id()
+    except ValueError as exc:
+        # 没有选定数据源时给出带补参数方法的失败信封，不在读取表结构时带着调用栈崩溃
+        emit_error("SOURCE_REQUIRED", str(exc))
     emit(recall_tables(args.query, args.top_k))
 
 

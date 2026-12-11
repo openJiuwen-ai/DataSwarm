@@ -6,7 +6,7 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `jiuwenswarm/agents/harness/common/prompt/data_entry.py`、`jiuwenswarm/agents/harness/common/rails/data_entry_contracts.py`、`jiuwenswarm/common/mode_matrix.py` |
-| 最近一次修订日期 | 2026-12-01 |
+| 最近一次修订日期 | 2026-12-07 |
 | 关联 feature | （暂无） |
 
 ## 范围 / 边界
@@ -31,7 +31,7 @@
   - `EntryDecision`：入口决策的结构（选了哪种能力、理由），作为可选元信息挂到分析请求上。
   - `validate_analysis_entry`：启动声明检查，只做结构/权限边界校验，不替模型做业务判断。
 - `common/mode_matrix.py`：模式矩阵，约束各入口模式下能力的可见与可用关系。
-- 会话 rail（`analysis_runtime_rail.py`）在技能加载后暴露工具；单 Agent 与团队成员接入点分别见 `interface_deep.py` 与 `member_rails.py`/`config_specs.py`，避免所有成员重复掌握路由。
+- 会话 rail（`analysis_runtime_rail.py`）在技能加载后暴露工具；接入点是 `interface_deep.py` 与 `interface_code.py`。DataSwarm 不使用基座的团队模式，团队成员不装配分析 rail（2026-12-07 起）。
 
 ## 数据结构 / 状态机
 

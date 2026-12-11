@@ -24,13 +24,7 @@ _DW_COMMON_DIR = (Path(__file__).resolve().parent.parent.parent
 if str(_DW_COMMON_DIR) not in sys.path:
     sys.path.insert(0, str(_DW_COMMON_DIR))
 import dw_client  # type: ignore  # noqa: E402
-from llm_json import load_file, loads  # noqa: E402
-
-for _s in (sys.stdout, sys.stderr):
-    try:
-        _s.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+from dataswarm.knowledge.engine.common.validation_feedback import load_file, loads  # noqa: E402
 
 _SOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")
 _EXCEL_SUFFIXES = {".xlsx", ".xlsm", ".xls"}

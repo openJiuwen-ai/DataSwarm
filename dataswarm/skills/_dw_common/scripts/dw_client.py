@@ -3,9 +3,9 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """dw_client.py —— skill 侧统一数据访问委托层（方案批次 2，替代直连 db_connector）。
 
-连接层已上收服务端（jiuwenswarm.common.db_connector），skill 侧不再持有连接代码。
+连接层已上收服务端（dataswarm.knowledge.engine.access.db_connector），skill 侧不再持有连接代码。
 本模块**保留 db_connector 的函数签名（首参 db_ref）**，内部经 subprocess 调
-`python -m jiuwenswarm.cli.dwcli` 走 web API——skill 脚本只需把
+`dwcli` 走 web API——skill 脚本只需把
 
     import db_connector as dc
 
@@ -17,8 +17,7 @@
 
 不提供：_acquire/_cursor/executemany 等底层连接 API（落库走服务端 inspection
 persist 端点，见 dwcli inspection persist/fix-persist）。
-纯函数（parse_db_ref/quote_ident）委托 dw_sql_utils；config 解析保持本地
-（datasource.yaml 文件读取，不读凭据段）。
+纯函数（parse_db_ref/quote_ident）委托 dw_sql_utils；元库名称从服务端上下文取得。
 """
 from __future__ import annotations
 
@@ -31,6 +30,7 @@ import time
 from pathlib import Path
 
 import dw_paths
+import dw_cli
 
 # dw_sql_utils 同目录（纯函数，无连接能力）
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -80,7 +80,7 @@ def _dwcli(*args: str, timeout: int | None = None) -> dict:
     这些错误语义是"请求未到达服务端"，重试无副作用。5xx/业务错误不重试
     （可能已执行，重复执行有副作用风险），原样抛出大声失败。
     """
-    cmd = [sys.executable or "python", "-m", "jiuwenswarm.cli.dwcli", *args]
+    cmd = dw_cli.command(*args)
     payload: dict = {}
     for attempt in range(3):
         proc = subprocess.run(cmd, capture_output=True, timeout=timeout or _DWCLI_TIMEOUT)  # noqa: S603
@@ -135,61 +135,17 @@ def _datasource_config_path() -> Path:
 _DATASOURCE_CONFIG = _datasource_config_path()
 
 
-def _read_config_key(key: str) -> str | None:
-    """读 config 顶层 key（default_db/metadata_db），轻量行解析。
-
-    每次调用重新取 _datasource_config_path()（支持测试注入与运行时配置变更），
-    模块级 _DATASOURCE_CONFIG 仅作历史位兼容回退。
-    """
-    cfg = _datasource_config_path()
-    if not cfg.is_file():
-        cfg = _DATASOURCE_CONFIG
-    if not cfg.is_file():
-        return None
-    try:
-        for line in cfg.read_text(encoding="utf-8").splitlines():
-            line = line.split("#", 1)[0].rstrip()
-            m = re.match(rf"^{key}\s*:\s*(.+)$", line.strip())
-            if m:
-                return m.group(1).strip().strip('"').strip("'")
-    except OSError:
-        pass
-    return None
-
-
-# ==========================================================================
-# config 顶层 key（本地文件读取，不 subprocess）
-# ==========================================================================
 def default_db_ref(workspace_id: str | None = None) -> str | None:
-    """读 datasource.yaml 的 default_db（业务库）。
+    """Retired business-source fallback; callers must select a source_id."""
+    raise ValueError("source_id is required for business access")
 
-    多工作空间（P4-2）：传 workspace_id 或设置 env JIUWENSWARM_WORKSPACE_ID
-    时经 dwcli datasource current 走 workspace_context 解析；多工作空间缺
-    上下文时 dwcli 大声失败（WORKSPACE_CONTEXT_REQUIRED），不静默落顶层键。
-    """
+
+def metadata_database_name(workspace_id: str | None = None) -> str:
+    """Read the server's configured metadata database name for this workspace."""
     wid = resolve_workspace_id(workspace_id)
-    if wid or os.environ.get("JIUWENSWARM_WORKSPACE_ID", "").strip():
-        try:
-            payload = _dwcli("datasource", "current", "--workspace-id", wid)
-        except WorkspaceContextError:
-            raise
-        return payload.get("business_db_ref") or _read_config_key("default_db")
-    return _read_config_key("default_db")
-
-
-def metadata_db_ref(workspace_id: str | None = None) -> str | None:
-    """读 datasource.yaml 的 metadata_db（系统元数据库）。
-
-    多工作空间语义同 default_db_ref。
-    """
-    wid = resolve_workspace_id(workspace_id)
-    if wid or os.environ.get("JIUWENSWARM_WORKSPACE_ID", "").strip():
-        try:
-            payload = _dwcli("datasource", "current", "--workspace-id", wid)
-        except WorkspaceContextError:
-            raise
-        return payload.get("metadata_db_ref") or _read_config_key("metadata_db")
-    return _read_config_key("metadata_db")
+    args = ("--workspace-id", wid) if wid else ()
+    payload = _dwcli("datasource", "meta", *args)
+    return str((payload.get("metadata") or {}).get("database") or "")
 
 
 def _read_config_section_key(section: str, key: str) -> str | None:
@@ -255,11 +211,16 @@ def quote_ident(db_ref: str, name: str) -> str:
 # ==========================================================================
 # 数据访问（经 dwcli，保留 db_connector 签名）
 # ==========================================================================
-def business_read(operation: str, db_ref: str = "", **arguments) -> dict:
+def business_read(operation: str, db_ref: str = "", *, source_id: str = "", **arguments) -> dict:
     """Call the shared authorized source API without interpreting source types."""
     import tempfile
 
-    body = {"operation": operation, "db_ref": db_ref, **arguments}
+    source_id = source_id or os.environ.get("JIUWENSWARM_SOURCE_ID", "").strip()
+    if not source_id:
+        raise ValueError("source_id is required for business access")
+    body = {"operation": operation, "source_id": source_id, **arguments}
+    if db_ref:
+        body["db_ref"] = db_ref
     with tempfile.TemporaryDirectory(prefix="dw_read_") as directory:
         path = Path(directory) / "request.json"
         path.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
@@ -381,20 +342,6 @@ def show_create_table(db_ref: str, table: str) -> dict:
     return {"table": table, "create_sql": create or "", "db": result["db"]}
 
 
-def execute(db_ref: str, sql: str, params=None, commit: bool = True,
-            role: str = "business") -> dict:
-    """DDL/DML 写操作 → dwcli sql ddl --confirm → {affected_rows, elapsed_ms, db}。
-
-    role 默认 business（业务库写）；写元库 dw_* 表（如规则 save/toggle）须显式
-    role="metadata"，否则元库 ref 过不了服务端 business role 校验（多工作空间 400）。
-    """
-    payload = _dwcli("sql", "ddl", "--db-ref", db_ref, "--sql", sql, "--confirm",
-                     "--role", role)
-    return {"affected_rows": payload.get("affected_rows"),
-            "elapsed_ms": payload.get("elapsed_ms", 0),
-            "db": {"type": None, "ref": db_ref}}
-
-
 # ==========================================================================
 # 语义增强通道（一期接线：指标召回术语扩展 + nl2sql 表混合召回）
 # ==========================================================================
@@ -410,38 +357,39 @@ def glossary_resolve(query_text: str, limit: int = 3) -> dict:
     return _dwcli("glossary", "resolve", "--q", query_text, "--limit", str(limit))
 
 
-def metric_recall(query_text: str, limit: int = 5, *, db_ref: str = "") -> dict:
-    """Discover published metrics; raises RuntimeError, OSError or TimeoutExpired on transport failure."""
-    args = ["metric-v2", "recall", "--q", query_text, "--limit", str(limit)]
-    if db_ref:
-        args += ["--db-ref", db_ref]
-    return _dwcli(*args)
+def metric_recall(query_text: str, limit: int = 5, *, source_id: str = "") -> dict:
+    """Discover published metrics; raises RuntimeError, OSError or TimeoutExpired on transport failure.
+
+    An empty ``source_id`` searches every source registered in the workspace.
+    """
+    selection = ["--source-id", source_id] if source_id else []
+    return _dwcli("metric-v2", "recall", "--q", query_text, "--limit", str(limit), *selection)
 
 
-def semantic_field_context(db_ref: str, table_specs: list[dict]) -> dict:
+def semantic_field_context(source_id: str, table_specs: list[dict]) -> dict:
     """Read bounded stored field observations through the authorized semantic API."""
     import tempfile
 
     with tempfile.TemporaryDirectory(prefix="field-context-") as folder:
         path = Path(folder) / "request.json"
-        path.write_text(json.dumps({"db_ref": db_ref, "tables": table_specs}), encoding="utf-8")
+        path.write_text(json.dumps({"source_id": source_id, "tables": table_specs}), encoding="utf-8")
         return _dwcli("semantic", "field-context", "--json-file", str(path))
 
 
-def semantic_vector_recall(db_ref: str, query_text: str, limit: int = 20) -> dict:
-    """schema 向量表/列语义召回（服务端 FAISS，按 db_ref 反查注册源）。
+def semantic_vector_recall(source_id: str, query_text: str, limit: int = 20) -> dict:
+    """schema 向量表/列语义召回（服务端 FAISS，按源身份过滤）。
 
     Returns:
         ``{"tables": [...], "query_vectors": [...], "warnings": [...]}``——
         服务端降级契约：通道关闭/未绑定返回空 tables + warning，**不是**错误。
         服务不可达时抛 RuntimeError，调用方降级词法召回。
     """
-    return _dwcli("semantic", "vector-recall", "--db-ref", db_ref,
+    return _dwcli("semantic", "vector-recall", "--source-id", source_id,
                   "--q", query_text, "--limit", str(limit))
 
 
-def semantic_value_matches(db_ref: str, query_text: str, limit: int = 20) -> dict:
-    """Value-dictionary entries that occur literally in the question (server side, by db_ref).
+def semantic_value_matches(source_id: str, query_text: str, limit: int = 20) -> dict:
+    """Value-dictionary entries that occur literally in the question (server side, by source_id).
 
     Returns:
         ``{"values": [{value, table, column, match_type}], "ambiguous":
@@ -449,5 +397,5 @@ def semantic_value_matches(db_ref: str, query_text: str, limit: int = 20) -> dic
         lists plus ``source_not_bound``; an unreachable service raises
         RuntimeError so the caller can carry on without it.
     """
-    return _dwcli("semantic", "value-matches", "--db-ref", db_ref,
+    return _dwcli("semantic", "value-matches", "--source-id", source_id,
                   "--q", query_text, "--limit", str(limit))

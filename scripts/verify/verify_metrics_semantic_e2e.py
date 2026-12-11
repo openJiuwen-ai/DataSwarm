@@ -175,7 +175,7 @@ def main() -> int:
     os.environ.setdefault("MYSQL_USER", args.mysql_user)
     os.environ["MYSQL_PASSWORD"] = args.mysql_password
 
-    from jiuwenswarm.channels.web.schema.ensure import ensure_system_schema
+    from dataswarm.knowledge.engine.common.schema.ensure import ensure_system_schema
 
     started = time.time()
     print(f"[ok] MySQL 连通 {host}:{port}")
@@ -190,7 +190,7 @@ def main() -> int:
 
     # 2. workspace_context 打桩（finally 恢复）——深集成链路里同事采集器的
     #    _execute 会经 set_current→resolve 安装上下文，一并打桩
-    from jiuwenswarm.common import workspace_context
+    from dataswarm.knowledge.engine.common import workspace_context
 
     saved = {fn: getattr(workspace_context, fn) for fn in (
         "current_workspace", "metadata_db_ref",
@@ -215,7 +215,7 @@ def main() -> int:
         t0 = _step("register-datasource")
         from datetime import datetime, timezone
 
-        from jiuwenswarm.channels.web.orchestration.db import _connect, _exec
+        from dataswarm.knowledge.engine.common.meta_db import _connect, _exec
 
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
         source_config = json.dumps({"user": args.mysql_user,
@@ -235,10 +235,8 @@ def main() -> int:
 
         # 5. 真实语义采集（同步）：information_schema → 指纹 → published 快照
         t0 = _step("semantic-collect")
-        from jiuwenswarm.channels.web.dataagent.semantic import repository, service
-        from jiuwenswarm.channels.web.dataagent.semantic.semantica import (
-            InMemorySemanticaAdapter,
-        )
+        from dataswarm.knowledge.engine.semantic import repository, service
+        from dataswarm.knowledge.engine.semantic.semantica import InMemorySemanticaAdapter
 
         collect_adapter = None if neo4j_mode else InMemorySemanticaAdapter()
         run = service.start_run(
@@ -256,7 +254,7 @@ def main() -> int:
 
         # 6. Ossie 导入 → 确认 ratio 角色
         t0 = _step("import-ossie")
-        from jiuwenswarm.channels.web.dataagent.metrics import store, versioning
+        from dataswarm.knowledge.engine.metrics import store, versioning
 
         imported = versioning.import_ossie(
             OSSIE_EXAMPLE.read_text(encoding="utf-8"), WORKSPACE,
@@ -319,9 +317,9 @@ def main() -> int:
 
         # 9. ask 语义召回 → compiler；query 二步执行 → 数值
         t0 = _step("ask-compiler")
-        from jiuwenswarm.channels.web.dataagent.metrics import llm as metrics_llm
-        from jiuwenswarm.channels.web.dataagent.metrics import service as metric_service
-        from jiuwenswarm.channels.web.dataagent.metrics.model import QuerySpec
+        from dataswarm.knowledge.engine.metrics import llm as metrics_llm
+        from dataswarm.knowledge.engine.metrics import service as metric_service
+        from dataswarm.knowledge.engine.metrics.model import QuerySpec
 
         spec_json = json.dumps({
             "spec": {"metrics": ["commerce.aov"], "group_by": ["orders.region"],
@@ -349,7 +347,7 @@ def main() -> int:
 
         # 10. R2 schema 通道：列名词汇经真实快照传导到指标
         t0 = _step("schema-recall-r2")
-        from jiuwenswarm.channels.web.dataagent.metrics import semantic_link
+        from dataswarm.knowledge.engine.metrics import semantic_link
 
         _r, snapshots = semantic_link.current_snapshots()
         hits, confidence = semantic_link.schema_recall(

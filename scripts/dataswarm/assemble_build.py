@@ -1,169 +1,199 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""assemble_build.py —— 还原组装：build/ = 基线 tag 浅 clone + git apply patch。
+"""Assemble the public checkout with the locked upstream jiuwenswarm and companion jiuwenbox subtrees.
 
-V4 单通道：patch 恒含全部内容差异（代码/测试/文档/配置，零排除），组装即
-「clone 基线 tag + apply patch」——与开发仓该稳定点逐字节一致，直接可运行。
-
-运行位置：归档形态 checkout（MR 分支 / 交付仓 develop、main 分支；本地模拟：MR worktree）。
-本脚本自包含（零内部依赖），随 sync 清单同步到 MR 分支。
-CI 用途（CI 工程脚本 ci_build.sh）：回放后在 build/ 内本地提交即可构建 whl（归档根目录
-直接跑 release_dataswarm.py 会被其布局 guard 拒绝）。
-
-基线 = 项目常量（jiuwenswarm 公共仓 + tag），不读 commit message（patch 只记录内容
-差异、不记录基准 tag，tag 必须由外部供给）：环境变量 DATASWARM_BASELINE_REPO /
-DATASWARM_BASELINE_TAG 可覆盖（CI 与基线升级时用）。克隆默认跳过 LFS 媒体拉取
-（基线 docs 视频 ~92MB，构建不需要，工作区留指针）。
-
-用法:
-    python scripts/dataswarm/assemble_build.py            # 首次组装 / 幂等重建
-    python scripts/dataswarm/assemble_build.py --refresh  # 删除旧 build 重建（换基线/污染时）
+Product code/docs/config come from the requested public Git ref, never an internal archive snapshot.
+--ref defaults to HEAD. --output chooses an isolated build directory; no source files are overwritten.
 """
+
 from __future__ import annotations
 
 import argparse
+import io
+import json
 import os
-import re
+from pathlib import Path
+import shutil
+import stat
 import subprocess
 import sys
-from pathlib import Path
+import tarfile
+import tempfile
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _source_layout import BASE_SOURCE_DIRS, BASE_SOURCE_PATHS, is_base_agent_guide, is_base_source  # noqa: E402
+
+REPO_ROOT = Path(os.environ.get("DATASWARM_FORK_REPO") or Path(__file__).resolve().parents[2]).resolve()
 BUILD_DIR = REPO_ROOT / "build"
 PATCH_FILE = "dataswarm/patch/dataswarm.patch"
+BASELINE_FILE = "dataswarm/baseline.json"
+GIT = shutil.which("git") or "git"
 
-# 基线（项目常量）：基线升级时改这里（debug/fork 工具同口径），CI 可用同名环境变量覆盖
-BASELINE_REPO = "https://gitcode.com/openJiuwen/jiuwenswarm.git"
-BASELINE_TAG = "workswarm0.2.6"
 
-if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
+def _remove_build(path: Path) -> None:
+    """Remove an already validated owned build, handling Git's read-only Windows object files."""
+
+    def writable(function, name, error):
+        if not isinstance(error, PermissionError):
+            raise error
+        os.chmod(name, stat.S_IWRITE)
+        function(name)
+
+    shutil.rmtree(path, onexc=writable)
 
 
 class AssembleError(RuntimeError):
-    """组装失败。"""
+    """The public checkout cannot be reconstructed safely."""
 
 
-def git(*args: str, cwd: Path | None = None, check: bool = True,
-        env: dict | None = None) -> subprocess.CompletedProcess:
-    proc = subprocess.run(["git", *args], cwd=cwd or REPO_ROOT, capture_output=True, env=env)
-    if check and proc.returncode != 0:
-        raise AssembleError(f"git {' '.join(args)}\n{proc.stderr.decode('utf-8', errors='replace').strip()}")
-    return proc
+def git(
+    *args: str, cwd: Path | None = None, check: bool = True, input: bytes | None = None
+) -> subprocess.CompletedProcess:
+    """Run Git without shell expansion, keeping object bytes intact."""
+    result = subprocess.run(
+        [GIT, "-c", "core.autocrlf=false", *args],
+        cwd=cwd or REPO_ROOT,
+        input=input,
+        capture_output=True,
+        env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"},
+    )
+    if check and result.returncode:
+        raise AssembleError(f"git {' '.join(args)}\n{result.stderr.decode('utf-8', 'replace')}")
+    return result
 
 
-def _resolve_baseline() -> dict:
-    """基线 = 脚本常量（公共仓 + tag），环境变量可覆盖；不读 commit message。
-
-    Returns:
-        {"repo": 基线仓 URL, "ref": 基线 tag}
-    """
-    return {
-        "repo": os.environ.get("DATASWARM_BASELINE_REPO", "").strip() or BASELINE_REPO,
-        "ref": os.environ.get("DATASWARM_BASELINE_TAG", "").strip() or BASELINE_TAG,
-    }
-
-
-def _clone_once(repo: str, ref: str) -> None:
-    # 基线 docs 媒体是 LFS 实体（~92MB，构建用不到）：跳过 smudge 只留指针，git add 会
-    # 原样透传指针、树不变（GIT_LFS_SKIP_SMUDGE=0 可显式拉取）。CI 上还避免 LFS 鉴权失败。
-    env = {**os.environ}
-    env.setdefault("GIT_LFS_SKIP_SMUDGE", "1")
-    # --no-checkout + autocrlf=false 物化：工作区必须与 blob 逐字节一致（LF 原样），
-    # 否则 Windows 全局 core.autocrlf=true 会把基线写成 CRLF，patch 上下文（LF）全部失配
-    git("clone", "--depth", "1", "--branch", ref, "--no-checkout", repo, str(BUILD_DIR), env=env)
-    git("-c", "core.autocrlf=false", "checkout", "-f", cwd=BUILD_DIR, env=env)
+def _extract(data: bytes, destination: Path) -> list[str]:
+    executable = []
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        for item in archive:
+            target = (destination / item.name).resolve()
+            if not target.is_relative_to(destination.resolve()) or item.issym() or item.islnk():
+                raise AssembleError(f"Unsafe archive member: {item.name}")
+            archive.extract(item, destination, filter="data")
+            if item.isfile() and item.mode & 0o111:
+                executable.append(item.name)
+    return executable
 
 
-def _ssh_to_https(url: str) -> str | None:
-    """SSH 形态地址转 HTTPS（CI 容器通常没有基线仓的 SSH key；公共仓 HTTPS 只读可克隆）。"""
-    for pattern in (r"^git@([^:]+):(.+)$", r"^ssh://(?:[^@/]+@)?([^/]+)/(.+)$"):
-        m = re.match(pattern, url.strip())
-        if m:
-            return f"https://{m.group(1)}/{m.group(2)}"
-    return None
-
-
-def _clone_baseline(repo: str, ref: str) -> None:
-    print(f"[*] 浅克隆基线 {repo} @ {ref} -> {BUILD_DIR.name}/ ...")
-    try:
-        _clone_once(repo, ref)
-    except AssembleError:
-        https = _ssh_to_https(repo)
-        if not https:
-            raise
-        print(f"[!] 克隆失败，改用 HTTPS 重试: {https}", file=sys.stderr)
-        import shutil
-        shutil.rmtree(BUILD_DIR, ignore_errors=True)
-        _clone_once(https, ref)
-
-
-def _apply_patch() -> None:
-    """patch 源自 HEAD 归档树对象层（工作区字节不可信），apply 前显式预检。"""
-    data = git("cat-file", "blob", f"HEAD:{PATCH_FILE}", check=False)
-    if data.returncode != 0 or not data.stdout:
-        if data.returncode != 0:
-            raise AssembleError(f"HEAD 树缺 {PATCH_FILE}")
-        print("[=] patch 为空——跳过 apply")
-        return
-    import tempfile
-    with tempfile.NamedTemporaryFile(prefix="dataswarm-replay-", suffix=".patch", delete=False) as fh:
-        fh.write(data.stdout)
-        patch_tmp = fh.name
-    try:
-        proc = git("-c", "core.autocrlf=false", "apply", "--check", patch_tmp,
-                   cwd=BUILD_DIR, check=False)
-        if proc.returncode != 0:
-            raise AssembleError("patch 预检失败（基线与 manifest 记录的 tag 不符？）:\n"
-                                + proc.stderr.decode("utf-8", errors="replace").strip())
-        git("-c", "core.autocrlf=false", "apply", patch_tmp, cwd=BUILD_DIR)
-    finally:
-        # CI 基础镜像 python3=3.7.4：unlink 的 missing_ok= 是 3.8+ 参数——patch 已 apply
-        # 成功仍会崩在临时文件清理（2026-11-03 ST 流水线实测），改 3.7 可用的等价写法
-        try:
-            Path(patch_tmp).unlink()
-        except FileNotFoundError:
-            pass
-    print("[OK] patch 已应用")
+def assemble(ref: str, destination: Path, *, refresh: bool = False) -> dict:
+    """Assemble a fresh, owned build from Git objects; refuse to erase unrelated directories."""
+    source_commit = git("rev-parse", f"{ref}^{{commit}}").stdout.decode().strip()
+    raw = git("show", f"{source_commit}:{BASELINE_FILE}")
+    meta = json.loads(raw.stdout)
+    if meta.get("format_version") != 6 or meta.get("source_paths") != list(BASE_SOURCE_PATHS):
+        raise AssembleError("V6 baseline.json 必须引入 jiuwenswarm/ 与配套 jiuwenbox/")
+    if not meta.get("commit") or not meta.get("repo") or not meta.get("ref"):
+        raise AssembleError("baseline.json 缺 repo/ref/commit")
+    destination = destination.resolve()
+    if destination == REPO_ROOT or destination in REPO_ROOT.parents:
+        raise AssembleError("构建输出不能覆盖源码仓库")
+    marker = destination / ".dataswarm-build.json"
+    if destination.exists():
+        if not marker.is_file():
+            raise AssembleError("输出不是受管构建目录；请指定新的 --output")
+        if not refresh:
+            raise AssembleError("输出已存在；使用 --refresh 从零重建")
+    with tempfile.TemporaryDirectory(prefix="dataswarm-assemble-", dir=destination.parent) as tmp:
+        temporary = Path(tmp)
+        objects = temporary / "base"
+        git("init", "-q", str(objects))
+        repo = os.environ.get("DATASWARM_BASELINE_REPO") or meta["repo"]
+        # A locally available pinned object avoids a network clone; the SHA is still checked below.
+        local = git("cat-file", "-e", f"{meta['commit']}^{{commit}}", check=False)
+        origin = str(REPO_ROOT) if local.returncode == 0 else repo
+        git("fetch", "--depth=1", "--no-tags", origin, meta["commit"], cwd=objects)
+        actual = git("rev-parse", "FETCH_HEAD^{commit}", cwd=objects).stdout.decode().strip()
+        if actual != meta["commit"]:
+            raise AssembleError("基线 commit 与锁定版本不一致")
+        stage = temporary / "tree"
+        stage.mkdir()
+        # Replay in Git's index, preserving binary content and executable modes even on Windows.
+        git("read-tree", "--empty", cwd=objects)
+        for directory in BASE_SOURCE_DIRS:
+            git("read-tree", f"--prefix={directory}/", f"{actual}:{directory}", cwd=objects)
+        baseline_paths = git("ls-files", "-z", cwd=objects).stdout.split(b"\0")
+        ordinary_docs = [p for p in baseline_paths if p and not is_base_source(p.decode("utf-8"))]
+        if ordinary_docs:
+            git("update-index", "--force-remove", "-z", "--stdin", cwd=objects, input=b"\0".join(ordinary_docs) + b"\0")
+        patch_result = git("show", f"{source_commit}:{PATCH_FILE}", check=False)
+        if patch_result.returncode:
+            raise AssembleError("开源分支缺 patch；请先通过归档 MR 合入")
+        if patch_result.stdout.strip():
+            patch_file = temporary / "source.patch"
+            patch_file.write_bytes(patch_result.stdout)
+            git("apply", "--cached", "--check", str(patch_file), cwd=objects)
+            git("apply", "--cached", str(patch_file), cwd=objects)
+        paths = git("ls-files", "-z", cwd=objects).stdout.split(b"\0")
+        if any(path and not is_base_source(path.decode("utf-8")) for path in paths):
+            raise AssembleError("patch 包含基座外文件")
+        base_tree = git("write-tree", cwd=objects).stdout.decode().strip()
+        executable = _extract(git("archive", base_tree, cwd=objects).stdout, stage)
+        git("init", "-q", str(stage))
+        # Product files are the public checkout itself. Never restore product files from a source anchor.
+        product = git("archive", source_commit, "--", ".",
+                      *[":(exclude)" + directory for directory in BASE_SOURCE_DIRS],
+                      ":(exclude)dataswarm/patch").stdout
+        executable.extend(_extract(product, stage))
+        public_paths = git("ls-tree", "-r", "--name-only", "-z", source_commit, "--", *BASE_SOURCE_PATHS).stdout
+        documentation = [
+            p.decode("utf-8") for p in public_paths.split(b"\0") if p and not is_base_source(p.decode("utf-8"))
+            and not is_base_agent_guide(p.decode("utf-8"))
+        ]
+        if documentation:
+            executable.extend(_extract(git("archive", source_commit, "--", *documentation).stdout, stage))
+        details = {
+            "source_commit": source_commit,
+            "baseline": meta,
+            "patch_blob": git("rev-parse", f"{source_commit}:{PATCH_FILE}").stdout.decode().strip(),
+        }
+        (stage / ".dataswarm-build.json").write_text(
+            json.dumps(details, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        git("-c", "core.autocrlf=false", "add", "-A", "-f", cwd=stage)
+        if executable:
+            git(
+                "update-index",
+                "--chmod=+x",
+                "-z",
+                "--stdin",
+                cwd=stage,
+                input=b"\0".join(name.encode("utf-8") for name in executable) + b"\0",
+            )
+        git(
+            "-c",
+            "user.name=DataSwarm build",
+            "-c",
+            "user.email=build@dataswarm.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "build: assemble public code and upstream patch",
+            cwd=stage,
+        )
+        # Only replace an explicitly marked build directory, after the new build has passed all checks.
+        if destination.exists():
+            _remove_build(destination)
+        shutil.move(str(stage), str(destination))
+    return details
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="组装 build/（基线浅 clone + apply patch）")
-    ap.add_argument("--refresh", action="store_true", help="删除旧 build 重建（换基线/怀疑污染时）")
-    args = ap.parse_args()
-
-    meta = _resolve_baseline()
-    print(f"[*] 基线: {meta['repo']} @ {meta['ref']}")
-
-    if args.refresh and BUILD_DIR.exists():
-        import shutil
-        shutil.rmtree(BUILD_DIR)
-        print("[refresh] 已删除旧 build/")
-
-    if not BUILD_DIR.exists():
-        _clone_baseline(meta["repo"], meta["ref"])
-    else:
-        head = git("rev-parse", "HEAD", cwd=BUILD_DIR, check=False).stdout.decode().strip()
-        tag = git("rev-parse", f"refs/tags/{meta['ref']}^{{commit}}",
-                  cwd=BUILD_DIR, check=False).stdout.decode().strip()
-        if head != tag:
-            print("[WARN] build HEAD 与基线 tag 不一致——建议 --refresh 重建", file=sys.stderr)
-
-    # 基线已就位：无条件还原到干净基线再重放（apply 需要干净基线）
-    # -x：patch 新增的 skill 等文件被 .gitignore 覆盖、属「被忽略的未跟踪文件」，
-    # 不带 -x 的 clean 不会删，二次 apply 会报 already exists
-    git("-c", "core.autocrlf=false", "reset", "--hard", "-q", "HEAD", cwd=BUILD_DIR)
-    git("clean", "-fdx", cwd=BUILD_DIR, check=False)
-    _apply_patch()
-
-    print(f"[OK] 组装完成: {BUILD_DIR} = 基线 {meta['ref']} + patch，"
-          "与开发稳定点逐字节一致（LFS 媒体保指针）")
-    print("     用途：CI 冒烟（build/ 内跑测试）与 whl 构建（CI 工程脚本 ci_build.sh）；"
-          "本地开发请用 develop_oss 全树")
+    """CLI shared by ordinary source MRs and patch MRs."""
+    parser = argparse.ArgumentParser(description="开源源码 + 基座子树 + patch → 完整构建树")
+    parser.add_argument("--refresh", action="store_true")
+    parser.add_argument("--ref", default="HEAD")
+    parser.add_argument("--output", type=Path, default=BUILD_DIR)
+    args = parser.parse_args()
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    details = assemble(args.ref, args.output, refresh=args.refresh)
+    print(f"[OK] {args.output}: public {details['source_commit'][:12]} + jiuwenswarm/ + jiuwenbox/ + patch")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (AssembleError, OSError, ValueError) as exc:
+        print(f"[FAIL] {exc}", file=sys.stderr)
+        sys.exit(1)

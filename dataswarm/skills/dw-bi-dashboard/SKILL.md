@@ -6,10 +6,7 @@ allowed_tools: [bash, read_file]
 
 # dw-bi-dashboard —— BI看板管理技能
 
-> **：本 skill 全部数据访问经
-> `dwcli`（`python -m jiuwenswarm.cli.dwcli`，端口自动发现（`DWAGENT_BASE`
-> 可覆盖）走 web API，脚本不再直连数据库。**要求 web 服务常驻**；服务不可达时 dwcli
-> 退出码 2 并提示连接失败。
+> 本 skill 通过独立 `dwcli` 访问 DataSwarm API。可用 `DWAGENT_BASE` 指定地址。
 
 ## 用途
 管理 BI看板的维度定义、看板和卡片。支持从 dw-report 产出直接导入看板。
@@ -28,8 +25,6 @@ allowed_tools: [bash, read_file]
 - 用 `pymysql` 直连 Doris bigdata 写 INSERT
 - 用 `code` 工具手写 SQL 语句绕过 API
 
-**原因**：web 后端进程连哪个库由 `~/.dataswarm/config/datasource.yaml` 的 `metadata_db` 字段决定（具体指向随部署环境变化，用 `dwcli datasource current` 查询）。直写本地 SQLite 会让前端读不到（前端读后端 HTTP，后端读元数据库），且库指向迁移后本地副本即失效。
-
 **唯一允许的写入路径**：
 1. 调 `dashboard_tool.py` CLI（内部走 HTTP）
 2. 直接 curl/Python requests 调 `/api/dataagent/dashboard/` REST API
@@ -41,29 +36,16 @@ allowed_tools: [bash, read_file]
 ```bash
 python scripts/dashboard_tool.py import-report \
   --spec-path "~/.dataswarm/artifact/analysis/report_<ts>_spec.json" \
-  [--dashboard-name "Olist运营看板"] \
-  --datasource-ref "doris://<biz_database>"
+  [--dashboard-name "经营看板"] \
+  --source-id "<source_id>"
 ```
 
 注意：子命令是 `import-report`，**不要**加 `--action` 前缀。
 
-### ⚠️ datasource-ref 必传且必须指向业务库（最常见的看板空白根因）
+### 选择卡片数据源
 
-`datasource_ref` 决定**卡片 SQL 在哪个库执行**（KPI 卡、图表卡、指标 calc_sql、维度 value_sql 都是）：
-
-- ✅ **必传，填业务库 ref**：从 `dwcli datasource current` 返回的 `business_db_ref` 取（当前工作空间绑定的业务库）
-- ❌ **留空 = 卡片 SQL 落到系统元数据库**（服务端回退逻辑是 `datasource_ref or META_DB_REF`），业务表在元数据库不存在 → 渲染报错/看板空白。**这是已发生过的事故**，留空不是"用默认业务库"的意思
-- ❌ `doris://` 空指针不可靠：需要 config `doris:` 段配了 `database:` 才有值，当前指针形态配置下可能解析不出业务库
-- 元数据库 ref（`datasource current` 的 `metadata_db_ref`）只有一种用途：卡片 SQL **刻意查 `dw_*` 元数据表**时才填它。业务数据卡片一律不填这个
-
-导入后验证：`dwcli dashboard cards --dashboard-id <id>`（或 list-cards）检查每张卡的 `datasource_ref` 非空且指向业务库；空了就 update 卡片补上，不要等渲染才发现。
-
-### datasource-ref 取值规范
-
-- `doris://<biz_database>` —— 业务库 ref（从 `dwcli datasource current` 的 `business_db_ref` 取，勿写死库名）。卡片 SQL 跑业务数据**必须**用这个，见上节。
-- 元数据库 ref —— **系统元数据库**（从 `dwcli datasource current` 的 `metadata_db_ref` 取），存 `dw_bi_*` 表本身。**不要**把它当业务数据卡片的 `datasource-ref`。
-- **不要**写 `doris://biz/olist` 这种自造路径，后端解析它会去 config 找 `biz` 段，找不到就报错或走错库。
-- **不要留空**：留空时服务端回退到元数据库（`datasource_ref or META_DB_REF`），业务表查不到，看板空白。
+用 `dwcli datasource current` 列出当前空间的源。为含 SQL 的卡片选择 `sources` 中的 `source_id`。
+导入后用 `dwcli dashboard cards --id <id>` 检查卡片绑定。
 
 ### 通过 HTTP API 操作
 
@@ -73,12 +55,12 @@ python scripts/dashboard_tool.py import-report \
 # 新建看板
 curl -X POST http://127.0.0.1:16173/api/dataagent/dashboard/dashboards \
   -H 'Content-Type: application/json' \
-  -d '{"name":"Olist运营看板"}'
+  -d '{"name":"经营看板"}'
 
-# 添加卡片（datasource_ref 必填业务库 ref，sql_query 在该库执行）
+# 添加卡片（source_id 必填已注册数据源 ID，sql_query 在该库执行）
 curl -X POST http://127.0.0.1:16173/api/dataagent/dashboard/dashboards/<dash_id>/cards \
   -H 'Content-Type: application/json' \
-  -d '{"title":"GMV趋势","card_type":"chart","sql_query":"SELECT ...","chart_spec":{"type":"line","x":"month","y":"gmv"},"datasource_ref":"doris://<biz_database>"}'
+  -d '{"title":"GMV趋势","card_type":"chart","sql_query":"SELECT ...","chart_spec":{"type":"line","x":"month","y":"gmv"},"source_id":"<source_id>"}'
 
 # 渲染看板
 curl -X POST http://127.0.0.1:16173/api/dataagent/dashboard/dashboards/<dash_id>/render
@@ -145,7 +127,7 @@ KPI SQL 写法规约：
 - 用 `ROUND(...)` 控制小数位（GMV 2 位、比率 2 位）
 - 取最新日期的快照：`WHERE dt=(SELECT MAX(dt) FROM ...)` 或子查询 `ROW_NUMBER() OVER(PARTITION BY ...) WHERE rn=1`
 
-导入时传 `--datasource-ref "doris://<biz_database>"`（业务库），spec 里所有 SQL 统一落这个库——留空会全部落到元数据库，渲染时空白。
+导入时传 `--source-id "<source_id>"`（业务库），spec 里所有 SQL 统一落这个库——留空会全部落到元数据库，渲染时空白。
 
 ### 验证清单（导入前必跑）
 

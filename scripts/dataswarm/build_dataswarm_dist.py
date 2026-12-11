@@ -15,7 +15,7 @@ whl 内容 = 后端源码 + 前端 dist（package-data）+ resources（config/sk
 Release 页面其余资产（source code zip/tar.gz 等）由 GitCode 打 tag 自动生成。
 
 构建机布局（本地 / 云端 CI 同一条命令）：
-- **在 develop_oss 全树检出上运行**（jiuwenswarm/ 布局）：git 对象层导出 HEAD 树。
+- **在已提交完整源码的检出上运行**（jiuwenswarm/ 布局）：git 对象层导出 HEAD 树。
 - 归档形态检出（MR 分支 / 交付仓 develop，dataswarm/patch 布局）的**根目录**不支持
   直接构建：CI 先在归档根跑 assemble_build.py 回放出 build/、在 build/ 内本地提交
   （HEAD 即全树），再在 build/ 内运行本脚本——全流程见 CI 工程脚本 ci_build.sh。
@@ -31,8 +31,9 @@ Release 页面其余资产（source code zip/tar.gz 等）由 GitCode 打 tag �
     python scripts/dataswarm/build_dataswarm_dist.py
     python scripts/dataswarm/build_dataswarm_dist.py --skip-frontend-build
     python scripts/dataswarm/build_dataswarm_dist.py --version 0.3.0
-    （在 develop_oss 检出的仓根上运行）
+    （在已提交完整源码的仓根上运行）
 """
+
 from __future__ import annotations
 
 import argparse
@@ -59,22 +60,27 @@ DIST_IN_PKG = "jiuwenswarm/channels/web/frontend/dist"  # 包内路径：组合�
 
 # 导出树裁剪：纯开发态内容不进构建现场（whl 内容另由 setuptools packages.find 决定）
 EXCLUDES = [
-    ":(exclude).claude",                                  # AI 工具配置
-    ":(exclude)tests",                                    # 单元测试
-    ":(exclude)scripts/dataswarm/fork",                   # 归档工具（工作流专用，不进产品包）
-    ":(exclude)scripts/legacy-build",                     # 旧完整树仓库遗留，路径已失效
+    ":(exclude).claude",  # AI 工具配置
+    ":(exclude)tests",  # 单元测试
+    ":(exclude)scripts/dataswarm/fork",  # 归档工具（工作流专用，不进产品包）
+    ":(exclude)scripts/legacy-build",  # 旧完整树仓库遗留，路径已失效
     ":(exclude)orchestration-inspection-bridge-plan.md",  # 内部方案文档
 ]
 
 # whl 产物自检断言（package-data / entry_points 关键项）
 WHL_MUST_EXIST = [
+    "jiuwenbox/server/app.py",
+    "jiuwenbox/configs/default-policy.yaml",
+    "dataswarm/skills/dw-analysis/SKILL.md",
+    "dataswarm/skills/_dw_common/scripts/dw_paths.py",
+    "dataswarm/skills/data-insight/scripts/analyzer.py",
     "jiuwenswarm/channels/web/frontend/dist/index.html",  # 前端 dist
-    "jiuwenswarm/start_services.py",                      # 服务编排（dataswarm-start）
-    "jiuwenswarm/init_workspace.py",                      # 运行时初始化（dataswarm-init）
+    "jiuwenswarm/start_services.py",  # 服务编排（dataswarm-start）
+    "jiuwenswarm/init_workspace.py",  # 运行时初始化（dataswarm-init）
     # 系统表 DDL（ensure 包内兜底；与 resolve_schema_dir 的 sentinel 同文件）
     "jiuwenswarm/resources/deploy-schema/ddl/dw_datasources.ddl.sqlite.sql",
 ]
-WHL_MUST_ENTRY_POINTS = ["dataswarm-start", "dataswarm-init"]
+WHL_MUST_ENTRY_POINTS = ["dataswarm-start", "dataswarm-init", "jiuwenbox", "jiuwenbox-server"]
 
 
 def _pyproject_version() -> str:
@@ -85,6 +91,9 @@ def _pyproject_version() -> str:
 
 def _baseline_ref() -> str | None:
     """基线 tag：读 fork_config 的 baseline 段（无则 None）。"""
+    product = REPO_ROOT / "dataswarm" / "baseline.json"
+    if product.is_file():
+        return json.loads(product.read_text(encoding="utf-8"))["ref"]
     path = REPO_ROOT / "scripts" / "dataswarm" / "fork" / "fork_config.yaml"
     if not path.is_file():
         return None
@@ -95,17 +104,18 @@ def _baseline_ref() -> str | None:
 
 
 def _detect_layout() -> str:
-    """构建机检出布局：develop_oss 全树（jiuwenswarm/）；归档检出（dataswarm/patch）不支持构建。
+    """构建机检出布局：完整源码树（jiuwenswarm/）；归档检出（dataswarm/patch）不支持构建。
 
     build/ 组装现场（基线浅 clone，含 jiuwenswarm/）会被误判——由 _assert_packable 拦截。
     """
     if (REPO_ROOT / "jiuwenswarm").is_dir():
-        return "develop_oss"
+        return "full-source"
     if (REPO_ROOT / "dataswarm" / "patch").is_dir():
         raise OverlayError(
             "当前是归档形态检出（MR 分支 / 交付仓 CI 布局）——先在归档根跑 "
             "scripts/dataswarm/assemble_build.py 回放出 build/，并在 build/ 内本地提交"
-            "（HEAD 即全树）后再构建；CI 全流程见 CI 工程脚本 ci_build.sh")
+            "（HEAD 即全树）后再构建；CI 全流程见 CI 工程脚本 ci_build.sh"
+        )
     raise OverlayError(f"未识别的检出布局: {REPO_ROOT}（既无 jiuwenswarm/ 也无 dataswarm/patch）")
 
 
@@ -116,11 +126,12 @@ def _assert_packable() -> None:
         raise OverlayError(
             "HEAD 树不含 scripts/dataswarm/build_dataswarm_dist.py——疑似在 build/ 组装现场"
             "或基线浅 clone 上运行（git archive 只会导出基线树，产物缺 delta）。"
-            "请在 develop_oss 检出的仓根上运行。")
+            "请在已提交完整源码的仓根上运行。"
+        )
 
 
 def _frontend_dir(layout: str, tree_ref: str) -> tuple[Path, Path | None]:
-    """前端构建目录：develop_oss 工作区全树。
+    """前端构建目录：完整源码工作区全树。
 
     Returns:
         (frontend_dir, export_root)：export_root 恒 None（保留二元组签名兼容调用方）。
@@ -129,7 +140,7 @@ def _frontend_dir(layout: str, tree_ref: str) -> tuple[Path, Path | None]:
 
 
 def _source_tree_ref(layout: str) -> str:
-    """源码树导出 ref：develop_oss 全树用 HEAD。"""
+    """源码树导出 ref：完整源码树用 HEAD。"""
     return "HEAD"
 
 
@@ -174,7 +185,7 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
         with tarfile.open(fileobj=io.BytesIO(_archive_tree_bytes(tree_ref))) as tf:
             tf.extractall(export, filter="data")
         # 前置断言：构建现场残缺（如导出树缺基座包目录）会让 setuptools 静默产空包
-        for probe in ("pyproject.toml", "jiuwenswarm/start_services.py", "jiuwenbox/src"):
+        for probe in ("pyproject.toml", "jiuwenswarm/start_services.py", "dataswarm/skills"):
             if not (export / probe).exists():
                 top = sorted(p.name for p in export.iterdir())[:20]
                 raise OverlayError(f"构建现场残缺：导出树缺 {probe}（顶层: {top}）")
@@ -182,9 +193,11 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
         with open(export / "pyproject.toml", "rb") as fh:
             py_meta = tomllib.load(fh)
         proj = py_meta.get("project", {})
-        print(f"    导出树 pyproject: name={proj.get('name')} version={proj.get('version')} "
-              f"backend={py_meta.get('build-system', {}).get('build-backend')} "
-              f"setup.py={(export / 'setup.py').exists()} setup.cfg={(export / 'setup.cfg').exists()}")
+        print(
+            f"    导出树 pyproject: name={proj.get('name')} version={proj.get('version')} "
+            f"backend={py_meta.get('build-system', {}).get('build-backend')} "
+            f"setup.py={(export / 'setup.py').exists()} setup.cfg={(export / 'setup.cfg').exists()}"
+        )
         dist_in = export / DIST_IN_PKG
         shutil.copytree(dist_dir, dist_in, dirs_exist_ok=True)
         # 系统表 DDL 注入包内（同前端 dist：仓根资产构建时注入，不进 git 树）。源取
@@ -193,11 +206,11 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
         schema_src = export / "deploy" / "schema"
         if not (schema_src / "ddl").is_dir():
             raise OverlayError(f"导出树缺系统 schema 真相源: {schema_src}")
-        shutil.copytree(schema_src, export / "jiuwenswarm" / "resources" / "deploy-schema",
-                        dirs_exist_ok=True)
+        shutil.copytree(schema_src, export / "jiuwenswarm" / "resources" / "deploy-schema", dirs_exist_ok=True)
         py = export / "pyproject.toml"
-        text = re.sub(r'^version\s*=\s*"[^"]*"', f'version = "{version}"',
-                      py.read_text(encoding="utf-8"), count=1, flags=re.M)
+        text = re.sub(
+            r'^version\s*=\s*"[^"]*"', f'version = "{version}"', py.read_text(encoding="utf-8"), count=1, flags=re.M
+        )
         py.write_text(text, encoding="utf-8")
         whl_out = export / "whl-out"
         # 构建环境诊断：CI 镜像可能预设 PYTHONPATH 指向系统 site-packages，把旧
@@ -206,24 +219,34 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
         env_py = sys.executable
         build_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
         probe = subprocess.run(
-            [env_py, "-c",
-             "import sys, setuptools;"
-             "print('setuptools', setuptools.__version__, setuptools.__file__);"
-             "print('sys.path[:3]', sys.path[:3])"],
-            capture_output=True, text=True, env=build_env)
+            [
+                env_py,
+                "-c",
+                "import sys, setuptools;"
+                "print('setuptools', setuptools.__version__, setuptools.__file__);"
+                "print('sys.path[:3]', sys.path[:3])",
+            ],
+            capture_output=True,
+            text=True,
+            env=build_env,
+        )
         if probe.returncode != 0:
-            raise OverlayError("当前 python 环境缺 setuptools（先 pip install setuptools build wheel）"
-                               f"：{probe.stderr.strip()[-500:]}")
+            raise OverlayError(
+                f"当前 python 环境缺 setuptools（先 pip install setuptools build wheel）：{probe.stderr.strip()[-500:]}"
+            )
         print("    构建环境: " + probe.stdout.strip().replace("\n", "\n    "))
         print(f">>> python -m build --wheel --no-isolation  (cwd={export})")
-        proc = subprocess.run([env_py, "-m", "build", "--wheel", "--no-isolation",
-                               "--outdir", str(whl_out)],
-                              cwd=export, capture_output=True, text=True, env=build_env)
+        proc = subprocess.run(
+            [env_py, "-m", "build", "--wheel", "--no-isolation", "--outdir", str(whl_out)],
+            cwd=export,
+            capture_output=True,
+            text=True,
+            env=build_env,
+        )
         if proc.stdout.strip():
             print(proc.stdout.strip()[-2000:])
         if proc.returncode != 0:
-            raise OverlayError(f"python -m build 失败（exit {proc.returncode}）: "
-                               f"{proc.stderr.strip()[-2000:]}")
+            raise OverlayError(f"python -m build 失败（exit {proc.returncode}）: {proc.stderr.strip()[-2000:]}")
         if proc.stderr.strip():
             print(f"    build stderr 尾部: {proc.stderr.strip()[-1500:]}")
         whls = sorted(whl_out.glob("*.whl"))
@@ -241,13 +264,12 @@ def _archive_tree_bytes(tree_ref: str) -> bytes:
     """git archive 导出树（bytes 直传，mode 来自 tree 对象不经文件系统）。
 
     显式 ``core.autocrlf=false``：构建机 autocrlf=true 时 git archive 会把
-    文本 smudge 成 CRLF，whl 内 skills/resources 与 develop_oss 工作区（LF）
+    文本 smudge 成 CRLF，whl 内 skills/resources 与 完整源码工作区（LF）
     byte 漂移——安装版 dataswarm-init 将 runtime skills 覆盖为 CRLF 版本后，
     评测 preflight 的 dev/runtime sha256 一致性检查必挂（对齐 archive_delta.py
     的 eol 纪律：归档产物生成一律禁用 autocrlf）。
     """
-    return git("-c", "core.autocrlf=false",
-               "archive", "--format=tar", tree_ref, "--", ".", *EXCLUDES).stdout
+    return git("-c", "core.autocrlf=false", "archive", "--format=tar", tree_ref, "--", ".", *EXCLUDES).stdout
 
 
 def _write_sha256(path: Path) -> str:
@@ -269,12 +291,27 @@ def _verify_whl(whl_path: Path, export: Path | None = None) -> None:
             diag = [f"whl 条目 {len(names)} 个，前 20: {sorted(names)[:20]}"]
             if export is not None:
                 diag.append(f"构建现场顶层: {sorted(p.name for p in export.iterdir())}")
-                diag.append(f"jiuwenswarm/ 存在: {(export / 'jiuwenswarm').is_dir()}，"
-                            f"jiuwenbox/src 存在: {(export / 'jiuwenbox/src').is_dir()}")
-            raise OverlayError("自检失败，whl 缺失关键文件: "
-                               f"{missing}\n  诊断: " + "\n  诊断: ".join(diag))
+                diag.append(
+                    f"jiuwenswarm/ 存在: {(export / 'jiuwenswarm').is_dir()}，"
+                    f"jiuwenbox/src 存在: {(export / 'jiuwenbox/src').is_dir()}"
+                )
+            raise OverlayError(f"自检失败，whl 缺失关键文件: {missing}\n  诊断: " + "\n  诊断: ".join(diag))
         if any("node_modules" in n for n in names):
             raise OverlayError("自检失败: whl 混入 node_modules")
+        product_names = {
+            "dw-analysis",
+            "dw-report",
+            "dw-metrics",
+            "dw-db-connector",
+            "dw-datasource-onboarding",
+            "dw-bi-dashboard",
+            "nl2sql",
+            "data-insight",
+            "_dw_common",
+        }
+        prefix = "jiuwenswarm/resources/agent/workspace/skills/"
+        if any(n.startswith(prefix) and n[len(prefix) :].split("/")[0] in product_names for n in names):
+            raise OverlayError("自检失败: 产品技能仍残留于基座资源目录")
         ep_file = next((n for n in names if n.endswith(".dist-info/entry_points.txt")), None)
         if not ep_file:
             raise OverlayError("自检失败: whl 缺 entry_points.txt")
@@ -287,8 +324,7 @@ def _verify_whl(whl_path: Path, export: Path | None = None) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description="构建 DataSwarm 发布包（后端源码 + 前端 dist + 运行脚本）")
     ap.add_argument("--version", default=None, help="版本号（缺省取 pyproject.toml 的 version）")
-    ap.add_argument("--skip-frontend-build", action="store_true",
-                    help="跳过 npm ci/build（要求前端 dist 已是最新）")
+    ap.add_argument("--skip-frontend-build", action="store_true", help="跳过 npm ci/build（要求前端 dist 已是最新）")
     args = ap.parse_args()
 
     version = args.version or _pyproject_version()
@@ -305,17 +341,18 @@ def main() -> int:
     return _package(tree_ref, version, dist_dir, layout, head, baseline_ref)
 
 
-def _package(tree_ref: str, version: str, dist_dir: Path, layout: str,
-             head: str, baseline_ref: str | None) -> int:
-    stats = {"frontend_files": sum(1 for p in dist_dir.rglob("*") if p.is_file()),
-             "frontend_bytes": sum(p.stat().st_size for p in dist_dir.rglob("*") if p.is_file())}
+def _package(tree_ref: str, version: str, dist_dir: Path, layout: str, head: str, baseline_ref: str | None) -> int:
+    stats = {
+        "frontend_files": sum(1 for p in dist_dir.rglob("*") if p.is_file()),
+        "frontend_bytes": sum(p.stat().st_size for p in dist_dir.rglob("*") if p.is_file()),
+    }
     meta = {
         "product": "DataSwarm",
         "version": version,
         "source": f"{layout}-checkout",
         "upstream_base": {"ref": baseline_ref},
         "commit": head,
-        "excludes": [e[len(":(exclude)"):] for e in EXCLUDES],
+        "excludes": [e[len(":(exclude)") :] for e in EXCLUDES],
         "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
 
@@ -324,7 +361,8 @@ def _package(tree_ref: str, version: str, dist_dir: Path, layout: str,
     whl_p = _build_whl(tree_ref, version, dist_dir, OUT_DIR)
 
     (OUT_DIR / f"dataswarm-{version}-release-manifest.json").write_text(
-        json.dumps({**meta, "frontend": stats}, ensure_ascii=False, indent=2), encoding="utf-8")
+        json.dumps({**meta, "frontend": stats}, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
     print("[3/5] sha256 校验和...")
     sha_whl = _write_sha256(whl_p)

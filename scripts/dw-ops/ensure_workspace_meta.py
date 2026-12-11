@@ -127,7 +127,7 @@ def _verify_workspace(meta_ref: str, schema_dir: Path, dialect: str) -> tuple[li
     Returns:
         (漂移明细行列表, 实际检查的表数)。空列表代表无列级漂移。
     """
-    from jiuwenswarm.common import db_connector as dc
+    from dataswarm.knowledge.engine.access import db_connector as dc
 
     drifts: list[str] = []
     # 只比对建表 DDL：sqlite 侧另有 CREATE INDEX 语句文件（如 idx_bi_*），
@@ -189,7 +189,7 @@ def _add_missing_columns(meta_ref: str, schema_dir: Path, dialect: str) -> tuple
     Returns:
         (成功补列明细 ["表.列", ...], 失败明细 ["表.列: 原因", ...])。
     """
-    from jiuwenswarm.common import db_connector as dc
+    from dataswarm.knowledge.engine.access import db_connector as dc
 
     added: list[str] = []
     failed: list[str] = []
@@ -231,7 +231,7 @@ def _ensure_one(meta_ref: str, schema_dir: Path, dialect: str) -> dict:
         {"tables": [...], "esteps": {"步骤名": 结果文本}} 形态的结果字典；
         任一步失败时结果文本为 "失败: <原因>"。
     """
-    from jiuwenswarm.channels.web.schema.ensure import ensure_system_schema
+    from dataswarm.knowledge.engine.common.schema.ensure import ensure_system_schema
 
     out: dict = {"tables": [], "already": 0, "esteps": {}}
 
@@ -255,7 +255,7 @@ def _ensure_one(meta_ref: str, schema_dir: Path, dialect: str) -> dict:
         out["esteps"]["按 DDL 补列"] = f"失败: {exc}"
 
     try:
-        from jiuwenswarm.channels.web import inspection_service
+        from dataswarm.knowledge.engine.governance import inspection_service
         inspection_service.ensure_review_columns(meta_ref)
         # 该函数内部对加列失败只写 warning 不抛异常，此处无法区分，如实标注
         out["esteps"]["dw_inspection_findings 评审 3 列（模块接口兜底）"] = "已应用（内部失败仅告警）"
@@ -263,7 +263,7 @@ def _ensure_one(meta_ref: str, schema_dir: Path, dialect: str) -> dict:
         out["esteps"]["dw_inspection_findings 评审 3 列（模块接口兜底）"] = f"失败: {exc}"
 
     try:
-        from jiuwenswarm.channels.web import inspection_service
+        from dataswarm.knowledge.engine.governance import inspection_service
         ok = inspection_service.ensure_runs_columns(meta_ref)
         out["esteps"]["dw_inspection_runs.workspace_id（模块接口兜底）"] = (
             "已应用" if ok else "失败（见后端告警）"
@@ -288,7 +288,7 @@ def main() -> int:
                     help="不刷新 ~/.jiuwenswarm/deploy-schema 副本")
     args = ap.parse_args()
 
-    from jiuwenswarm.common import workspace_context
+    from dataswarm.knowledge.engine.common import workspace_context
 
     if not args.skip_runtime_sync and not args.dry_run:
         runtime_schema_dst = _runtime_schema_dst()
@@ -318,8 +318,8 @@ def main() -> int:
         return 0
 
     if args.verify:
-        from jiuwenswarm.common import db_connector as _dc
-        from jiuwenswarm.channels.web.schema.ensure import resolve_schema_dir
+        from dataswarm.knowledge.engine.access import db_connector as _dc
+        from dataswarm.knowledge.engine.common.schema.ensure import resolve_schema_dir
 
         schema_dir = args.schema_src if (args.schema_src / "ddl").is_dir() else resolve_schema_dir()
         print(f"[verify] DDL 源: {schema_dir}\n")
@@ -345,7 +345,7 @@ def main() -> int:
 
     failures = 0
     for rec in records:
-        from jiuwenswarm.common import db_connector as _dc
+        from dataswarm.knowledge.engine.access import db_connector as _dc
 
         dialect = _dc.parse_db_ref(rec.metadata_db_ref).get("type", "sqlite")
         print(f"── 工作空间 {rec.workspace_id} ({rec.name}) ──")

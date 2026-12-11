@@ -6,7 +6,7 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `deploy/schema/ddl/`、`scripts/dw-ops/{sync_schema,ensure_workspace_meta}.py`、`ensure_system_schema` |
-| 最近一次修订日期 | 2026-12-01 |
+| 最近一次修订日期 | 2026-12-03 |
 | 关联 feature | （暂无） |
 
 ## 范围 / 边界
@@ -38,10 +38,10 @@
 
 ## 数据结构 / 状态机
 
-- 表集合（示例）：`dw_analysis_sessions`、`dw_analysis_query_runs`、`dw_datasources`、`dw_business_knowledge`、`dw_bi_dashboards`、`dw_bi_dashboard_cards`、`dw_bi_dimensions`、`dw_inspection_findings`、`dw_inspection_fixes`、`column_lineage`、`dw_tasks`、`dw_task_runs`、`dw_task_instances`、`dw_workflows`、`dw_workflow_nodes`、`dw_semantic_change_events`、`dw_semantic_side_effect_tasks`、`dw_semantic_asset_impacts`、`dw_semantic_runs` 等。
+- 表集合（示例）：`dw_analysis_sessions`、`dw_analysis_query_runs`、`dw_datasources`、`dw_business_knowledge`、`dw_bi_dashboards`、`dw_bi_dashboard_cards`、`dw_bi_dimensions`、`dw_inspection_findings`、`dw_inspection_fixes`、`dw_semantic_change_events`、`dw_semantic_side_effect_tasks`、`dw_semantic_asset_impacts`、`dw_semantic_runs` 等。
 - 每张表：`.ddl.sqlite.sql` + `.ddl.mysql.sql` 成对存在。
 
 ## 与其它 spec 的关系
 
-- 下游：S05（语义表）、S08（变更事件/副作用表）、S10（编排表）、S02（分析会话/查询运行表）都依赖本规约的表与方言。
+- 下游：S05（语义表）、S08（变更事件/副作用表）、S02（分析会话/查询运行表）都依赖本规约的表与方言。
 - 关联：S15 的 patch/归档必须携带双方言 DDL。

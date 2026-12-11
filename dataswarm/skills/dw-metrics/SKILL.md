@@ -9,9 +9,8 @@ allowed_tools: [bash, read_file]
 
 数仓**指标语义层 V2**：Ossie 导入 → 修订/发布 → 语义投影 → 双通路取数。
 
-> **API 化**：全部数据访问经 `dwcli`（`python -m jiuwenswarm.cli.dwcli`，默认
-> 端口自动发现（`DWAGENT_BASE` 可覆盖）走 web API。**要求 web 服务
-> 常驻**；不可达时脚本退出码 2 并提示连接失败。
+> 全部数据访问经独立 `dwcli` 访问 DataSwarm API，地址可用 `DWAGENT_BASE` 指定。
+> 服务不可达时脚本退出码 2 并提示连接失败。
 
 ## 边界（与相邻 skill 分工，MUST 遵守）
 
@@ -44,7 +43,7 @@ S={skill_directory}/scripts/metric_query.py
 
 # 只读
 python $S list                                    # 指标清单（metric_key/单位/是否已发布）
-python -m jiuwenswarm.cli.dwcli metric-v2 recall --q "用户原话" --limit 5  # 有界候选发现，返回发布定义
+dwcli metric-v2 recall --q "用户原话" --limit 5 [--source-id <source_id>]  # 有界候选发现，返回发布定义；不指定数据源时在当前工作空间的全部数据源里召回
 python $S get --key commerce.gmv                  # 详情：修订历史/口径/维度/粒度/依赖/待确认映射数
 python $S context --key commerce.gmv              # 语义上下文：概念/分子分母/字段（需已发布）
 python $S releases                                # 发布批次与投影状态

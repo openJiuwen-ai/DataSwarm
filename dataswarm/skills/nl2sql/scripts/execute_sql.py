@@ -6,15 +6,8 @@ import os
 import sys
 import tempfile
 
-# 固定标准输出编码，不跟系统 locale（中文 Windows 是 cp936）走，见 _db_client.py
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        getattr(_stream, "reconfigure")(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _db_client import query, emit, classify_error, failure  # noqa: E402
+from _db_client import (query, emit, classify_error, failure, add_selection_args, apply_selection_args)  # noqa: E402
 
 
 HEAD_ROWS = 10  # export.head 携带的行数（不含表头）
@@ -54,7 +47,9 @@ def execute_sql(sql: str) -> dict:
 def main():
     parser = argparse.ArgumentParser(description="SQL execution + CSV export")
     parser.add_argument("--sql", required=True)
+    add_selection_args(parser)
     args = parser.parse_args()
+    apply_selection_args(args)
     result = execute_sql(args.sql)
     if not result.get("ok"):
         print(json.dumps(result, ensure_ascii=True, default=str), file=sys.stderr)

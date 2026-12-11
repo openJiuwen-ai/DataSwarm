@@ -4,7 +4,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _db_client import emit, classify_error, emit_error
+from _db_client import emit, classify_error, emit_error, add_selection_args, apply_selection_args
 
 
 def check_table_rows(tables: list[str]) -> dict:
@@ -23,7 +23,9 @@ def check_table_rows(tables: list[str]) -> dict:
 def main():
     parser = argparse.ArgumentParser(description="Per-table row count check (COUNT(*)=0 -> ok=false)")
     parser.add_argument("--tables", required=True, help="Comma-separated table names (e.g. bridge tables)")
+    add_selection_args(parser)
     args = parser.parse_args()
+    apply_selection_args(args)
     tbls = [t.strip() for t in args.tables.split(",") if t.strip()]
     try:
         emit(check_table_rows(tbls))

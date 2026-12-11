@@ -2,16 +2,9 @@
 """NL2SQL transport over the shared authorized business-read API."""
 
 import json
+import os
 import sys
 from pathlib import Path
-
-# 固定标准输出编码，不跟系统 locale（中文 Windows 是 cp936）走：
-# 显式切到 UTF-8，避免数据/错误里的中文在子进程管道里乱码。
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        _stream.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
 
 # dw_client 委托层（_dw_common/scripts，方案批次 2：连接层已上收服务端）
 _DW_COMMON_DIR = (Path(__file__).resolve().parent.parent.parent
@@ -44,22 +37,33 @@ def emit_error(kind: str, why: str) -> None:
     sys.exit(1)
 
 
-def db_ref() -> str:
-    """读默认业务库 db-ref（多工作空间：按 workspace 解析链，argv > env > 默认）。
+def source_id() -> str:
+    """Return the source explicitly selected for this NL2SQL invocation."""
+    selected = os.environ.get("JIUWENSWARM_SOURCE_ID", "").strip()
+    if not selected:
+        raise ValueError(
+            "source_id is required for business access — pass --source-id "
+            "(list sources with: dwcli datasource current)")
+    return selected
 
-    nl2sql 不接 --db-ref，统一走当前工作空间业务库（env JIUWENSWARM_WORKSPACE_ID
-    由 bash 工具注入）。多工作空间缺上下文时大声失败（WORKSPACE_CONTEXT_REQUIRED）。
-    """
-    ref = db_connector.default_db_ref(
-        getattr(db_connector, "resolve_workspace_id", lambda explicit=None: "")()
-    )
-    if not ref:
-        emit_error(
-            "MISSING_CONFIG",
-            "业务库未配置（工作空间/datasource.yaml default_db 均为空），"
-            "参考 dw-db-connector SKILL.md 配置 db-ref",
-        )
-    return ref
+
+def add_selection_args(parser) -> None:
+    """注册多源选源参数（族 A 修复：显式选源通道，--source-id/--workspace-id）。"""
+    parser.add_argument("--source-id", default=None,
+                        help="目标数据源 source_id（多源 workspace 必传；"
+                             "可用源见 `dwcli datasource current` 的 sources 字段）")
+    parser.add_argument("--workspace-id", default=None,
+                        help="工作空间 ID（多工作空间下必传）")
+
+
+def apply_selection_args(args) -> None:
+    """把显式参数落进 env 解析链（skill 脚本统一经 env 取选源/工作空间）。"""
+    value = getattr(args, "source_id", None)
+    if value:
+        os.environ["JIUWENSWARM_SOURCE_ID"] = str(value)
+    value = getattr(args, "workspace_id", None)
+    if value:
+        os.environ["JIUWENSWARM_WORKSPACE_ID"] = str(value)
 
 
 def query(sql: str, limit: int = 10000) -> dict:
@@ -67,30 +71,33 @@ def query(sql: str, limit: int = 10000) -> dict:
 
     不支持 params——dwcli 无 params 通道，SQL 须字面拼（同 dw_client.query 契约）。
     """
-    return db_connector.query(db_ref(), sql, limit=limit)
+    return db_connector.business_read("query", source_id=source_id(), sql=sql, limit=limit)
 
 
 def query_dict(sql: str, limit: int = 10000) -> list[dict]:
     """只读查询，返回 list[dict]（列名: 值）。不支持 params（同 query）。"""
-    return db_connector.query_dict(db_ref(), sql, limit=limit)
+    result = query(sql, limit=limit)
+    return [dict(zip(result["columns"], row)) for row in result["rows"]]
 
 
 def tables() -> dict:
-    return db_connector.tables(db_ref())
+    payload = db_connector.business_read("catalog", source_id=source_id())
+    names = [item["sql_identifier"] for item in payload["datasets"]]
+    return {**payload, "tables": names, "table_count": len(names)}
 
 
 def schema(table: str) -> dict:
-    return db_connector.schema(db_ref(), table)
+    return db_connector.business_read("schema", source_id=source_id(), dataset=table)
 
 
 def schema_columns() -> dict:
     """Batch catalog columns through the metadata API."""
-    return db_connector.schema_columns(db_ref())
+    return db_connector.business_read("schema-columns", source_id=source_id())
 
 
 def execution_context() -> dict:
     """Get the server's source capability and dialect projection."""
-    return db_connector.business_read("context", db_ref())
+    return db_connector.business_read("context", source_id=source_id())
 
 
 def quote_ident(name: str) -> str:
@@ -120,15 +127,15 @@ def duckdb_tables() -> list[str]:
 
 
 def preflight(sql: str, static_only: bool = False) -> dict:
-    return db_connector.business_read("validate" if static_only else "preflight", db_ref(), sql=sql)
+    return db_connector.business_read("validate" if static_only else "preflight", source_id=source_id(), sql=sql)
 
 
 def sample_values(table: str, columns: list[str], limit: int = 20) -> dict:
-    return db_connector.business_read("values", db_ref(), dataset=table, columns=columns, limit=limit)
+    return db_connector.business_read("values", source_id=source_id(), dataset=table, columns=columns, limit=limit)
 
 
 def count_rows(table: str) -> dict:
-    return db_connector.business_read("count", db_ref(), dataset=table)
+    return db_connector.business_read("count", source_id=source_id(), dataset=table)
 
 
 # ==========================================================================
@@ -141,22 +148,27 @@ def glossary_resolve(query_text: str, limit: int = 3) -> dict:
 
 
 def metric_recall(query_text: str, limit: int = 5) -> dict:
-    """Return published metric candidates in the current workspace."""
-    return db_connector.metric_recall(query_text, limit=limit, db_ref=db_ref())
+    """Return published metric candidates in the current workspace.
+
+    A selected source narrows the candidates to it; without one every registered
+    source of the workspace is searched, so no source is required here.
+    """
+    selected = os.environ.get("JIUWENSWARM_SOURCE_ID", "").strip()
+    return db_connector.metric_recall(query_text, limit=limit, source_id=selected)
 
 
 def field_context(table_specs: list[dict]) -> dict:
     """Read published profiles for recalled fields; no fresh business sampling."""
-    return db_connector.semantic_field_context(db_ref(), table_specs)
+    return db_connector.semantic_field_context(source_id(), table_specs)
 
 
 def semantic_vector_recall(query_text: str, limit: int = 20) -> dict:
-    """schema 向量表/列语义召回（按当前业务库 db_ref 反查注册源）。
+    """schema 向量表/列语义召回（按当前选定源过滤）。
 
     服务端降级契约：通道关闭/未绑定返回空 tables + warning，不是错误。
     不可达时抛 RuntimeError，调用方降级纯词法。
     """
-    return db_connector.semantic_vector_recall(db_ref(), query_text, limit=limit)
+    return db_connector.semantic_vector_recall(source_id(), query_text, limit=limit)
 
 
 def value_matches(query_text: str, limit: int = 20) -> dict:
@@ -166,4 +178,4 @@ def value_matches(query_text: str, limit: int = 20) -> dict:
     Raises RuntimeError when the service is unreachable; callers treat that as
     a missing enhancement, not a failure.
     """
-    return db_connector.semantic_value_matches(db_ref(), query_text, limit=limit)
+    return db_connector.semantic_value_matches(source_id(), query_text, limit=limit)

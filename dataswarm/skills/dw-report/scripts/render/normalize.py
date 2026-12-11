@@ -2,20 +2,14 @@
 
 spec 由 LLM 生成，数组字段偶发被写成字符串或单对象。直接迭代字符串会把内容
 逐字符拆条（如「结论摘要」只剩首字），单对象字段则被逐 key 迭代。这里复用
-``_dw_common/llm_json.py`` 的收敛规则：单值当一条，非对象条目丢弃；无法兼容
+``dataswarm.knowledge.engine.common.validation_feedback`` 的收敛规则：单值当一条，非对象条目丢弃；无法兼容
 的结构交给 plan_schema 大声失败。
 """
 from __future__ import annotations
 
-import sys
-from pathlib import Path
 from typing import Any
 
-_DW_COMMON = Path(__file__).resolve().parents[3] / "_dw_common" / "scripts"
-if str(_DW_COMMON) not in sys.path:
-    sys.path.insert(0, str(_DW_COMMON))
-
-from llm_json import as_dicts, as_items, as_text_items, record_warning  # noqa: E402
+from dataswarm.knowledge.engine.common.validation_feedback import as_dicts, as_items, as_text_items, record_warning
 
 _TEXT_FIELDS = ("summary", "insights", "actions", "limitations")
 _SECTION_LIST_FIELDS = (
