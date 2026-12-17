@@ -661,19 +661,89 @@ def op_dim_rank(df: pd.DataFrame, p: dict) -> dict:
 # ══════════════════════════════════════════════════════════════════════
 # formula_breakdown
 # ══════════════════════════════════════════════════════════════════════
+_SAFE_BINOPS: dict[type[ast.operator], Callable[[float, float], float]] = {
+    ast.Add: lambda a, b: a + b,
+    ast.Sub: lambda a, b: a - b,
+    ast.Mult: lambda a, b: a * b,
+    ast.Div: lambda a, b: a / b,
+    ast.FloorDiv: lambda a, b: a // b,
+    ast.Mod: lambda a, b: a % b,
+    ast.Pow: lambda a, b: a ** b,
+}
+
+_SAFE_UNARYOPS: dict[type[ast.unaryop], Callable[[float], float]] = {
+    ast.UAdd: lambda a: +a,
+    ast.USub: lambda a: -a,
+}
+
+_MAX_FORMULA_POWER = 1000.0
+_MAX_FORMULA_AST_NODES = 256
+
+
+def _validate_formula_ast(node: ast.AST, allowed_names: set[str], counter: list[int]) -> None:
+    """Strictly validate that a formula AST contains only arithmetic operations and allowed factor names."""
+    counter[0] += 1
+    if counter[0] > _MAX_FORMULA_AST_NODES:
+        raise ValueError(f"公式过于复杂（AST 节点数超过上限 {_MAX_FORMULA_AST_NODES}）")
+    if isinstance(node, ast.Expression):
+        _validate_formula_ast(node.body, allowed_names, counter)
+    elif isinstance(node, ast.BinOp):
+        if type(node.op) not in _SAFE_BINOPS:
+            raise ValueError(f"公式包含不支持的二元运算符：{type(node.op).__name__}")
+        _validate_formula_ast(node.left, allowed_names, counter)
+        _validate_formula_ast(node.right, allowed_names, counter)
+    elif isinstance(node, ast.UnaryOp):
+        if type(node.op) not in _SAFE_UNARYOPS:
+            raise ValueError(f"公式包含不支持的一元运算符：{type(node.op).__name__}")
+        _validate_formula_ast(node.operand, allowed_names, counter)
+    elif isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise ValueError(f"公式仅允许数值常量，不允许 {type(node.value).__name__}")
+    elif isinstance(node, ast.Name):
+        if not isinstance(node.ctx, ast.Load):
+            raise ValueError("公式不允许赋值操作")
+        if node.id not in allowed_names:
+            raise ValueError(f"公式引用了未提供的因子：{node.id}；可用因子：{sorted(allowed_names)}")
+    else:
+        raise ValueError(f"公式包含不允许的语法结构：{type(node).__name__}")
+
+
+def _eval_formula_ast(node: ast.AST, values: dict[str, float]) -> float:
+    """Evaluate a pre-validated arithmetic AST without calling Python eval()."""
+    if isinstance(node, ast.Expression):
+        return _eval_formula_ast(node.body, values)
+    if isinstance(node, ast.Constant):
+        return float(node.value)
+    if isinstance(node, ast.Name):
+        return float(values[node.id])
+    if isinstance(node, ast.UnaryOp):
+        return float(_SAFE_UNARYOPS[type(node.op)](_eval_formula_ast(node.operand, values)))
+    if isinstance(node, ast.BinOp):
+        left = _eval_formula_ast(node.left, values)
+        right = _eval_formula_ast(node.right, values)
+        if isinstance(node.op, ast.Pow) and abs(right) > _MAX_FORMULA_POWER:
+            raise ValueError(f"幂运算指数绝对值超过上限 {_MAX_FORMULA_POWER}")
+        return float(_SAFE_BINOPS[type(node.op)](left, right))
+    raise ValueError(f"公式包含不允许的语法结构：{type(node).__name__}")
+
+
 def _make_evaluator(expr: str, names: list[str]) -> Callable[[dict], float]:
-    """把因子公式编译成「因子取值 dict → 指标值」的函数。
+    """把因子公式解析为安全 AST 求值函数（「因子取值 dict → 指标值」）。
 
     例：expr='visitors * conv_rate * aov'，names=['visitors', 'conv_rate', 'aov']。
-    公式中出现 names 以外的名字时报错；求值环境不含 builtins。
+    仅允许基本算术运算、数值常量和 names 中的因子变量，拒绝属性访问、函数调用等任意代码执行结构。
     """
-    compiled = compile(expr, "<expression>", "eval")
-    for n in compiled.co_names:
-        if n not in names:
-            raise ValueError(f"公式引用了未提供的因子：{n}；可用因子：{names}")
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"公式语法错误：{exc.msg}") from exc
+
+    allowed = set(names)
+    _validate_formula_ast(tree, allowed, [0])
 
     def evaluate(values: dict) -> float:
-        return float(eval(compiled, {"__builtins__": {}}, dict(values)))  # noqa: S307
+        return float(_eval_formula_ast(tree, values))
+
     return evaluate
 
 
