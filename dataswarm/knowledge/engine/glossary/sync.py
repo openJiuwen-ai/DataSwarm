@@ -28,6 +28,7 @@ import time
 import uuid
 from pathlib import Path
 
+from ..semantic import graph_config
 from ..semantic.graph import GraphNode, GraphProjection
 from ..semantic.semantica import SemanticaAdapter, from_environment
 from . import db
@@ -45,6 +46,7 @@ _faiss_cache: dict[str, object] = {}
 # 必须另行持本锁——faiss 在 C++ 层释放 GIL，并发读写交错是未定义行为。
 _store_locks: dict[str, threading.Lock] = {}
 _graph_adapter: SemanticaAdapter | None = None
+_graph_revision: int | None = None
 
 # ---- 启动对账：每 workspace 成功一次即完成；失败 60s 退避重试 ----
 _reconciled_workspaces: set[str] = set()
@@ -221,11 +223,15 @@ def _clear_vector_workspace(workspace_id: str) -> None:
 
 
 def _get_graph_adapter() -> SemanticaAdapter:
-    """进程内缓存生产 adapter；构造失败（环境变量缺失）抛错由调用方降级。"""
-    global _graph_adapter
+    """Refresh on revision changes. Injected test adapters have no revision."""
+    global _graph_adapter, _graph_revision
     with _graph_lock:
-        if _graph_adapter is None:
+        if _graph_adapter is not None and _graph_revision is None:
+            return _graph_adapter
+        revision = graph_config.load().revision
+        if _graph_adapter is None or _graph_revision != revision:
             _graph_adapter = from_environment()
+            _graph_revision = revision
         return _graph_adapter
 
 
@@ -473,8 +479,9 @@ def reconcile_tick() -> None:
 
 def _reset_for_tests() -> None:
     """测试隔离：清空模块级缓存（图 adapter / faiss 缓存 / 对账标记）。"""
-    global _graph_adapter
+    global _graph_adapter, _graph_revision
     with _graph_lock:
+        _graph_revision = None
         _graph_adapter = None
     with _vector_lock:
         _faiss_cache.clear()
@@ -485,6 +492,7 @@ def _reset_for_tests() -> None:
 
 def _set_graph_adapter_for_tests(adapter: SemanticaAdapter | None) -> None:
     """测试注入：替换图 adapter（InMemorySemanticaAdapter / None 走生产链路）。"""
-    global _graph_adapter
+    global _graph_adapter, _graph_revision
     with _graph_lock:
+        _graph_revision = None
         _graph_adapter = adapter

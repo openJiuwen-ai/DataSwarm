@@ -1,0 +1,86 @@
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://dataswarm.example/metric/> a owl:Ontology ; rdfs:label "DataSwarm Metric Ontology" ; owl:versionInfo "1.1" .
+
+<https://dataswarm.example/metric/Metric> a owl:Class .
+<https://dataswarm.example/metric/MetricRevision> a owl:Class .
+<https://dataswarm.example/metric/BusinessConcept> a owl:Class .
+<https://dataswarm.example/metric/Field> a owl:Class .
+
+<https://dataswarm.example/metric/hasRevision> a owl:ObjectProperty ;
+  rdfs:domain <https://dataswarm.example/metric/Metric> ;
+  rdfs:range <https://dataswarm.example/metric/MetricRevision> .
+
+<https://dataswarm.example/metric/dependsOn> a owl:ObjectProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <https://dataswarm.example/metric/MetricRevision> .
+
+<https://dataswarm.example/metric/numerator> a owl:ObjectProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <https://dataswarm.example/metric/MetricRevision> .
+
+<https://dataswarm.example/metric/denominator> a owl:ObjectProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <https://dataswarm.example/metric/MetricRevision> .
+
+<https://dataswarm.example/metric/measuresConcept> a owl:ObjectProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <https://dataswarm.example/metric/BusinessConcept> .
+
+<https://dataswarm.example/metric/usesField> a owl:ObjectProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <https://dataswarm.example/metric/Field> .
+
+<https://dataswarm.example/metric/timeField> a owl:ObjectProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <https://dataswarm.example/metric/Field> .
+
+<https://dataswarm.example/metric/formula> a owl:DatatypeProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> ;
+  rdfs:comment "Display summary for semantic explanation; the complete executable definition is read from DataSwarm." .
+
+<https://dataswarm.example/metric/operator> a owl:DatatypeProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
+
+<https://dataswarm.example/metric/unit> a owl:DatatypeProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
+
+<https://dataswarm.example/metric/canGroupBy> a owl:ObjectProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <https://dataswarm.example/metric/Field> .
+
+<https://dataswarm.example/metric/metricKey> a owl:DatatypeProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
+
+<https://dataswarm.example/metric/synonym> a owl:DatatypeProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
+
+<https://dataswarm.example/metric/revision> a owl:DatatypeProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
+
+<https://dataswarm.example/metric/workspaceId> a owl:DatatypeProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
+
+<https://dataswarm.example/metric/releaseId> a owl:DatatypeProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
+
+<https://dataswarm.example/metric/definitionRef> a owl:DatatypeProperty ;
+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
+
+<https://dataswarm.example/metric/logicalField> a owl:DatatypeProperty ;
+  rdfs:domain <https://dataswarm.example/metric/Field> ;
+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
+
+<https://dataswarm.example/metric/catalogRef> a owl:DatatypeProperty ;
+  rdfs:domain <https://dataswarm.example/metric/Field> ;
+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .

@@ -134,7 +134,7 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
 
     The modules are heavy, so they are imported here rather than at module import time.
     """
-    from . import dispatch
+    from . import dispatch, graph_settings
     from .handler_base import EngineRequestHandler
     from ..engine.governance.http import InspectionHandlerMixin
 
@@ -159,14 +159,16 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
                 # 客户端在收到响应之前断开了，没有地方可以再写响应
                 self.close_connection = True
             except Exception:
-                logger.exception("[engine] 处理请求时出错：%s %s", method, self.path)
+                logger.exception("[engine] 处理请求时出错：%s %s", method, self.path.split("?", 1)[0])
                 if not getattr(self, "_response_started", False):
                     self._write_json(500, {"error": "internal_error", "detail": "处理请求时出错，详情见引擎日志"})
 
         def _dispatch(self, method: str) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
-            if path == "/healthz":
+            if graph_settings.is_route(path):
+                graph_settings.handle(self, path, method)
+            elif path == "/healthz":
                 self._healthz()
             elif path == "/internal/analysis/session" and method == "POST":
                 from .analysis_session import handle_http
@@ -207,6 +209,9 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
 
         def do_OPTIONS(self) -> None:  # noqa: N802
             # 浏览器跨域访问前会先发一个预检请求，询问哪些方法和请求头可以用
+            if graph_settings.is_route(urlparse(self.path).path):
+                self._write_json(403, {"detail": "配置接口只允许同源访问"})
+                return
             if not cors_allow_origin(self.headers.get("Origin")):
                 self._write_json(403, {"error": "forbidden", "detail": "origin is not allowed"})
                 return
@@ -221,6 +226,11 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
             # 页面直接访问引擎属于跨域请求：来源在名单里时带上允许跨域的响应头，
             # 不在名单里时不带，浏览器会拦下页面对响应的读取
             headers = getattr(self, "headers", None)
+            if graph_settings.is_route(urlparse(getattr(self, "path", "")).path):
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                super().end_headers()
+                return
             allowed = cors_allow_origin(headers.get("Origin")) if headers else ""
             if allowed:
                 self.send_header("Access-Control-Allow-Origin", allowed)
@@ -228,7 +238,7 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
             super().end_headers()
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-            logger.info("%s %s", self.command, self.path)
+            logger.info("%s %s", self.command, self.path.split("?", 1)[0])
 
         def handle_one_request(self) -> None:
             try:

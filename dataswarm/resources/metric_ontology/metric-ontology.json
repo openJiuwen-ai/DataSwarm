@@ -1,0 +1,166 @@
+{
+  "uri": "https://dataswarm.example/metric/",
+  "name": "DataSwarm Metric Ontology",
+  "version": "1.1",
+  "classes": [
+    {
+      "uri": "https://dataswarm.example/metric/Metric",
+      "name": "Metric",
+      "type": "class"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/MetricRevision",
+      "name": "MetricRevision",
+      "type": "class"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/BusinessConcept",
+      "name": "BusinessConcept",
+      "type": "class"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/Field",
+      "name": "Field",
+      "type": "class"
+    }
+  ],
+  "properties": [
+    {
+      "uri": "https://dataswarm.example/metric/hasRevision",
+      "name": "hasRevision",
+      "type": "object",
+      "domain": "https://dataswarm.example/metric/Metric",
+      "range": "https://dataswarm.example/metric/MetricRevision"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/dependsOn",
+      "name": "dependsOn",
+      "type": "object",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "https://dataswarm.example/metric/MetricRevision"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/numerator",
+      "name": "numerator",
+      "type": "object",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "https://dataswarm.example/metric/MetricRevision"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/denominator",
+      "name": "denominator",
+      "type": "object",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "https://dataswarm.example/metric/MetricRevision"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/measuresConcept",
+      "name": "measuresConcept",
+      "type": "object",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "https://dataswarm.example/metric/BusinessConcept"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/usesField",
+      "name": "usesField",
+      "type": "object",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "https://dataswarm.example/metric/Field"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/timeField",
+      "name": "timeField",
+      "type": "object",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "https://dataswarm.example/metric/Field"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/formula",
+      "name": "formula",
+      "type": "data",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "http://www.w3.org/2001/XMLSchema#string",
+      "description": "Display summary for semantic explanation; the complete executable definition is read from DataSwarm."
+    },
+    {
+      "uri": "https://dataswarm.example/metric/operator",
+      "name": "operator",
+      "type": "data",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "http://www.w3.org/2001/XMLSchema#string"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/unit",
+      "name": "unit",
+      "type": "data",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "http://www.w3.org/2001/XMLSchema#string"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/canGroupBy",
+      "name": "canGroupBy",
+      "type": "object",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "https://dataswarm.example/metric/Field"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/metricKey",
+      "name": "metricKey",
+      "type": "data",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "http://www.w3.org/2001/XMLSchema#string"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/synonym",
+      "name": "synonym",
+      "type": "data",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "http://www.w3.org/2001/XMLSchema#string"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/revision",
+      "name": "revision",
+      "type": "data",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "http://www.w3.org/2001/XMLSchema#string"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/workspaceId",
+      "name": "workspaceId",
+      "type": "data",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "http://www.w3.org/2001/XMLSchema#string"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/releaseId",
+      "name": "releaseId",
+      "type": "data",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "http://www.w3.org/2001/XMLSchema#string"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/definitionRef",
+      "name": "definitionRef",
+      "type": "data",
+      "domain": "https://dataswarm.example/metric/MetricRevision",
+      "range": "http://www.w3.org/2001/XMLSchema#string"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/logicalField",
+      "name": "logicalField",
+      "type": "data",
+      "domain": "https://dataswarm.example/metric/Field",
+      "range": "http://www.w3.org/2001/XMLSchema#string"
+    },
+    {
+      "uri": "https://dataswarm.example/metric/catalogRef",
+      "name": "catalogRef",
+      "type": "data",
+      "domain": "https://dataswarm.example/metric/Field",
+      "range": "http://www.w3.org/2001/XMLSchema#string"
+    }
+  ],
+  "metadata": {
+    "purpose": "Illustrative published metric projection schema; not an implemented metric engine."
+  }
+}

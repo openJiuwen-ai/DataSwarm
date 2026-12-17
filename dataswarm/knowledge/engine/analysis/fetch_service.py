@@ -636,7 +636,7 @@ def _validate_dependencies(tasks: dict) -> None:
         visit(task_id)
 
 
-def dispatch(body: dict, *, include_optional: bool = False) -> dict:
+def dispatch(body: dict, *, include_optional: bool = False, plugin: bool = False) -> dict:
     """Lease dependency-ready tasks with one shared concurrency boundary."""
     from .evidence import usable
     from .data_products import ready
@@ -730,6 +730,10 @@ def dispatch(body: dict, *, include_optional: bool = False) -> dict:
             running += 1
             selected.append({"task": task["spec"], "lease": task["lease"]})
             budget.event(state, "fetch", "started", task_id, purpose=task["spec"]["purpose"])
+        if plugin:
+            from .worker_grants import allocate
+
+            allocate(state, selected)
         return {"tasks": selected, "drafts": [{"task_id": tid, "errors": task.get("validation_errors", [])}
                 for tid, task in state["tasks"].items() if task.get("needs_revision")]}
 
@@ -1457,7 +1461,9 @@ def relevant_public_context(state: dict, spec: TaskSpec) -> dict:
         if key == "metrics_candidates":
             items = [{**m, "inherited_candidate": m.get("metric_key") not in
                       spec.selected_metrics + spec.reference_metrics}
-                     for m in items if m.get("metric_key") in spec.selected_metrics + spec.reference_metrics]
+                     for m in items if m.get("metric_key") in spec.selected_metrics + spec.reference_metrics
+                     or (spec.source_id and any(binding.get("source_id") == spec.source_id
+                                               for binding in m.get("bindings") or []))]
         elif key == "metrics_selected":
             items = [m for m in items if m.get("metric_key") in spec.selected_metrics + spec.reference_metrics]
         elif key.startswith("knowledge"):

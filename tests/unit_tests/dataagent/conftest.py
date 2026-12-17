@@ -23,8 +23,7 @@ import pytest
 def _analysis_service_transport(request, monkeypatch):
     """Existing behavior tests use the real service owner with an in-process transport.
 
-    HTTP authentication and process isolation are covered separately. Batch assertions
-    now inspect the service-owned batch, never a production rail's local executor.
+    HTTP authentication and process isolation are covered separately.
     """
     if request.module.__name__.rsplit(".", 1)[-1] not in {
         "test_analysis_task_execution", "test_analysis_query_sharing",
@@ -37,7 +36,6 @@ def _analysis_service_transport(request, monkeypatch):
     from dataswarm.knowledge.service import analysis_session as service
     from dataswarm.knowledge.engine.analysis import fetch_service, runtime_api
     from dataswarm.knowledge.engine.common import workspace_context
-    from jiuwenswarm.agents.harness.common.rails import analysis_runtime_rail as assembly
 
     monkeypatch.setattr(service, "_SESSIONS", {})
     original_start = fetch_service.start
@@ -57,21 +55,15 @@ def _analysis_service_transport(request, monkeypatch):
         return execution
 
     class ServiceRail(adapter.AnalysisRuntimeRail):
+        _agent = None
+
         def _service_owner(self):
             return owner(self)
-
-        @property
-        def _fetch_batch(self):
-            return owner(self)._fetch_batch
-
-        def _collect_workers(self, **kwargs):
-            return owner(self)._collect_workers(**kwargs)
 
         def _data_workspace_scope(self):
             return nullcontext()
 
     monkeypatch.setattr(adapter, "AnalysisRuntimeRail", ServiceRail)
-    monkeypatch.setattr(assembly, "AnalysisRuntimeRail", ServiceRail)
 
     def call(_client, operation, **body):
         wid = body.get("workspace_id") or workspace_context.current_workspace().workspace_id
@@ -132,3 +124,41 @@ def _conflict_llm_stub_by_default(monkeypatch):
         lambda prompt: '{"relation": "independent", "confidence": 0.95, "reason": "unit-test stub"}',
         raising=False,
     )
+
+@pytest.fixture
+def native_workers(monkeypatch):
+    """Exercise the real plugin batch and grant lifecycle with scripted concurrent children."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from dataswarm.extension.analysis_worker.batch import SubagentBatch, WorkerRail
+    from dataswarm.knowledge.client import subagent_batch
+    from dataswarm.knowledge.engine.analysis import budget_service, task_store
+    from dataswarm.knowledge.service import analysis_session
+
+    def bind(rail, execute):
+        aid = rail.analysis_id
+        pending = {}
+
+        def run(job):
+            key = job["id"]
+            with budget_service.worker_scope(key):
+                grant = task_store.get(aid)["worker_grants"][key]
+                result = execute({"analysis_id": aid, "task_id": grant["task_id"], "lease": grant["lease"]})
+                with task_store.mutate(aid) as state:
+                    state["worker_grants"][key]["result"] = result
+
+        async def spawn(child, ops):
+            child.child = child.job["id"]
+            pending[child.child] = asyncio.get_running_loop().run_in_executor(None, run, child.job)
+
+        async def call(name, args):
+            if name == "subagent_wait":
+                await asyncio.shield(pending[args["subagent_ids"][0]])
+            return SimpleNamespace(result=SimpleNamespace(success=True, data={"timed_out": False}))
+
+        ops = SimpleNamespace(tool=SimpleNamespace(call=call))
+        monkeypatch.setattr(subagent_batch, "current_ops", lambda sid: (ops, SubagentBatch))
+        monkeypatch.setattr(WorkerRail, "spawn", spawn)
+        monkeypatch.setattr(analysis_session, "_jobs", lambda _aid, grants: grants)
+    return bind

@@ -86,11 +86,13 @@ def detail(state: dict[str, Any]) -> dict[str, Any]:
     """Expose only executed inputs, outputs, reasons and references, never generated stories."""
     value = sanitize(deepcopy(state))
     value.pop("attempts", None)
+    value.pop("worker_grants", None)
     from .handoff import progress
 
     for task in value["tasks"].values():
         task.pop("lease", None)
         task.pop("worker_execution", None)
+        task.pop("pending_action", None)
         task.pop("worker_dialogue", None)  # Internal model history is not analysis evidence.
         task["progress"] = progress(task)
     return TraceView.model_validate(

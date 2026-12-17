@@ -130,16 +130,12 @@ def _apply_defaults() -> None:
     # shell_type=auto 路由统一走 Git Bash（不可用的机器自动回退现状判定）。
     # setdefault：基座裸跑/显式关闭（设为 auto）不受影响
     os.environ.setdefault("JIUWENSWARM_SHELL_PREFERENCE", "bash")
-    # dwcli（skill 取数通道）的 Web API base：注入 FRONTEND_PORT——两种启动形态
-    # 都能服务 /api：正式（whl/桌面）单实例形态 app_web 监听 FRONTEND_PORT
-    # （前端静态 + /api 代理一体）；dev 形态 vite 占 FRONTEND_PORT 且 /api 代理
-    # 到独立 app_web。端口取已 setdefault 的 JIUWENSWARM_FRONTEND_PORT（命名
-    # 实例的端口组随之）。dwcli 的 base 解析中显式 DWAGENT_BASE 直接生效
-    # （不走回落探测链），因此注入值须对两种形态都可达。显式设置仍优先。
-    os.environ.setdefault(
-        "DWAGENT_BASE", f"http://127.0.0.1:{os.environ.get('JIUWENSWARM_FRONTEND_PORT', '16173')}")
+    # Data-domain routes are served by the engine, independent of the UI port.
+    port = os.getenv("DATASWARM_ENGINE_PORT") or "30003"
+    os.environ.setdefault("DATASWARM_ENGINE_URL", f"http://127.0.0.1:{port}")
+    os.environ.setdefault("DWAGENT_BASE", os.environ["DATASWARM_ENGINE_URL"])
     # agent 的 bash 工具继承本进程 PATH：把服务自身的 Python 目录前置，保证
-    # skill 文档教的 `python -m jiuwenswarm.cli.dwcli` 解析到服务的 Python，
+    # skill 文档教的 `python -m dwcli` 解析到服务的 Python，
     # 避免 PATH 只含系统 Python 时 agent 首次调用找不到模块。
     exe_dir = os.path.dirname(os.path.abspath(sys.executable))
     path_sep = ";" if os.name == "nt" else ":"
@@ -153,6 +149,7 @@ def _apply_defaults() -> None:
 def main() -> None:
     """dataswarm（CLI 总入口）引导。"""
     _apply_defaults()
+    _prepare_extensions()
     from jiuwenswarm.channels.cli.main import main as cli_main
 
     cli_main()
@@ -161,14 +158,45 @@ def main() -> None:
 def process_main() -> None:
     """dataswarm-process 引导。"""
     _apply_defaults()
+    _prepare_extensions()
     from jiuwenswarm.channels.process_cli.main import main as target
 
     target()
 
 
+def _prepare_extensions(*, initialized: bool = False) -> None:
+    """Resolve the selected instance before the host scans its V2 installation directory."""
+    import argparse
+
+    from dataswarm.extension_runtime import ensure_product_extensions
+    from dataswarm.instance_defaults import prepare_instance_config
+    from dataswarm.skill_runtime import ensure_product_skills
+
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--name")
+    parser.add_argument("--restart", nargs="?", const="default")
+    args, rest = parser.parse_known_args(sys.argv[1:])
+    if any(arg.split("=")[0] in {"--list", "--stop", "--status", "--help", "-h"} for arg in rest):
+        return
+    name = args.name or args.restart
+    if name and name != "default":
+        from jiuwenswarm.instance_manager import get_instance_config
+
+        instance = get_instance_config(name)
+        if not instance or not instance.workspace.is_dir():
+            return
+        root = instance.workspace
+    else:
+        root = Path(os.environ["JIUWENSWARM_DATA_DIR"])
+    prepare_instance_config(root, initialized=initialized)
+    ensure_product_skills(root)
+    ensure_product_extensions(root)
+
+
 def app_main() -> None:
     """dataswarm-app 引导。"""
     _apply_defaults()
+    _prepare_extensions()
     from jiuwenswarm.app import main as target
 
     target()
@@ -177,6 +205,7 @@ def app_main() -> None:
 def agentserver_main() -> None:
     """dataswarm-agentserver 引导。"""
     _apply_defaults()
+    _prepare_extensions()
     from jiuwenswarm.server.app_agentserver import main as target
 
     target()
@@ -201,6 +230,7 @@ def web_main() -> None:
 def start_main() -> None:
     """dataswarm-start 引导。"""
     _apply_defaults()
+    _prepare_extensions()
     from jiuwenswarm.start_services import main as target
 
     target()
@@ -223,12 +253,16 @@ def init_main() -> int:
     _apply_defaults()
     from jiuwenswarm.init_workspace import main as target
 
-    return target()
+    result = target()
+    if result == 0:
+        _prepare_extensions(initialized=True)
+    return result
 
 
 def desktop_main() -> None:
     """dataswarm-desktop 引导。"""
     _apply_defaults()
+    _prepare_extensions()
     from jiuwenswarm.channels.desktop.desktop_app import main as target
 
     target()
@@ -237,6 +271,7 @@ def desktop_main() -> None:
 def acp_main() -> None:
     """dataswarm-acp 引导。"""
     _apply_defaults()
+    _prepare_extensions()
     from jiuwenswarm.acp.provider import main as target
 
     target()
@@ -245,6 +280,7 @@ def acp_main() -> None:
 def acp_chat_main() -> None:
     """dataswarm-acp-chat 引导。"""
     _apply_defaults()
+    _prepare_extensions()
     from jiuwenswarm.acp.cli import main as target
 
     target()

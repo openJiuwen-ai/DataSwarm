@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>向量模型设置 · DataSwarm</title>
+  <link rel="stylesheet" href="settings.css">
+  <script src="settings.js" defer></script>
+</head>
+<body>
+<main>
+  <header><strong>DataSwarm</strong><span>知识服务</span></header>
+  <h1>向量模型设置</h1>
+  <p>管理当前实例的 Embedding 连接。更改会影响本实例的所有工作空间。</p>
+  <form id="access" autocomplete="off">
+    <h2>管理权限</h2>
+    <label for="token">向量管理令牌</label>
+    <input id="token" type="password" autocomplete="off" required maxlength="4096" placeholder="粘贴本实例的管理令牌">
+    <p class="hint">本机令牌保存在数据目录的 <code>config/embedding-settings.token</code>。若部署时指定了独立令牌，请向管理员获取。</p>
+    <button class="primary">读取配置</button>
+  </form>
+  <form id="settings" autocomplete="off" hidden>
+    <div class="row">
+      <h2>向量召回</h2>
+      <label class="switch"><input id="enabled" type="checkbox" role="switch"><span id="switchLabel">已停用</span></label>
+    </div>
+    <p class="hint">停用后保留已有索引，检索仍可使用其他召回通道。</p>
+    <label for="base_url">服务地址</label>
+    <input id="base_url" type="url" spellcheck="false" maxlength="2048" placeholder="https://api.example.com/v1">
+    <label for="model">向量模型</label>
+    <input id="model" type="text" maxlength="256" spellcheck="false" placeholder="模型名称或部署 ID">
+    <label for="password">密钥</label>
+    <input id="password" type="password" maxlength="4096" autocomplete="new-password">
+    <p class="hint" id="passwordHint"></p>
+    <label class="check"><input type="checkbox" id="clear">清除已保存的密钥（仅停用时）</label>
+    <div class="actions">
+      <button type="button" id="reload">重新读取</button>
+      <button type="button" id="test">测试连接</button>
+      <button class="primary" id="save">保存配置</button>
+    </div>
+  </form>
+  <p id="status" role="status" aria-live="polite"></p>
+  <footer>仅用于知识服务的语义检索。更换模型后，已有向量索引可能需要重新生成。</footer>
+</main>
+</body>
+</html>

@@ -6,15 +6,17 @@
 
 | 路径 | 职责 | 进一步阅读 |
 |---|---|---|
+| `instance_defaults.py`、`resources/` | 目标实例初始化、模型默认值及产品自带的 OSSIE、本体和构建时 DDL | [F13](../docs/features/F_13_backend-system-extensions.md) |
 | `boot.py` | `dataswarm*` CLI 启动引导，注入数据目录、端口和进程环境默认值，再转入基座入口 | [入口声明](../pyproject.toml)、[启动与适配迁移决策](../docs/features/F_04_reduce-base-runtime-patch.md) |
 | `skills/`、`skill_runtime.py` | 产品技能唯一开发源、启动时自动部署及受管文件更新 | [技能指南](skills/AGENTS.md)、[S12](../docs/specs/S_12_product-skill-contract.md) |
+| `extension/`、`extension_runtime.py` | 产品系统插件及启动时的首次部署，JiuwenSwarm V2 负责加载 | [插件目录](extension/AGENTS.md)、[F10](../docs/features/F_10_analysis-worker-extension.md)、[F12](../docs/features/F_12_graph-settings-extension.md) |
 | `baseline.json` | 只恢复 `jiuwenswarm/` 的精确基线锁；通过普通 MR 修改 | [双路径开发](../docs/agent-guide/patch-only-development.md) |
 | `upstream_patches/` | 对 openjiuwen 等外部依赖的运行时适配，包括 shell 环境、命令路由与空正文保护 | 各补丁模块说明、[迁移决策](../docs/features/F_04_reduce-base-runtime-patch.md) |
 | `knowledge/engine/` | 数据接入、分析执行、语义、指标、术语、知识、工作空间与治理等业务实现 | [业务模块入口](knowledge/engine/AGENTS.md) |
 | `knowledge/service/` | 知识引擎独立进程的入口、HTTP 分发、启动流程和内部分析会话协议 | [服务入口](knowledge/service/AGENTS.md) |
 | `knowledge/client/` | 运行于 AgentServer 的会话 SDK 适配，通过内部 HTTP 调用知识引擎 | [客户端入口](knowledge/client/AGENTS.md) |
 
-前端、会话 rail 仍有位于 `jiuwenswarm/` 的接入点，直接修改生成基座 patch；本目录源码和技能通过普通 MR 合入开源仓。
+分析主管和取数通过 V2 系统插件接入。前端、空间提示和网关仍有位于 `jiuwenswarm/` 的接入点，直接修改生成基座 patch；本目录源码和技能通过普通 MR 合入开源仓。
 
 ## 架构边界与出处
 

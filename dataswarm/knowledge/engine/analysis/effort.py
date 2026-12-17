@@ -64,9 +64,10 @@ def resources(state: dict, *, task_id: str = "") -> dict:
     limits, usage = state["limits"], state["usage"]
     query_limit = limits.get("max_query_attempts")
     queries = max(0, query_limit - usage.get("query_attempts", 0)) if query_limit is not None else None
-    calls = max(0, limits["max_model_calls"] - usage["model_calls"])
     task_scope = state.get("sql_budget_scope") == "task"
-    from .budget_service import task_sql_used
+    from .budget_service import model_balance, task_sql_used
+
+    calls = max(0, model_balance(state)[0])
 
     sql_used = task_sql_used(state, task_id) if task_scope and task_id else usage.get("sql", 0)
     sql = max(0, limits.get("max_sql", 100) - sql_used) if not task_scope or task_id else None

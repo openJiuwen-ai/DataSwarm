@@ -101,6 +101,6 @@ python scripts/dataswarm/release_dataswarm.py
 
 ## Skill
 
-技能唯一开发目录是 `dataswarm/skills/`。启动/初始化基座 workspace 后、创建 Agent 前，由 `dataswarm.skill_runtime` 自动部署；知识引擎的 Python 入口调用相同实现。无需手工复制，重启生效；没有新增文件热监听。
+技能唯一开发目录是 `dataswarm/skills/`。产品启动时先解析实例，初始化成功后及创建 Agent 前由 `dataswarm.boot` 调用 `dataswarm.skill_runtime` 自动部署；知识引擎的 Python 入口调用相同实现。无需手工复制，重启生效；没有新增文件热监听。
 
 运行目录仍为 `$JIUWENSWARM_DATA_DIR/agent/workspace/skills/`。受管文件按 hash 更新、删除；用户静态修改先备份，用户技能、可见性、禁用状态和演进数据保留。`_dw_common` 只作共享库。`catalog.json` 中的 hidden 项不默认安装。

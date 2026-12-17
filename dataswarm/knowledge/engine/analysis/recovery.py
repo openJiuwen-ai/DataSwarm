@@ -77,7 +77,19 @@ def reclaim_expired(state: dict, now: float | None = None) -> None:
         abandoned = not owner and (
             attempts and all(now - a.get("started_at", now) >= 300 for a in attempts)
             or not attempts and task.get("leased_at") and now - task["leased_at"] >= 300)
-        if task["status"] not in {"running", "repairing"} or not (expired or abandoned):
+        if not (expired or abandoned):
+            continue
+        if owner and owner["id"] in state.get("worker_grants", {}):
+            grant = state["worker_grants"][owner["id"]]
+            # Missing usage cannot safely release a reservation.
+            grant["settled"] = {"model_calls": grant["calls"], "model_tokens": grant["tokens"]}
+            for name, amount in grant["settled"].items():
+                state["usage"][name] += amount
+            grant.pop("cursor", None)
+            grant.pop("environment", None)
+            grant.setdefault("result", {"task_id": task_id, "status": "failed", "reason": "worker_interrupted"})
+            task.pop("worker_execution", None)
+        if task["status"] not in {"running", "repairing"}:
             continue
         task.update(status="interrupted", lease=uuid.uuid4().hex,
                     last_error={"reason": "worker_interrupted", "detail": "执行租约过期，可续跑原任务"})

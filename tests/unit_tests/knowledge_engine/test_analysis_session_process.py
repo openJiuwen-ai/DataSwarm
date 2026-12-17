@@ -14,22 +14,13 @@ import pytest
 
 def _serve(connection):
     from dataswarm.knowledge.service import __main__ as engine
-    from dataswarm.knowledge.engine.analysis import fetch_service, task_store, worker
+    from dataswarm.knowledge.engine.analysis import fetch_service
 
     fetch_service.service.build_context = lambda *_a, **_k: {
         "route": "full_context", "packs": {"schema_tables": [
             {"source_id": "orders", "table": "orders", "table_id": "orders", "columns": []}]},
         "semantic_versions": {}}
 
-    def execute(body):
-        with task_store.mutate(body["analysis_id"]) as state:
-            task = state["tasks"][body["task_id"]]
-            task["status"] = "succeeded"
-            task["completion"] = {"status": "completed", "summary": f"executor={os.getpid()}",
-                                  "evidence_refs": [], "remaining_questions": []}
-        return {"ok": True, "status": "completed", "executor_pid": os.getpid()}
-
-    worker.run = execute
     server = engine.create_server("127.0.0.1", 0)
     engine.install_handler(server)
     connection.send((server.server_address[1], os.getpid()))
@@ -87,7 +78,7 @@ def service_process(tmp_path, monkeypatch):
             process.join(10)
 
 
-def test_service_process_owns_workers_budget_and_session_recovery(service_process):
+def test_service_preserves_plan_without_plugin_and_owns_budget_and_recovery(service_process):
     from dataswarm.knowledge.client.analysis_client import AnalysisClient
 
     _port, pid, _token, _restart = service_process
@@ -105,14 +96,22 @@ def test_service_process_owns_workers_budget_and_session_recovery(service_proces
                    "source_id": "orders", "goal_ids": ["g1"], "expected_output": "sales comparison"}]})
     assert planned["executor_pid"] == pid
     view = client.call("view", **bound, analysis_id=aid)
-    assert view["state"]["tasks"]["sales"]["completion"]["summary"] == f"executor={pid}"
+    assert planned["receipt"]["reason"] == "analysis_worker_unavailable"
+    assert planned["receipt"]["plan_saved"]
+    assert view["state"]["tasks"]["sales"]["status"] == "planned"
+    blocked = client.call("invoke", **bound, analysis_id=aid, action="dispatch", payload={})
+    assert blocked["receipt"]["reason"] == "analysis_worker_unavailable"
+    assert client.call("view", **bound, analysis_id=aid)["state"] == view["state"]
     # A new host adapter reconnects to the same service-owned analysis.
     recreated = AnalysisClient()
     assert recreated.call("begin", **bound)["analysis_id"] == aid
-    ticket = recreated.call("reserve-model", **bound, analysis_id=aid,
-                            input_text="trusted model request", max_output_tokens=32, request_id="parent-call-1")["ticket"]
-    assert recreated.call("reserve-model", **bound, analysis_id=aid,
-        input_text="trusted model request", max_output_tokens=32, request_id="parent-call-1")["ticket"] == ticket
+    reservation = {"input_tokens": 20, "input_digest": "f" * 64, "max_output_tokens": 32, "request_id": "parent-call-1"}
+    ticket = recreated.call("reserve-model", **bound, analysis_id=aid, **reservation)["ticket"]
+    assert recreated.call("reserve-model", **bound, analysis_id=aid, **reservation)["ticket"] == ticket
+    for invalid in ({"input_tokens": -1}, {"input_tokens": True}, {"input_digest": "bad"},
+                    {"input_text": "private"}, {"input_tokens": 21}, {"input_digest": "0" * 64}):
+        with pytest.raises(ValueError):
+            recreated.call("reserve-model", **bound, analysis_id=aid, **{**reservation, **invalid})
     recreated.call("settle-model", **bound, analysis_id=aid, ticket=ticket, actual_tokens=12)
     state = recreated.call("view", **bound, analysis_id=aid)
     assert state["snapshot"]["analysis_id"] == aid
@@ -126,6 +125,37 @@ def test_service_process_owns_workers_budget_and_session_recovery(service_proces
         client.call("view", workspace_id="other", session_id="chat-owner", analysis_id=aid)
     with pytest.raises(ValueError, match="model ticket"):
         client.call("settle-model", **bound, analysis_id=aid, ticket="model-forged", actual_tokens=0)
+
+
+def test_plugin_dispatch_and_usage_across_process_boundary(service_process):
+    from dataswarm.knowledge.client.analysis_client import AnalysisClient
+
+    client = AnalysisClient()
+    bound = {"session_id": "chat-plugin", "workspace_id": "owner"}
+    started = client.call("invoke", **bound, action="start", payload={"question_raw": "Compare sales"},
+                          skill_loaded=True, skill_available=True)
+    bound["analysis_id"] = started["analysis_id"]
+    planned = client.call("invoke", **bound, plugin=True, action="submit-plan", payload={
+        "intent": {"question_raw": "Compare sales", "question_std": "Compare sales", "intent": "analysis",
+                   "goals": ["Compare sales"]},
+        "tasks": [{"task_id": "sales", "query_text": "Compare sales", "purpose": "Compare sales",
+                   "source_id": "orders", "goal_ids": ["g1"], "expected_output": "sales comparison"}]})
+    job, = planned["jobs"]
+    assert "prompt" not in job and "query" not in job and "messages" not in job
+    assert job["materials"]["request"]["question_raw"] == "Compare sales"
+    assert job["calls"] > 0 and job["tokens"] > 0
+    assert job["id"] not in json.dumps(planned["receipt"])
+    with pytest.raises(ValueError, match="does not belong"):
+        client.call("worker-step", **{**bound, "session_id": "other"}, grant_id=job["id"], proposal={})
+    result = client.call("worker-step", **bound, grant_id=job["id"],
+                         proposal={"action": "cannot_execute", "reason": "insufficient data"})
+    assert result["done"]
+    receipts = [{"id": job["id"], "calls": 1, "tokens": 123}]
+    for _ in range(2):
+        settled = client.call("worker-results", **bound, receipts=receipts)
+        assert settled["receipt"]["pending_task_ids"] == []
+    usage = client.call("view", **bound)["state"]["usage"]
+    assert usage["model_calls"] == 1 and usage["model_tokens"] == 123
 
 
 def test_internal_budget_operations_require_instance_token(service_process):
@@ -145,7 +175,7 @@ def test_service_restart_recovers_ownership_and_budget_without_a_new_analysis(se
     bound = {"session_id": "restart-owner", "workspace_id": "owner"}
     aid = client.call("invoke", **bound, action="start", payload={"question_raw": "Compare"},
                       skill_loaded=True, skill_available=True)["analysis_id"]
-    reservation = {"analysis_id": aid, "input_text": "pending request", "max_output_tokens": 32,
+    reservation = {"analysis_id": aid, "input_tokens": 10, "input_digest": "b" * 64, "max_output_tokens": 32,
                    "request_id": "stable-parent-request"}
     ticket = client.call("reserve-model", **bound, **reservation)["ticket"]
     before = client.call("view", **bound, analysis_id=aid)["state"]["usage"]

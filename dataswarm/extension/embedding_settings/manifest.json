@@ -1,0 +1,70 @@
+{
+  "package_type": "extension",
+  "schemaVersion": 1,
+  "package": {
+    "id": "dataswarm.embedding.settings",
+    "version": "1.0.0",
+    "domain": "agentserver",
+    "displayName": "DataSwarm 向量模型设置",
+    "description": "配置和验证知识服务使用的 Embedding 模型。"
+  },
+  "extensions": [
+    {
+      "id": "embedding-settings",
+      "runtime": "backend",
+      "module": "entry.py"
+    }
+  ],
+  "ui": {
+    "apiVersion": 1,
+    "items": [
+      {
+        "id": "embedding",
+        "type": "web.slot.contribution",
+        "slot": "application.settings",
+        "kind": "menu",
+        "location": {},
+        "icon": "database",
+        "title": {
+          "zh": "向量模型",
+          "en": "Embedding"
+        }
+      },
+      {
+        "id": "retrieval",
+        "type": "web.slot.contribution",
+        "slot": "application.settings",
+        "kind": "section",
+        "location": {
+          "menu": "dataswarm.embedding.settings::embedding"
+        },
+        "title": {
+          "zh": "语义召回",
+          "en": "Semantic retrieval"
+        }
+      },
+      {
+        "id": "connection",
+        "type": "web.slot.contribution",
+        "slot": "application.settings",
+        "kind": "item",
+        "scope": "application",
+        "renderer": {
+          "kind": "webui-tree"
+        },
+        "location": {
+          "menu": "dataswarm.embedding.settings::embedding",
+          "section": "dataswarm.embedding.settings::retrieval"
+        },
+        "title": {
+          "zh": "Embedding 连接",
+          "en": "Embedding connection"
+        },
+        "description": {
+          "zh": "在知识服务中测试向量维度、保存或停用检索模型。",
+          "en": "Test the embedding dimension, save or disable the retrieval model in the knowledge service."
+        }
+      }
+    ]
+  }
+}

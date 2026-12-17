@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""Chat SDK adapter; execution and budgets live exclusively in the knowledge service."""
+"""Chat SDK adapter with optional Extensions V2 delegation and service-owned accounting."""
 from __future__ import annotations
 
 import asyncio
@@ -14,15 +14,29 @@ from typing import Any, Callable
 from openjiuwen.core.foundation.tool import ToolCard, ToolExposure
 from openjiuwen.harness.rails.base import DeepAgentRail
 
-from .data_entry import data_entry_section
-from jiuwenswarm.agents.harness.common.prompt.prompt_builder import LocalSectionName
+from .data_entry import ENTRY_NAME, data_entry_section
 from .analysis_task_tool import AnalysisTaskFunction
 from ..engine.analysis.entry import EntryRejected, validate_analysis_entry
 from .analysis_client import AnalysisClient
-from jiuwenswarm.common.tool_display import repair_json_arguments
+from ..engine.common.json_arguments import repair_json_arguments
 from jiuwenswarm.server.runtime.session.session_metadata import get_session_metadata
 
 logger = logging.getLogger(__name__)
+
+
+def model_reservation(text: str, max_output_tokens: int, request_id: str) -> dict:
+    """Send only a conservative token count and a digest to the analysis ledger."""
+    encoded = text.encode("utf-8")
+    try:
+        import tiktoken
+
+        count = len(tiktoken.get_encoding("cl100k_base").encode(text, disallowed_special=()))
+        estimate = int(count * 1.5)
+    except (ImportError, ValueError, OSError):
+        estimate = len(encoded)
+    return {"request_id": request_id, "input_tokens": estimate, "max_output_tokens": max_output_tokens,
+            "input_digest": hashlib.sha256(encoded).hexdigest()}
+
 
 class AnalysisRuntimeRail(DeepAgentRail):
     """Own analysis identity; model usage cannot be settled by a generated tool argument."""
@@ -30,13 +44,15 @@ class AnalysisRuntimeRail(DeepAgentRail):
     priority = 90
 
     def __init__(self, session_id: str, *, routing_owner: bool = False,
-                 visible_skills_provider: Callable[[], set[str]] | None = None):
+                 visible_skills_provider: Callable[[], set[str]] | None = None,
+                 entry_renderer: Callable = data_entry_section):
         super().__init__()
         self.session_id = session_id
         self.analysis_id = ""
         self._initial_usage = {"model_calls": 0, "model_tokens": 0}
         self._analysis_skill_loaded = False
         self._routing_owner = routing_owner
+        self._entry_renderer = entry_renderer
         self._visible_skills_provider = visible_skills_provider
         self._entry_source_text = ""
         self._entry_prompt_skills: frozenset[str] | None = None
@@ -45,13 +61,31 @@ class AnalysisRuntimeRail(DeepAgentRail):
         self._stream_session = None
         self._analysis_tools: list[Any] | None = None
         self._client = AnalysisClient()
+        self._subagents = None
+        self.previous_role: Any = None
+        self.installed_role: Any = None
+
+    def has_pending_workers(self) -> bool:
+        """A running native batch must keep its owning rail until the receipts have arrived."""
+        return bool(self._subagents and self._subagents.pending)
+
+    @staticmethod
+    def worker_scope(ops: Any, batch_type: type) -> Any:
+        """Bind the V2 worker to this tool invocation without passing capability objects to the model."""
+        from .subagent_batch import bind_worker_ops
+
+        return bind_worker_ops(ops, batch_type, structured_jobs=True)
 
     async def before_invoke(self, ctx: Any) -> None:
+        query = ctx.inputs.get("query") if isinstance(ctx.inputs, dict) else getattr(ctx.inputs, "query", None)
+        await self.begin_turn(query)
+
+    async def begin_turn(self, query: str | None) -> None:
+        """Restore the active analysis when the host mounts the rail after before_invoke."""
         self._initial_usage = {"model_calls": 0, "model_tokens": 0}
         self._analysis_skill_loaded = False
         self._entry_source_text = ""
         self._unfinished_responses = 0
-        query = ctx.inputs.get("query") if isinstance(ctx.inputs, dict) else getattr(ctx.inputs, "query", None)
         if isinstance(query, str):
             self._entry_source_text = query
         if self.analysis_id or (get_session_metadata(self.session_id) or {}).get("workspace_id"):
@@ -93,8 +127,13 @@ class AnalysisRuntimeRail(DeepAgentRail):
     def uninit(self, agent: Any) -> None:
         builder = getattr(agent, "system_prompt_builder", None)
         if builder is not None:
-            builder.remove_section(LocalSectionName.DATA_ENTRY)
+            builder.remove_section(ENTRY_NAME)
             builder.remove_section("data.entry_pending")
+        remove = getattr(agent.ability_manager, "remove_ability", None)
+        if callable(remove) and agent.ability_manager.get("analysis_task") is self._analysis_card:
+            remove("analysis_task")
+        if builder is not None:
+            builder.remove_section("data.analysis_scope")
         self._entry_prompt_skills = None
         self._agent = None
 
@@ -109,9 +148,9 @@ class AnalysisRuntimeRail(DeepAgentRail):
         if visible == self._entry_prompt_skills:
             return
         self._entry_prompt_skills = visible
-        section = data_entry_section(set(visible)) if self._routing_owner else None
+        section = self._entry_renderer(set(visible)) if self._routing_owner else None
         if section is None:
-            builder.remove_section(LocalSectionName.DATA_ENTRY)
+            builder.remove_section(ENTRY_NAME)
         else:
             builder.add_section(section)
 
@@ -137,13 +176,45 @@ class AnalysisRuntimeRail(DeepAgentRail):
             return {"ok": False, "reason": exc.reason, "detail": str(exc)}
 
         try:
+            from .subagent_batch import current_ops
+
+            ops, batch_type = current_ops(self.session_id) or (None, None)
+            batch = self._subagents
+            if batch and batch.pending and action in {"fetch-run", "finish", "read-results", "compute-results"}:
+                if not ops:
+                    return {"ok": False, "reason": "analysis_worker_unavailable",
+                            "next_action": "恢复当前会话的取数插件后再收取在途任务。"}
+                if action in {"read-results", "compute-results"}:
+                    if (await self._call("view"))["state"].get("phase") == "closing":
+                        results = await batch.collect(ops, self._call, self._model_output_budget(), drain=True)
+                        return {**results, "status": "worker_results_collected", "deferred_action": action,
+                                "next_action": "子任务收尾结果已收齐，先综合返回结论；仍需数据时再读取已有结果。"}
+                elif action == "fetch-run":
+                    return await batch.collect(ops, self._call, self._model_output_budget())
+                else:
+                    await self._call("worker-closing")
+                    await batch.collect(ops, self._call, self._model_output_budget(), drain=True)
             response = await self._call("invoke", action=action, payload=payload,
+                **({"plugin": True} if ops else {}),
                 initial_usage=self._initial_usage, skill_loaded=self._analysis_skill_loaded,
                 skill_available=self._visible_skills_provider is None or "dw-analysis" in self._visible_skills(),
                 source_text=self._entry_source_text)
             if (payload.get("current_answer") or action == "review-core") and self._stream_session is not None:
                 await self._emit_current_answer(self._stream_session)
-            return response["receipt"]
+            receipt = response["receipt"]
+            if ops and batch_type and response.get("jobs"):
+                if batch is None:
+                    batch = self._subagents = batch_type()
+                await batch.start(ops, response["jobs"], self._call, self._model_output_budget())
+                receipt.update(await batch.collect(ops, self._call, self._model_output_budget()))
+            return receipt
+        except asyncio.CancelledError:
+            if self._subagents:
+                try:
+                    await self._subagents.cancel(self._call)
+                except (ValueError, RuntimeError, OSError):
+                    logger.exception("Failed to settle cancelled analysis workers")
+            raise
         except (ValueError, RuntimeError, OSError) as exc:
             return {"ok": False, "reason": "knowledge_service_unavailable", "detail": str(exc),
                     "next_action": "保留当前分析和证据，知识服务恢复后续跑；不要重新start或绕过服务查询。"}
@@ -323,28 +394,24 @@ class AnalysisRuntimeRail(DeepAgentRail):
                     and policy_version in str(message.content) for message in messages):
                 snapshot["behavior_policy"] = view["behavior_policy"]
             await self._append_analysis_snapshot(ctx, snapshot)
-        messages = getattr(inputs, "messages", None) or []
         tools = getattr(inputs, "tools", None) or []
-        tools = [self._tool_info if getattr(t, "name", "") == "analysis_task" else t for t in tools]
-        inputs.tools = tools
-        # Serialize what will actually be sent, including the tool definitions.
-        text = json.dumps({"messages": messages, "tools": tools}, ensure_ascii=False,
-                          default=lambda obj: obj.model_dump() if hasattr(obj, "model_dump") else str(obj))
+        inputs.tools = [self._tool_info if getattr(t, "name", "") == "analysis_task" else t for t in tools]
+        request_id = ctx.extra.setdefault("analysis_model_request_id", uuid.uuid4().hex)
+        reserved = await self._reserve_model(inputs, request_id)
+        if reserved.get("closing_snapshot"):
+            await self._append_analysis_snapshot(ctx, reserved["closing_snapshot"])
+            reserved = await self._reserve_model(inputs, request_id, delivery=True)
+        ctx.extra["analysis_model_ticket"] = reserved["ticket"]
+
+    async def _reserve_model(self, inputs: Any, request_id: str, *, delivery: bool = False) -> dict:
+        """Measure the host request again if closing appended a control snapshot."""
+        text = json.dumps({"messages": getattr(inputs, "messages", None) or [], "tools": inputs.tools},
+                          ensure_ascii=False, default=lambda obj: obj.model_dump() if hasattr(obj, "model_dump") else str(obj))
         builder = getattr(self._agent, "system_prompt_builder", None)
         if builder is not None:
             text += "\n" + builder.build()
-        request_id = ctx.extra.setdefault("analysis_model_request_id", uuid.uuid4().hex)
-        reserved = await self._call("reserve-model", input_text=text, max_output_tokens=self._model_output_budget(),
-                                    request_id=request_id)
-        if reserved.get("closing_snapshot"):
-            await self._append_analysis_snapshot(ctx, reserved["closing_snapshot"])
-            text = json.dumps({"messages": inputs.messages, "tools": tools}, ensure_ascii=False,
-                              default=lambda obj: obj.model_dump() if hasattr(obj, "model_dump") else str(obj))
-            if builder is not None:
-                text += "\n" + builder.build()
-            reserved = await self._call("reserve-model", input_text=text,
-                max_output_tokens=self._model_output_budget(), delivery=True, request_id=request_id)
-        ctx.extra["analysis_model_ticket"] = reserved["ticket"]
+        return await self._call("reserve-model", **model_reservation(text, self._model_output_budget(), request_id),
+                                delivery=delivery)
 
     async def _append_analysis_snapshot(self, ctx: Any, snapshot: dict) -> None:
         """Append changed control state; ordinary counter/time changes do not emit messages."""

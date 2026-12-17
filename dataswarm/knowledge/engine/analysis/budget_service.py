@@ -8,9 +8,7 @@ from datetime import datetime, timezone
 import re
 import hashlib
 import json
-import uuid
 from typing import Any, Iterator, overload
-from typing_extensions import Literal
 
 from dataswarm.knowledge.engine.access.sql_accounting import SQLAdmissionError
 
@@ -19,6 +17,21 @@ from . import task_store
 _current_action: ContextVar[tuple[str, str] | None] = ContextVar("analysis_action", default=None)
 _worker_owner: ContextVar[str] = ContextVar("analysis_worker_owner", default="")
 _shared_query: ContextVar[tuple[str, str] | None] = ContextVar("analysis_shared_query", default=None)
+
+PARENT_CALLS = 4
+PARENT_TOKENS = 12000
+
+
+def model_balance(state: dict) -> tuple[int, int]:
+    """Return unallocated calls and tokens, keeping reservations out of actual usage."""
+    limits, used = state["limits"], state["usage"]
+    calls = limits["max_model_calls"] - used["model_calls"]
+    tokens = limits["max_model_tokens"] - used["model_tokens"]
+    for grant in state.get("worker_grants", {}).values():
+        if "settled" not in grant:
+            calls -= grant["calls"]
+            tokens -= grant["tokens"]
+    return calls, tokens
 
 
 def delivery_reserve(state: dict) -> float:
@@ -73,7 +86,7 @@ def event(state: dict, stage: str, kind: str, task_id: str = "", **facts: Any) -
 
 
 @overload
-def active(state: dict, task_id: Literal[""] = "", lease: str = "") -> None: ...
+def active(state: dict) -> None: ...
 
 
 @overload
@@ -93,6 +106,9 @@ def active(state: dict, task_id: str = "", lease: str = "") -> dict | None:
         raise BudgetExceeded("invalid_task_lease")
     if _worker_owner.get() and (task.get("worker_execution") or {}).get("id") != _worker_owner.get():
         raise BudgetExceeded("worker_execution_expired")
+    owner = (task.get("worker_execution") or {}).get("id")
+    if owner and owner in state.get("worker_grants", {}) and _worker_owner.get() != owner:
+        raise BudgetExceeded("worker_already_assigned")
     return task
 
 
@@ -134,10 +150,13 @@ def reserve(analysis_id: str, attempt_id: str, *, task_id: str = "", lease: str 
             raise BudgetExceeded("task_action_in_progress")
         used, limits = state["usage"], state["limits"]
         key = "model_calls" if model_tokens else "tools"
-        if not settling and model_tokens and used[key] >= limits["max_model_calls"] - (4 if worker_settlement or not delivery else 0):
-            raise BudgetExceeded("model_calls_exhausted")
-        if not settling and model_tokens and used["model_tokens"] + model_tokens > limits["max_model_tokens"] - (12000 if worker_settlement or not delivery else 0):
-            raise BudgetExceeded("model_tokens_exhausted")
+        if model_tokens and not settling:
+            calls, tokens = model_balance(state)
+            protect_parent = worker_settlement or not delivery
+            if calls <= (PARENT_CALLS if protect_parent else 0):
+                raise BudgetExceeded("model_calls_exhausted")
+            if model_tokens > tokens - (PARENT_TOKENS if protect_parent else 0):
+                raise BudgetExceeded("model_tokens_exhausted")
         if task_round:
             if task is None:
                 raise ValueError("task round requires an owned task")
@@ -306,18 +325,16 @@ def replay_response(analysis_id: str, record: dict) -> dict:
     return task.get("context") or response
 
 
-def model_ticket(analysis_id: str, input_text: str, max_output_tokens: int, *,
-                 ticket_id: str | None = None, **kwargs: Any) -> str:
-    """Use UTF-8 bytes as a conservative fallback token bound before inference."""
-    try:
-        import tiktoken
-
-        estimate = int(len(tiktoken.get_encoding("cl100k_base").encode(input_text, disallowed_special=())) * 1.5)
-    except (ImportError, ValueError, OSError):
-        estimate = len(input_text.encode("utf-8"))
-    estimate += max_output_tokens
-    ticket = ticket_id or "model-" + uuid.uuid4().hex
-    fingerprint = {"model_input": hashlib.sha256(input_text.encode("utf-8")).hexdigest(),
-                   "max_output_tokens": max_output_tokens} if ticket_id else None
-    reserve(analysis_id, ticket, model_tokens=estimate, payload=fingerprint, **kwargs)
+def model_ticket(analysis_id: str, *, request_id: str, input_digest: str, input_tokens: int,
+                 max_output_tokens: int, delivery: bool = False) -> str:
+    """Reserve a trusted host estimate once, binding the request ID to the input and limits."""
+    if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,154}", request_id):
+        raise ValueError("invalid model request_id")
+    if not isinstance(input_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", input_digest):
+        raise ValueError("invalid model input_digest")
+    if any(type(v) is not int or not 0 < v <= 2**31 - 1 for v in (input_tokens, max_output_tokens)):
+        raise ValueError("invalid model token estimate")
+    ticket = "model-" + request_id
+    reserve(analysis_id, ticket, model_tokens=input_tokens + max_output_tokens, delivery=delivery,
+            payload={"model_input": input_digest, "input_tokens": input_tokens, "max_output_tokens": max_output_tokens})
     return ticket

@@ -1,0 +1,12 @@
+{
+  "package_type": "extension",
+  "schemaVersion": 1,
+  "package": {
+    "id": "dataswarm.analysis.worker",
+    "version": "1.2.0",
+    "domain": "agentserver",
+    "displayName": "DataSwarm 分析取数",
+    "description": "在分析会话中使用原生子 Agent 并发取数，按任务分配模型预算。"
+  },
+  "extensions": [{"id": "analysis", "runtime": "backend", "module": "entry.py"}]
+}

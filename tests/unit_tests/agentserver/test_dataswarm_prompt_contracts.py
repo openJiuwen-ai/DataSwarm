@@ -1,7 +1,7 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """DataSwarm regressions extracted from base tests; unchanged base cases are excluded."""
 
-from jiuwenswarm.agents.harness.common.prompt.prompt_builder import build_agent_identity_prompt
+from dataswarm.extension.analysis_runtime.prompts import build_agent_identity_prompt
 
 
 def test_build_agent_identity_prompt_contains_data_access_red_lines():

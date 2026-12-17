@@ -1,0 +1,34 @@
+{
+  "package_type": "extension",
+  "schemaVersion": 1,
+  "package": {
+    "id": "dataswarm.graph.settings",
+    "version": "1.0.0",
+    "domain": "agentserver",
+    "displayName": "DataSwarm 知识图谱设置",
+    "description": "在设置中管理知识服务的 Neo4j 连接与图投影。"
+  },
+  "extensions": [{"id": "graph-settings", "runtime": "backend", "module": "entry.py"}],
+  "ui": {
+    "apiVersion": 1,
+    "items": [
+      {
+        "id": "graph", "type": "web.slot.contribution", "slot": "application.settings",
+        "kind": "menu", "location": {}, "icon": "database",
+        "title": {"zh": "知识图谱", "en": "Knowledge graph"}
+      },
+      {
+        "id": "projection", "type": "web.slot.contribution", "slot": "application.settings",
+        "kind": "section", "location": {"menu": "dataswarm.graph.settings::graph"},
+        "title": {"zh": "图投影", "en": "Graph projection"}
+      },
+      {
+        "id": "connection", "type": "web.slot.contribution", "slot": "application.settings",
+        "kind": "item", "scope": "application", "renderer": {"kind": "webui-tree"},
+        "location": {"menu": "dataswarm.graph.settings::graph", "section": "dataswarm.graph.settings::projection"},
+        "title": {"zh": "Neo4j 连接", "en": "Neo4j connection"},
+        "description": {"zh": "在知识服务中测试连接、保存配置或停用图投影。设置对本实例的所有工作空间生效。", "en": "Test, save or disable graph projection in the knowledge service for all workspaces on this instance."}
+      }
+    ]
+  }
+}

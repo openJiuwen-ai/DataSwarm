@@ -139,7 +139,7 @@ def test_package_fallback_serves_wheel_installations(tmp_path, monkeypatch):
 
     whl 目标机没有仓库检出（_REPO 落空），runtime 目录 deploy-schema 只由
     scripts/dw-ops/sync_schema.py 写入且脚本不随包分发（_RUNTIME 落空）——
-    包内 jiuwenswarm/resources/deploy-schema（构建时注入）是唯一可用候选。
+    包内 dataswarm/resources/deploy-schema（构建时注入）是唯一可用候选。
     """
     pkg_schema = tmp_path / "pkg-schema"
     (pkg_schema / "ddl").mkdir(parents=True)

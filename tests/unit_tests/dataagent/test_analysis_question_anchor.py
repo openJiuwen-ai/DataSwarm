@@ -136,7 +136,7 @@ def test_ledger_contains_only_current_necessary_work():
 
 @pytest.mark.asyncio
 async def test_session_start_returns_semantics_and_question_before_intent(runtime, monkeypatch):
-    from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
+    from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
 
     rail = AnalysisRuntimeRail("owner")
     rail._analysis_skill_loaded = True
@@ -149,13 +149,10 @@ async def test_session_start_returns_semantics_and_question_before_intent(runtim
     rejected = await rail.invoke("start", {"question_raw": "比较金额"})
     assert rejected["reason"] == "ENTRY_ALREADY_RUNNING"
     assert task_store.get(rail.analysis_id) == before
-    monkeypatch.setattr(rail._fetch_batch, "submit", lambda *_a, **_k: None)
-    monkeypatch.setattr(rail._fetch_batch, "collect", lambda *_a, **_k:
-                        {"fetch_results": [], "pending_task_ids": []})
     planned = await rail.invoke("submit-plan", {"intent": _intent(), "tasks": [_task()]})
-    assert planned["ok"] is True
+    assert planned["reason"] == "analysis_worker_unavailable" and planned["plan_saved"]
     assert task_store.get(rail.analysis_id)["intent"]["goals"] == ["比较金额"]
-    assert task_store.get(rail.analysis_id)["tasks"]["t1"]["status"] == "running"
+    assert task_store.get(rail.analysis_id)["tasks"]["t1"]["status"] == "planned"
 
 
 def test_finish_preparation_has_one_owner(runtime, monkeypatch):
@@ -174,22 +171,22 @@ def test_finish_preparation_has_one_owner(runtime, monkeypatch):
 
 
 def test_result_collection_reminds_but_status_does_not_repeat(runtime, monkeypatch):
-    from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
+    from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
 
     aid = fetch.start({"question_raw": "比较金额"})["analysis_id"]
     fetch.context({"analysis_id": aid, "attempt_id": "public"})
     fetch.submit_plan({"analysis_id": aid, "intent": _intent(), "tasks": [_task()]})
     rail = AnalysisRuntimeRail("owner")
     rail.analysis_id = aid
-    monkeypatch.setattr(rail._fetch_batch, "collect", lambda *_a, **_k:
-                        {"fetch_results": [{"task_id": "t1", "status": "completed"}], "pending_task_ids": []})
-    assert rail._collect_workers()["question_anchor"] == {"question_raw": "比较金额"}
+    receipt = rail._service_owner().worker_feedback(task_store.get(aid), {
+        "fetch_results": [{"task_id": "t1", "status": "completed"}], "pending_task_ids": []})
+    assert receipt["question_anchor"] == {"question_raw": "比较金额"}
     assert "question_anchor" not in runtime_status(task_store.get(aid))
 
 
 @pytest.mark.asyncio
 async def test_session_closing_before_first_plan_does_not_dispatch_or_invent_intent(runtime, monkeypatch):
-    from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
+    from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
     from dataswarm.knowledge.engine.analysis import lifecycle
 
     rail = AnalysisRuntimeRail("owner")
@@ -208,7 +205,7 @@ async def test_session_closing_before_first_plan_does_not_dispatch_or_invent_int
 
 @pytest.mark.asyncio
 async def test_session_retrieval_failure_keeps_failure_instead_of_prompting_plan(runtime, monkeypatch):
-    from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
+    from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
 
     def unavailable(*_args, **_kwargs):
         raise ValueError("invalid source context")

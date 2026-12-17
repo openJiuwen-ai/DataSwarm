@@ -24,6 +24,7 @@ from dataswarm.knowledge.engine.common.meta_db import _connect, _exec, _fetch_di
 from dataswarm.knowledge.engine.access import db_connector  # type: ignore  # noqa: E402
 from dataswarm.knowledge.engine.common import workspace_context
 from ..access.connectors.errors import ConnectorError
+from ..common.paths import product_skills_dir
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +42,7 @@ def _source_generation(source_id: str | None) -> int:
     return int(resolve_source(str(source_id or "")).row.get("binding_generation") or 1)
 
 # dw-report charts：同样通过 sys.path 导入
-_CHART_UTILS_DIR = (Path(__file__).resolve().parents[4] / "jiuwenswarm"
-                    / "resources" / "agent" / "workspace" / "skills" / "dw-report" / "scripts")
+_CHART_UTILS_DIR = product_skills_dir() / "dw-report" / "scripts"
 if str(_CHART_UTILS_DIR) not in os.sys.path:
     import sys as _sys2
     _sys2.path.insert(0, str(_CHART_UTILS_DIR))

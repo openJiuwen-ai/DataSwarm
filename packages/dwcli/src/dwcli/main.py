@@ -15,17 +15,8 @@ from typing import Any
 
 from . import __version__
 
-# Web API base 的自发现顺序（2026-10-31 端口组迁移前只有“写死 5173”一条路，端口组一变整条取数链路就不可达）：
-#   1) DWAGENT_BASE / --base 显式指定；
-#   2) 进程环境里的 API 端口（WEB_API_PORT 由 restart-dev.sh 注入给后端，skill 子进程继承）；
-#   3) 兜底候选逐个探测（release 形态优先）：whl/桌面单实例 16173（app_web 静态 + /api
-#      一体，唯一恒在的监听）→ dev 源码形态独立 app_web 30002 → 基座旧组 19002 → 5173。
-_DEFAULT_FALLBACK_BASES = (
-    "http://127.0.0.1:16173",
-    "http://127.0.0.1:30002",
-    "http://127.0.0.1:19002",
-    "http://127.0.0.1:5173",
-)
+# Explicit arguments win. Data requests are served by the independent knowledge service.
+_DEFAULT_ENGINE_PORT = 30003
 
 
 def _env_port(*names: str) -> int:
@@ -40,29 +31,13 @@ def _env_port(*names: str) -> int:
     return 0
 
 
-def _base_reachable(base: str) -> bool:
-    """轻量探测 Web API 是否在该 base 上（HTTPError 也算“服务在”，只是路径非 2xx）。"""
-    try:
-        req = urllib.request.Request(base + "/api/dataagent/workspaces", method="GET")
-        with urllib.request.urlopen(req, timeout=1.5):
-            return True
-    except urllib.error.HTTPError:
-        return True
-    except Exception:  # noqa: BLE001 —— 连接拒绝/超时即视为不在该 base
-        return False
-
-
 def _resolve_default_base() -> str:
-    explicit = (os.environ.get("DWAGENT_BASE") or "").strip().rstrip("/")
-    if explicit:
-        return explicit
-    port = _env_port("WEB_API_PORT", "JIUWENSWARM_WEB_API_PORT", "API_PORT", "FRONTEND_PORT")
-    if port:
-        return f"http://127.0.0.1:{port}"
-    for base in _DEFAULT_FALLBACK_BASES:
-        if _base_reachable(base):
-            return base
-    return _DEFAULT_FALLBACK_BASES[0]
+    for name in ("DWAGENT_BASE", "DATASWARM_ENGINE_URL"):
+        explicit = os.environ.get(name, "").strip().rstrip("/")
+        if explicit:
+            return explicit
+    port = _env_port("DATASWARM_ENGINE_PORT", "WEB_API_PORT", "JIUWENSWARM_WEB_API_PORT", "API_PORT")
+    return f"http://127.0.0.1:{port or _DEFAULT_ENGINE_PORT}"
 
 
 # int 类参数名（§6.1 类型转换）
@@ -374,7 +349,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--base",
         default="",
-        help="覆盖 DWAGENT_BASE（缺省自动发现：WEB_API_PORT 等 env 端口 > 16173/30002/19002/5173 逐个探测）",
+        help="覆盖 DWAGENT_BASE 和 DATASWARM_ENGINE_URL，默认访问本机知识服务 30003",
     )
 
     sub = parser.add_subparsers(dest="group", help="子命令组")

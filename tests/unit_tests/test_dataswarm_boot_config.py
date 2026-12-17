@@ -82,3 +82,58 @@ def test_apply_defaults_updates_config_in_data_dir(tmp_path, monkeypatch):
     path = _write_config(tmp_path, _SECTION + 'protected_tool_names: ["read_file"]\n')
     dataswarm_boot._apply_defaults()
     assert f'protected_tool_names: ["read_file", {_ENTRY}]' in path.read_text("utf-8")
+
+
+def test_knowledge_service_url_and_explicit_cli_override(monkeypatch, tmp_path):
+    monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DATASWARM_ENGINE_PORT", "32323")
+    dataswarm_boot._apply_defaults()
+    assert os.environ["DWAGENT_BASE"] == "http://127.0.0.1:32323"
+    monkeypatch.setenv("DWAGENT_BASE", "https://custom.invalid")
+    dataswarm_boot._apply_defaults()
+    assert os.environ["DWAGENT_BASE"] == "https://custom.invalid"
+
+
+def test_instance_defaults_and_skills_before_first_server(tmp_path, monkeypatch):
+    import sys
+
+    import yaml
+
+    monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["dataswarm-start"])
+    dataswarm_boot._apply_defaults()
+    dataswarm_boot._prepare_extensions()
+    config = tmp_path / "config/config.yaml"
+    data = yaml.safe_load(config.read_text(encoding="utf8"))
+    assert data["models"]["enable_free_models"] is True
+    opts = data["models"]["defaults"][0]["model_config_obj"]
+    assert opts["temperature"] == 0.95 and opts["context_window"] == 1_000_000
+    assert "analysis_task:read-results" in data["react"]["context_engine_config"][
+        "message_summary_offloader_config"]["protected_tool_names"]
+    assert (tmp_path / "agent/workspace/skills/dw-analysis/SKILL.md").is_file()
+    before = config.read_bytes()
+    dataswarm_boot._prepare_extensions()
+    assert config.read_bytes() == before
+
+
+def test_init_only_deploys_on_success_and_preserves_explicit_options(tmp_path, monkeypatch):
+    import sys
+
+    import yaml
+
+    monkeypatch.setenv("JIUWENSWARM_DATA_LAYOUT", "legacy")
+    from jiuwenswarm import init_workspace
+
+    monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["dataswarm-init"])
+    monkeypatch.setattr(init_workspace, "main", lambda: 1)
+    assert dataswarm_boot.init_main() == 1
+    assert not (tmp_path / "agent").exists()
+    path = _write_config(tmp_path, "models:\n  enable_free_models: false\n  defaults:\n"
+                        "    - model_config_obj: {temperature: 0, context_window: 12345}\n")
+    monkeypatch.setattr(init_workspace, "main", lambda: 0)
+    assert dataswarm_boot.init_main() == 0
+    assert (tmp_path / "agent/workspace/skills/dw-analysis/SKILL.md").is_file()
+    models = yaml.safe_load(path.read_text(encoding="utf8"))["models"]
+    assert not models["enable_free_models"]
+    assert models["defaults"][0]["model_config_obj"] == {"temperature": 0, "context_window": 12345}

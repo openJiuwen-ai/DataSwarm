@@ -2,7 +2,7 @@
 """dw_client 共享委托层单测（方案批次 2：skill 侧 db_connector → dwcli 委托）。
 
 新功能档 TDD：dw_client 保留 db_connector 的函数签名（首参 db_ref），内部经
-subprocess 调 `python -m jiuwenswarm.cli.dwcli`，skill 侧换 import 行即完成迁移。
+subprocess 调 `python -m dwcli`，skill 侧换 import 行即完成迁移。
 覆盖：query/query_dict/tables/schema/list_indexes/show_create_table/
 metadata_database_name/default_db_ref/parse_db_ref/quote_ident + 错误传播。
 产品对用户的数据库只读，dw_client 不提供写操作。

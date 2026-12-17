@@ -2,10 +2,10 @@
 """Semantica graph publishing adapters with explicit staging semantics."""
 from __future__ import annotations
 
-import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from . import graph_config
 from .graph import GraphEdge, GraphProjection
 
 
@@ -198,7 +198,7 @@ class GraphBuilderSemanticaAdapter(SemanticaAdapter):
 
     def __init__(self, uri: str, username: str, password: str, database: str = "neo4j") -> None:
         if not uri or not username or not password:
-            raise ValueError("SEMANTICA_URI, SEMANTICA_USERNAME and SEMANTICA_PASSWORD are required")
+            raise ValueError("Neo4j 地址、用户名和密码不能为空")
         try:
             from semantica.graph_store import GraphStore
             from semantica.kg import GraphBuilder
@@ -407,34 +407,17 @@ class GraphBuilderSemanticaAdapter(SemanticaAdapter):
 
 
 def graph_projection_enabled() -> bool:
-    """「知识图库」图投影开关（``SEMANTICA_GRAPH_ENABLED``，UI 设置页控制，默认关）。
-
-    开关是图投影的总门：关 → 语义采集跳过整段图投影、快照照常发布，各图
-    消费方（术语/指标/知识投影、L2 图扩展）经 ``from_environment`` 的 gate
-    统一降级；开 → ``from_environment`` 照常构造，图侧失败让调用方失败
-    （配置了就该工作，失败要暴露而非静默降级）。取值与前端
-    ``parseConfigBoolean`` 同约定（true/1/yes/on/enabled，忽略大小写）。
-    """
-    return os.environ.get("SEMANTICA_GRAPH_ENABLED", "").strip().lower() in (
-        "1", "true", "yes", "on", "enabled")
+    """Read the instance switch afresh for each graph operation."""
+    return graph_config.load().enabled
 
 
 def from_environment() -> SemanticaAdapter:
-    """Create the production adapter without embedding credentials in config artifacts.
-
-    Raises:
-        ValueError: 图投影开关未开启，或 SEMANTICA_* 连接配置不齐。
-            调用方按既有降级纪律消化（glossary/metrics/knowledge/graph_expand
-            均已捕获异常转 failed/skipped/metadata_fallback 标记）。
-    """
-    if not graph_projection_enabled():
-        raise ValueError("graph projection is disabled (SEMANTICA_GRAPH_ENABLED is not true)")
-    return GraphBuilderSemanticaAdapter(
-        uri=os.environ.get("SEMANTICA_URI", "").strip(),
-        username=os.environ.get("SEMANTICA_USERNAME", "").strip(),
-        password=os.environ.get("SEMANTICA_PASSWORD", "").strip(),
-        database=os.environ.get("SEMANTICA_DATABASE", "neo4j").strip() or "neo4j",
-    )
+    """Build an adapter from one consistent service-owned settings revision."""
+    config = graph_config.load()
+    if not config.enabled:
+        raise ValueError("graph projection is disabled")
+    return GraphBuilderSemanticaAdapter(uri=config.uri, username=config.username, password=config.password,
+                                        database=config.database)
 
 
 def _validate_projection(projection: GraphProjection) -> None:

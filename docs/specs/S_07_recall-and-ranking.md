@@ -6,8 +6,8 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/analysis/{recall,recall_scoring,rerank,context_pack,graph_expand,field_context,full_context,service}.py`、`metrics/semantic_link/snapshots.py`、`knowledge/selection.py`、`semantic/{graph,vector_docs,repository}.py` |
-| 最近一次修订日期 | 2026-12-10 |
-| 关联 feature | F_07_ontology-workbench.md |
+| 最近一次修订日期 | 2026-12-17 |
+| 关联 feature | F_07_ontology-workbench.md、[F_13](../features/F_13_backend-system-extensions.md) |
 
 ## 范围 / 边界
 
@@ -34,6 +34,9 @@
 15. 手动 measures 经 `relation_seeds` 回源复验当前指标/术语和源范围，加入已有图扩展候选与发布指标绑定；外部投影缺席也有效。applies 经 `apply_relation_scopes` 在发布资产读侧合并适用目标，最终资格重检保留这份投影，计划阶段仍通过相同规则筛选；移除连线立即失效，不改写原资产 scope。语义资料在 `merged_materials` 新模型组包前重检；不重写已发送对话历史。
 
 ## 接口契约
+
+- 向量模型的设置入口由 `dataswarm.embedding.settings` 提供。知识服务读取 `config/embedding.json`，未保存时使用旧环境及 `knowledge.yaml`。显式停用后不回退其他凭据。检索模型与宿主记忆模型配置独立。
+- 测试使用草稿请求一次 OpenAI 兼容的 embeddings 端点，检查非空、有限向量后返回维度。更换地址须提供新密钥。指标文档缓存与问题向量缓存按已保存的服务地址和模型区分，凭据不进入缓存身份。
 
 - `analysis/service.py` `build_context`：公共召回与统一材料装配。
 - `analysis/full_context.py` / `shortcut.py` / `recall.py`：按源复用公共材料、术语短路、混合召回。

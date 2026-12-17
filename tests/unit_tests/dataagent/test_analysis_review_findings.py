@@ -135,7 +135,7 @@ def test_fetch_step_missing_proposal_is_a_contract_error():
 
 @pytest.mark.asyncio
 async def test_unrelated_agent_does_not_expose_or_start_analysis():
-    from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
+    from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
 
     rail = AnalysisRuntimeRail("owner")
     ctx = SimpleNamespace(inputs=SimpleNamespace(tools=[SimpleNamespace(name="analysis_task"), SimpleNamespace(name="read_file")]))

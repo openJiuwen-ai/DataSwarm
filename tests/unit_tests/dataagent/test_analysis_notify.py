@@ -154,9 +154,12 @@ def test_notification_http_transport_works_on_an_arbitrary_production_port(monke
 
 def test_real_gateway_websocket_receives_notification_only_for_owning_session(monkeypatch):
     """The route is mounted the way the Gateway mounts it: through the extension's route wrapper."""
+    from contextlib import ExitStack
+
     from agent_gateway.channel_manager.base import RobotMessageRouter
     from agent_gateway.channel_manager.web import web_channel_app
     from agent_gateway.channel_manager.web.web_connect import WebChannel, WebChannelConfig
+    from agent_gateway.extensions_v2.assembly import get_gateway_assembly, shutdown_gateway_extensions
 
     from jiuwenswarm.extensions.dataswarm_gateway.extension import install_http_routes
 
@@ -175,7 +178,11 @@ def test_real_gateway_websocket_receives_notification_only_for_owning_session(mo
     channel.register_method("test.ping", ping)
     app = web_channel_app.build_web_channel_app(channel)
     assert [getattr(route, "path", None) for route in app.routes].count(analysis_http.NOTIFY_PATH) == 1
-    with TestClient(app, client=("127.0.0.1", 12345)) as client:
+    owns_extensions = get_gateway_assembly() is None
+    with TestClient(app, client=("127.0.0.1", 12345)) as client, ExitStack() as cleanup:
+        if owns_extensions:
+            # A direct TestClient bypasses WebChannel.stop(), which normally releases the install lock.
+            cleanup.callback(client.portal.call, shutdown_gateway_extensions)
         with client.websocket_connect("/production-events?user_id=u1&session_id=owner") as owner:
             with client.websocket_connect("/production-events?user_id=u1&session_id=other") as other:
                 for socket in (owner, other):

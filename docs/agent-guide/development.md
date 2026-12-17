@@ -15,10 +15,10 @@
 
 数据流与关键子系统：
 
-- **分析主流程** `dataswarm/knowledge/engine/analysis/`：原问题登记 → 公共语义 → 首次意图与计划原子提交（意图不可修改）→ 渐进规划 → 隔离worker（默认3并行，按依赖及共享预算；一批返回先解释再继续）→ 查询/现有算法/自定义计算 → CSV证据及findings → 报告与追踪。主Agent不构建SQL；可选任务显式继续。预算/租约/attempt由`budget_service/task_store`管理；同SQL读取由`query_coordinator/query_store`共享，公共输出由`data_products`绑定；`algorithm_tools`复用data-insight算法。入口为`dataswarm/knowledge/client/analysis_rail.py`。
+- **分析主流程** `dataswarm/knowledge/engine/analysis/`：原问题登记 → 公共语义 → 首次意图与计划原子提交（意图不可修改）→ 渐进规划 → 隔离worker（默认3并行，按依赖及共享预算；一批返回先解释再继续）→ 查询/现有算法/自定义计算 → CSV证据及findings → 报告与追踪。主Agent不构建SQL；可选任务显式继续。预算/租约/attempt由`budget_service/task_store`管理；同SQL读取由`query_coordinator/query_store`共享，公共输出由`data_products`绑定；`algorithm_tools`复用data-insight算法。主管入口为 `dataswarm/extension/analysis_runtime/entry.py`，Rail 实现在 `dataswarm/knowledge/client/analysis_rail.py`。
 - **分析强度** `analysis/effort.py`集中配置quick/standard/deep；用户选择经chat.send分析强度保存到会话，新分析快照生效。effort-v5的standard默认1200秒/3任务/每子任务20次实际SQL/64全局模型请求/300万全局token/每任务32动作轮次；quick为600秒/2任务/每任务8次SQL/32全局模型请求/120万token/16动作轮次；deep为1800秒/5任务/每任务32次SQL/100全局模型请求/600万token/48动作轮次。query_attempts继续统计，默认无独立全局提案上限；实际sql在任务内原子限额，全局仅汇总，单任务到限不截断其他任务。完成声明不吃动作额度，历史分析保留原预算范围。目标来源与scope区分必要工作及额外探索，current_answer保存批间解释；修改后验证并发准入、交付预留、探索不阻塞必要覆盖、模型不能覆盖会话档位。
 - **全局收尾** `analysis/lifecycle.py`持久化exploring→closing→delivered；closing统一拒绝父Agent重规划/派发与子Agent新增SQL/探查，允许既有活动任务inspect/reuse/compute/complete_task。acceptance为业务完成条件，followup_questions为任务外候选。验证预算停止后成果不丢失、父子都不能重启探索、计算后仍能正常完成及生成报告。
-- **并发结果返回** `analysis/worker_batch.py`持有在途future/线程池，业务任务先完成先返回；会话fetch-run收取结果，不重复启动。finish先令在途任务收尾并收集成果。回归覆盖快慢任务不互相阻塞、3并发、无重复启动及交付不丢结果。
+- **并发结果返回** `dataswarm/extension/analysis_worker/batch.py` 持有在途原生子 Agent 句柄，业务任务先完成先返回；会话fetch-run收取结果，不重复启动。finish先令在途任务收尾并收集成果。回归覆盖快慢任务不互相阻塞、3并发、无重复启动及交付不丢结果。
 - **通用计算**：data-insight的table_ops组合任意列的聚合、排序、TOPN、累计和表达式，保留六种统计与自定义Python；worker用compute，父Agent用compute-results登记独立computations证据，不重开任务。验证列名变化、空值/零分母、完整分母、步骤顺序、多输出、同attempt重放及失效传播。SQL选适度聚合，避免冗长脆弱查询；方法指引只维护在data-insight/SKILL.md。
 - **任务脚本验收** `analysis/task_acceptance.py`在complete_task处理父任务required_outputs与子任务deliverable_bindings，只执行声明式结果性质核验；失败返回partial和needs_parent_decision，不自动补查。父Agent拥有新增探索业务方向的决策权，子任务保持当前问题内的多SQL和算法自主。验收通过不证明解释或字段角色语义正确。
 - **首轮综合门禁** `analysis/planning_stage.py`与review-core动作区分核心回答和补充探索。验证必要任务已返回、有效引用和具体缺口，current_answer不能代替回执；探索规划/可选派发都检查回执。fills_gap只补回执中的必要缺口，补齐须重新综合；closing仍禁止继续规划。

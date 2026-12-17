@@ -207,7 +207,7 @@ def _execute(
         repository.save_snapshot(snapshot, "staged")
         repository.save_profiles(snapshot)
         projection = add_deprecated_tombstones(build_projection(snapshot), previous, events)
-        # 图投影（可重建衍生品）：「知识图库」开关（SEMANTICA_GRAPH_ENABLED，默认关）
+        # 图投影（可重建衍生品）：知识服务的图谱开关（默认关）
         # 关 → 整段降级，快照照常发布，配好 Neo4j 并打开开关后下一次采集自动重建
         # （元数据库是真相源，召回不读图）；开 → from_environment 照常构造，
         # 图侧失败让 run 失败（配置了就该工作，失败要暴露）

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>知识图谱设置 · DataSwarm</title>
+  <link rel="stylesheet" href="settings.css">
+  <script src="settings.js" defer></script>
+</head>
+<body>
+<main>
+  <header><strong>DataSwarm</strong><span>知识服务</span></header>
+  <h1>知识图谱设置</h1>
+  <p>管理当前实例的 Neo4j 连接。更改会影响本实例的所有工作空间。</p>
+  <form id="access" autocomplete="off">
+    <h2>管理权限</h2>
+    <label for="token">图谱管理令牌</label>
+    <input id="token" type="password" autocomplete="off" required maxlength="4096" placeholder="粘贴本实例的管理令牌">
+    <p class="hint">本机令牌保存在数据目录的 <code>config/graph-settings.token</code>。若部署时指定了独立令牌，请向管理员获取。</p>
+    <button class="primary">读取配置</button>
+  </form>
+  <form id="settings" autocomplete="off" hidden>
+    <div class="row">
+      <h2>图投影</h2>
+      <label class="switch"><input id="enabled" type="checkbox" role="switch"><span id="switchLabel">已停用</span></label>
+    </div>
+    <p class="hint">停用后继续发布语义快照，跳过图投影。已有图数据会保留。</p>
+    <label for="uri">连接地址</label>
+    <input id="uri" type="text" spellcheck="false" maxlength="1024" placeholder="neo4j+s://graph.example.com:7687">
+    <div class="columns">
+      <div><label for="database">数据库</label><input id="database" type="text" maxlength="256" placeholder="neo4j"></div>
+      <div><label for="username">用户名</label><input id="username" type="text" maxlength="256" spellcheck="false"></div>
+    </div>
+    <label for="password">密码</label>
+    <input id="password" type="password" maxlength="4096" autocomplete="new-password">
+    <p class="hint" id="passwordHint"></p>
+    <label class="check"><input type="checkbox" id="clear">清除已保存的密码（仅停用时）</label>
+    <div class="actions">
+      <button type="button" id="reload">重新读取</button>
+      <button type="button" id="test">测试连接</button>
+      <button class="primary" id="save">保存配置</button>
+    </div>
+  </form>
+  <p id="status" role="status" aria-live="polite"></p>
+  <footer>保存后，新发起的图谱操作将使用最新配置。切换数据库不会自动迁移已有图数据。</footer>
+</main>
+</body>
+</html>

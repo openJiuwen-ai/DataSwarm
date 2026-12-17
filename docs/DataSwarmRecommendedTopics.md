@@ -158,10 +158,10 @@ files DataSwarm has touched.
 ### 5.1 Read data through dwcli only
 
 Skill scripts reach the data service through dwcli. This is an existing
-convention, stated at the top of `jiuwenswarm/cli/dwcli.py`.
+convention, stated at the top of `packages/dwcli/src/dwcli/main.py`.
 
 ```bash
-python -m jiuwenswarm.cli.dwcli <group> <action> [options]
+python -m dwcli <group> <action> [options]
 ```
 
 - Standard output is JSON. Exit codes: 0 success, 1 business failure, 2
@@ -173,19 +173,19 @@ python -m jiuwenswarm.cli.dwcli <group> <action> [options]
 - With multiple workspaces, pass `--workspace-id <id>` or set the
   `JIUWENSWARM_WORKSPACE_ID` environment variable.
 - For every available command, run
-  `python -m jiuwenswarm.cli.dwcli --help`; the route list is the `ROUTES`
-  table in `jiuwenswarm/cli/dwcli.py`.
+  `python -m dwcli --help`; the route list is the `ROUTES`
+  table in `packages/dwcli/src/dwcli/main.py`.
 
 Common read-only commands:
 
 ```bash
-python -m jiuwenswarm.cli.dwcli databases tables --db <database>
-python -m jiuwenswarm.cli.dwcli semantic field-context --json-file request.json
-python -m jiuwenswarm.cli.dwcli metric-v2 recall --q "sales"
-python -m jiuwenswarm.cli.dwcli metric-v2 get --key <metric_key>
-python -m jiuwenswarm.cli.dwcli glossary resolve --q "GMV"
-python -m jiuwenswarm.cli.dwcli analysis session --id <analysis_id>
-python -m jiuwenswarm.cli.dwcli lineage table-get --db <database>
+python -m dwcli databases tables --db <database>
+python -m dwcli semantic field-context --json-file request.json
+python -m dwcli metric-v2 recall --q "sales"
+python -m dwcli metric-v2 get --key <metric_key>
+python -m dwcli glossary resolve --q "GMV"
+python -m dwcli analysis session --id <analysis_id>
+python -m dwcli lineage table-get --db <database>
 ```
 
 Inside scripts, prefer the shared library `_dw_common/scripts/dw_client.py`:
@@ -408,7 +408,7 @@ picker of "New Data Source" in the workbench.
 
 **Getting started**: read one existing adapter (for example `ParquetAdapter` or
 `SqlServerAdapter`) and one existing connector before writing your own. To see
-the type catalog, run `python -m jiuwenswarm.cli.dwcli datasource types`.
+the type catalog, run `python -m dwcli datasource types`.
 
 ### Topic 2: Sensitive Field Detection and Classification Suggestions (Data Governance)
 

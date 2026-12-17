@@ -6,8 +6,8 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/skills/`、`dataswarm/skill_runtime.py`、`_dw_common/scripts/dw_paths.py` |
-| 最近一次修订日期 | 2026-12-10 |
-| 关联 feature | [F_03](../features/F_03_standalone-dwcli.md) |
+| 最近一次修订日期 | 2026-12-17 |
+| 关联 feature | [F_03](../features/F_03_standalone-dwcli.md)、[F_13](../features/F_13_backend-system-extensions.md) |
 
 ## 范围 / 边界
 
@@ -18,10 +18,10 @@
 ## 不变量
 
 1. **开发目录**：`dataswarm/skills/`；**运行目录**：`$JIUWENSWARM_DATA_DIR/agent/workspace/skills/`（默认 `~/.dataswarm`）。产品技能不放入基座，修改通过普通 MR 合入开源仓 `develop-refactor`。
-2. 启动/初始化及知识引擎 Python 入口调用 `ensure_product_skills` 自动部署。按运行库锁及文件 hash 幂等更新，清理消失的受管静态文件；保留用户技能、可见性和演进数据，静态修改先备份。共享库随同准备，隐藏技能不默认安装。重启生效，不提供热监听。
+2. 产品启动器在实例确定后、初始化成功后及知识引擎 Python 入口调用 `ensure_product_skills` 自动部署。按运行库锁及文件 hash 幂等更新，清理消失的受管静态文件；保留用户技能、可见性和演进数据，静态修改先备份。共享库随同准备，隐藏技能不默认安装。重启生效，不提供热监听。
 3. `SKILL.md` 只写参数 / 命令 / 触发词等**行为指令**，不写解析链科普、硬编码库名或跨步骤教导（会反教模型）。
 4. `dw-analysis/SKILL.md` 维护业务流程与判断；`references/runtime.md` 提供主 Agent 契约；`references/fetch-actions.md` 按需提供底层取数、复用和计算动作；`dataswarm/knowledge/engine/analysis/references/effort-v1.md` 是三档行为规则的唯一来源（`behavior_policy.py` 随包读取，经 start、context 回包下发）；`intent-routing.md`、`insight-path.md` 各司其职。
-5. `analysis_runtime_rail` 保留 `data.analysis_scope` 系统提示，持续强调核心范围、分阶段探索、必要验证及停止原则，**不以技能去重为由移除**。
+5. `analysis_rail.py` 保留 `data.analysis_scope` 系统提示，持续强调核心范围、分阶段探索、必要验证及停止原则，**不以技能去重为由移除**。
 6. `data_entry` 保留能力发现与入口选择；worker 保留隔离执行所需边界并从 `completion_contract` 及版本化 `behavior_policy` 获取停止标准。
 7. NL2SQL 主文件维护选择与质量原则；`query-workflow` 集中命令、输出和恢复协议。
 8. 静态提示保持稳定，动态状态追加末尾；**工具 schema 及服务门禁不随文案收敛改变**。
@@ -35,9 +35,9 @@
 ## dwcli 安装与调用
 
 - `packages/dwcli/` 是 CLI 唯一实现，独立发行包 `dataswarm-cli` 仅依赖标准库；产品整包包含同一份源码。
-- 技能调用 `dwcli` / `python -m dwcli`，共享命令定位入口在 `_dw_common/scripts/dw_cli.py`；旧基座模块路径只作兼容转发。
+- 技能调用 `dwcli` / `python -m dwcli`，共享命令定位入口在 `_dw_common/scripts/dw_cli.py`；旧基座转发模块已移除。
 - 技能按 `DWCLI_BIN` 显式可执行文件、PATH、当前 Python 的独立模块定位；显式路径无效时直接报错，不回退旧基座模块。
-- 所有命令通过 HTTP 访问服务，`--base` / `DWAGENT_BASE` 指定目标。工作空间显式参数优先，兼容会话注入的 `JIUWENSWARM_WORKSPACE_ID`。
+- 所有命令通过 HTTP 访问知识服务。优先使用 `--base`、`DWAGENT_BASE`、`DATASWARM_ENGINE_URL` 或引擎端口。无配置时访问本机 30003，不再探测前端端口。工作空间显式参数优先，兼容会话注入的 `JIUWENSWARM_WORKSPACE_ID`。
 - `datasource current/meta` 的 `metadata` 只含类型、名称和方言；技能不从它获取原始元库连接串，不读取客户端本机配置来补服务端上下文。
 
 ## 接口契约

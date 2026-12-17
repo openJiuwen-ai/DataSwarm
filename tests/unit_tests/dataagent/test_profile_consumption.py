@@ -168,7 +168,8 @@ def test_uncollected_profile_is_missing(monkeypatch, collection_status):
 def test_worker_model_request_contains_field_profiles(runtime, monkeypatch):  # noqa: F811
     """Inspect the actual provider request after prepare, merge and projection."""
     from types import SimpleNamespace
-    from dataswarm.knowledge.engine.analysis import task_store, worker
+    from dataswarm.knowledge.engine.analysis import task_store
+    from tests.unit_tests.dataagent import scripted_worker as worker
     from dataswarm.knowledge.engine.analysis.contracts import FetchAction
 
     aid = _start()

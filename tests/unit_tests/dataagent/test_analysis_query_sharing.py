@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataswarm.knowledge.engine.analysis import budget_service as budget, contracts, data_products, execute, fetch_service as fetch, query_coordinator, query_store, task_store, worker
+from dataswarm.knowledge.engine.analysis import budget_service as budget, contracts, data_products, execute, fetch_service as fetch, query_coordinator, query_store, task_store, worker_grants
 from dataswarm.knowledge.engine.common import workspace_context
 
 
@@ -99,7 +99,7 @@ def test_optional_alternative_for_an_already_covered_goal_remains_optional(share
 
 
 @pytest.mark.asyncio
-async def test_partial_rank_automatically_starts_profile_and_recovers_old_dependency_cancel(shared_env, monkeypatch):
+async def test_partial_rank_automatically_starts_profile_and_recovers_old_dependency_cancel(shared_env, monkeypatch, native_workers):
     """Exercise submission, thread execution, partial return and dependent execution."""
     aid, _ = shared_env
     from dataswarm.knowledge.client import analysis_rail as module
@@ -129,7 +129,7 @@ async def test_partial_rank_automatically_starts_profile_and_recovers_old_depend
                             "evidence_refs": [tid + "-result"], "remaining_questions": ["其他疑点"] if tid == "rank" else []})
         return {"status": "completed"}
 
-    monkeypatch.setattr(worker, "run", complete)
+    native_workers(rail, complete)
     try:
         result = await rail.invoke("dispatch", {})
         assert profile_started.wait(timeout=5)
@@ -482,20 +482,23 @@ def test_distinct_workers_overlap_but_same_task_cannot_reenter(shared_env, monke
     items = fetch.dispatch({"analysis_id": aid})["tasks"]
     barrier = threading.Barrier(2)
 
-    def run(request):
-        assert worker.run(request)["status"] == "in_progress"
+    def run(item):
+        jobs = []
+        request = {"analysis_id": aid, "task_id": item["task"]["task_id"], "lease": item["lease"]}
+        worker_grants.resume(request, jobs)
+        assert len(jobs) == 1
         barrier.wait(timeout=10)
-        return {"status": "resume_task"}
+        with pytest.raises(budget.BudgetExceeded, match="worker_already_assigned"):
+            worker_grants.resume(request, [])
+        return jobs[0]["id"]
 
-    monkeypatch.setattr(worker, "_run", run)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda item: worker.run({"analysis_id": aid,
-            "task_id": item["task"]["task_id"], "lease": item["lease"]}), items))
+        results = set(pool.map(run, items))
     assert len(results) == 2
 
 
 @pytest.mark.asyncio
-async def test_session_rail_runs_ready_workers_concurrently(shared_env, monkeypatch):
+async def test_session_rail_runs_ready_workers_concurrently(shared_env, monkeypatch, native_workers):
     aid, _ = shared_env
     from dataswarm.knowledge.client import analysis_rail as module
 
@@ -514,7 +517,7 @@ async def test_session_rail_runs_ready_workers_concurrently(shared_env, monkeypa
             state["tasks"][request["task_id"]]["status"] = "succeeded"
         return {"status": "completed"}
 
-    monkeypatch.setattr(worker, "run", complete)
+    native_workers(rail, complete)
     result = await rail.invoke("dispatch", {})
     returned = {r["task_id"] for r in result["fetch_results"]}
     while result["pending_task_ids"]:
@@ -524,7 +527,7 @@ async def test_session_rail_runs_ready_workers_concurrently(shared_env, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_fast_worker_returns_before_slow_worker_and_is_not_restarted(shared_env, monkeypatch):
+async def test_fast_worker_returns_before_slow_worker_and_is_not_restarted(shared_env, monkeypatch, native_workers):
     aid, _ = shared_env
     from dataswarm.knowledge.client import analysis_rail as module
 
@@ -549,7 +552,7 @@ async def test_fast_worker_returns_before_slow_worker_and_is_not_restarted(share
             state["tasks"][tid]["status"] = "succeeded"
         return {"status": "completed"}
 
-    monkeypatch.setattr(worker, "run", complete)
+    native_workers(rail, complete)
     try:
         result = await rail.invoke("dispatch", {})
         assert [r["task_id"] for r in result["fetch_results"]] == ["fast"]
@@ -563,7 +566,7 @@ async def test_fast_worker_returns_before_slow_worker_and_is_not_restarted(share
 
 
 @pytest.mark.asyncio
-async def test_finish_closes_pending_exploration_and_preserves_returned_results(shared_env, monkeypatch):
+async def test_finish_closes_pending_exploration_and_preserves_returned_results(shared_env, monkeypatch, native_workers):
     aid, _ = shared_env
     from dataswarm.knowledge.client import analysis_rail as module
 
@@ -590,7 +593,7 @@ async def test_finish_closes_pending_exploration_and_preserves_returned_results(
             state["tasks"][tid].update(status="succeeded", result={"quality": "usable", "evidence_id": tid})
         return {"status": "completed"}
 
-    monkeypatch.setattr(worker, "run", complete)
+    native_workers(rail, complete)
     result = await rail.invoke("dispatch", {})
     assert result["pending_task_ids"] == ["slow"]
     finished = await rail.invoke("finish", {"summary": "已有结果充分"})
@@ -600,7 +603,7 @@ async def test_finish_closes_pending_exploration_and_preserves_returned_results(
 
 
 @pytest.mark.asyncio
-async def test_closing_collects_all_worker_answers_before_parent_continues(shared_env, monkeypatch):
+async def test_closing_collects_all_worker_answers_before_parent_continues(shared_env, monkeypatch, native_workers):
     """A first completion after closing cannot expose other workers only as CSVs."""
     aid, _ = shared_env
     from dataswarm.knowledge.client import analysis_rail as module
@@ -630,7 +633,7 @@ async def test_closing_collects_all_worker_answers_before_parent_continues(share
                 "summary": tid + "业务结论", "evidence_refs": [], "remaining_questions": []})
         return {"status": "completed", "completion": {"summary": tid + "业务结论"}}
 
-    monkeypatch.setattr(worker, "run", complete)
+    native_workers(rail, complete)
     result = await rail.invoke("dispatch", {})
     assert result["pending_task_ids"] == []
     assert sorted(entry["task_id"] for entry in result["fetch_results"]) == ["fast", "slow"]
@@ -650,15 +653,16 @@ async def test_parent_read_after_closing_collects_unreceived_answers_first(share
     rail.analysis_id = aid
     monkeypatch.setattr(workspace_context, "set_current", lambda _: None)
     monkeypatch.setattr(workspace_context, "reset", lambda _: None)
-    monkeypatch.setattr(rail._fetch_batch, "contains", lambda *_: True)
+    from dataswarm.knowledge.client import subagent_batch
+    monkeypatch.setattr(subagent_batch, "current_ops", lambda sid: (object(), None))
     called = []
 
-    def collect(*, wait_all=False):
-        called.append(wait_all)
+    async def collect(*args, drain=False):
+        called.append(drain)
         return {"fetch_results": [{"task_id": "slow", "completion": {"summary": "已返回业务结论"}}],
                 "pending_task_ids": []}
 
-    monkeypatch.setattr(rail._service_owner(), "_collect_workers", collect)
+    rail._subagents = SimpleNamespace(pending={"slow": True}, collect=collect)
     monkeypatch.setattr(module.runtime_api, "handle", lambda *_a, **_k: pytest.fail("collect before reading"))
     result = await rail.invoke("read-results", {"read_requests": [{"evidence_id": "intermediate"}]})
     assert called == [True] and result["deferred_action"] == "read-results"

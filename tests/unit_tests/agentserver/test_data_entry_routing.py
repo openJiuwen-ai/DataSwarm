@@ -6,17 +6,17 @@ from types import SimpleNamespace
 import pytest
 from openjiuwen.harness.prompts import SystemPromptBuilder
 
-from jiuwenswarm.agents.harness.common.prompt.data_entry import (
+from dataswarm.extension.analysis_runtime.prompts import (
     DATA_SKILLS,
     data_entry_section,
 )
-from jiuwenswarm.agents.harness.common.prompt.prompt_builder import (
+from dataswarm.extension.analysis_runtime.prompts import (
     build_agent_identity_prompt,
 )
-from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import (
+from dataswarm.knowledge.client.analysis_rail import (
     AnalysisRuntimeRail,
 )
-from jiuwenswarm.agents.harness.common.rails.data_entry_contracts import (
+from dataswarm.knowledge.engine.analysis.entry import (
     EntryRejected,
     validate_analysis_entry,
 )
@@ -283,25 +283,15 @@ async def test_real_skill_output_and_json_arguments_enable_only_root_instruction
     assert not ctx.extra.get("_skip_tool")
 
 
-def test_single_agent_visibility_uses_reloaded_rail_and_disable_state():
-    from jiuwenswarm.server.runtime.agent_adapter.interface_deep import (
-        JiuWenSwarmDeepAdapter,
-    )
+def test_single_agent_visibility_uses_reloaded_rail_and_disable_state(monkeypatch):
+    from dataswarm.extension.analysis_runtime import entry
 
-    adapter = object.__new__(JiuWenSwarmDeepAdapter)
-    adapter._skill_rail = SimpleNamespace(
-        skills_meta=[
-            SimpleNamespace(name="dw-report"),
-            SimpleNamespace(name="dw-analysis"),
-        ],
-        enabled_skills=set(),
-        disabled_skills=set(),
+    skills = SimpleNamespace(
+        skills_meta=[SimpleNamespace(name="dw-report"), SimpleNamespace(name="dw-analysis")],
+        enabled_skills=set(), disabled_skills=set(), skills_dir=["a", "b"],
     )
-    adapter._live_skill_retrieval_disabled_skills = lambda: ["dw-analysis"]
-    assert adapter._visible_data_entry_skills() == {"dw-report"}
-    adapter._skill_rail = SimpleNamespace(
-        skills_meta=[SimpleNamespace(name="data-insight")],
-        enabled_skills=set(),
-        disabled_skills=set(),
-    )
-    assert adapter._visible_data_entry_skills() == {"data-insight"}
+    agent = SimpleNamespace(find_rails_by_type=lambda _: [skills])
+    monkeypatch.setattr(entry, "load_execution_disabled_skills", lambda skills_dir: ["dw-analysis"])
+    assert entry._visible(agent) == {"dw-report"}
+    skills.skills_meta = [SimpleNamespace(name="data-insight")]
+    assert entry._visible(agent) == {"data-insight"}

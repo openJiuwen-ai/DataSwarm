@@ -139,29 +139,29 @@ DataSwarm 相对基座改动的全部文件。动手前读一读这份清单，�
 
 ### 5.1 取数只走 dwcli
 
-技能脚本通过 dwcli 访问数据服务。这是现有约定，写在 `jiuwenswarm/cli/dwcli.py` 的文件头。
+技能脚本通过 dwcli 访问数据服务。这是现有约定，写在 `packages/dwcli/src/dwcli/main.py` 的文件头。
 
 ```bash
-python -m jiuwenswarm.cli.dwcli <组> <动作> [参数]
+python -m dwcli <组> <动作> [参数]
 ```
 
 - 标准输出是 JSON。退出码：0 成功，1 业务失败，2 连接或参数错误。
 - 路径参数和查询参数都写成 `--<名称>`，名称里的下划线换成连字符。
 - 整体 JSON 请求体用 `--json-file <文件>`，`-` 表示从标准输入读。
 - 多工作空间时带 `--workspace-id <id>`，或设置环境变量 `JIUWENSWARM_WORKSPACE_ID`。
-- 全部可用命令见 `python -m jiuwenswarm.cli.dwcli --help`，路由清单在
-  `jiuwenswarm/cli/dwcli.py` 的 `ROUTES`。
+- 全部可用命令见 `python -m dwcli --help`，路由清单在
+  `packages/dwcli/src/dwcli/main.py` 的 `ROUTES`。
 
 常用的只读命令：
 
 ```bash
-python -m jiuwenswarm.cli.dwcli databases tables --db <库名>
-python -m jiuwenswarm.cli.dwcli semantic field-context --json-file request.json
-python -m jiuwenswarm.cli.dwcli metric-v2 recall --q "销售额"
-python -m jiuwenswarm.cli.dwcli metric-v2 get --key <metric_key>
-python -m jiuwenswarm.cli.dwcli glossary resolve --q "GMV"
-python -m jiuwenswarm.cli.dwcli analysis session --id <analysis_id>
-python -m jiuwenswarm.cli.dwcli lineage table-get --db <库名>
+python -m dwcli databases tables --db <库名>
+python -m dwcli semantic field-context --json-file request.json
+python -m dwcli metric-v2 recall --q "销售额"
+python -m dwcli metric-v2 get --key <metric_key>
+python -m dwcli glossary resolve --q "GMV"
+python -m dwcli analysis session --id <analysis_id>
+python -m dwcli lineage table-get --db <库名>
 ```
 
 在脚本里建议直接用公共库 `_dw_common/scripts/dw_client.py`：
@@ -323,7 +323,7 @@ RocketMQ、Hive、Spark。把其中一种做成真正可用的，是最直接的
 - 分类使用现有的六类之一：`relational`、`nosql`、`file`、`api`、`message`、`other`
 
 **起步提示**：先读一个现有的适配器（例如 `ParquetAdapter`、`SqlServerAdapter`）和一个现有的
-连接器，再动手。类型目录可以用 `python -m jiuwenswarm.cli.dwcli datasource types` 查看。
+连接器，再动手。类型目录可以用 `python -m dwcli datasource types` 查看。
 
 ### 选题二：敏感字段发现与分级建议（数据治理）
 

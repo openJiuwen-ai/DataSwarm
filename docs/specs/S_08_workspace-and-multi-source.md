@@ -6,14 +6,28 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/{workspace,datasource}`、`semantic/{source_changes,impact,associations,side_effects}.py`、`jobs.py` |
-| 最近一次修订日期 | 2026-12-14 |
-| 关联 feature | [F_03](../features/F_03_standalone-dwcli.md) |
+| 最近一次修订日期 | 2026-12-17 |
+| 关联 feature | [F_03](../features/F_03_standalone-dwcli.md)、[F_10](../features/F_10_analysis-worker-extension.md)、[F_11](../features/F_11_analysis-host-dialogue.md)、[F_12](../features/F_12_graph-settings-extension.md)、[F_13](../features/F_13_backend-system-extensions.md) |
 
 ## 范围 / 边界
+
+分析插件沿用主管会话从可信元数据绑定的数据空间。子任务动作与结果确认经内部会话接口校验实例令牌、空间、会话、分析归属与任务分配记录。SubAgent 的工作目录不决定数据访问范围。宿主对话与知识生产分开。知识服务继续执行文档抽取和数据库知识派生、深化所需的模型调用，不执行分析 Agent 的多轮推理。
 
 本规约管：数据源身份（`source_id`）、接入/删除/改址生命周期、工作空间归属校验、源级变更事件与影响传播、异步副作用任务、影响矩阵。
 
 本规约不管：SQL 执行与只读（S03）、语义发布资格细节（S05，但共享同一变更传播事务）、元库表结构（S11）。
+
+### 向量模型管理接口
+
+应用级设置插件打开 `/settings/embedding/`。知识服务通过 `GET /api/dataagent/metrics/embedding-config` 脱敏读取，通过 POST 保存或停用，`/test` 子路径只探测连接。实例令牌来自 `DATASWARM_EMBEDDING_ADMIN_TOKEN` 或 `config/embedding-settings.token`。令牌不能与图谱或分析接口互换。配置含版本，启用前验证，密钥加密保存。
+
+### 图谱管理接口
+
+图谱连接对实例内全部工作空间生效。V2 包 `dataswarm.graph.settings` 通过 `application.settings` 提供入口。知识服务直接托管 `/settings/knowledge-graph/` 页面。图谱配置接口在普通工作空间分发前处理，禁止使用通用跨域放行规则。访问必须提供独立的图谱管理 Bearer 令牌，不能复用分析令牌。
+
+- `GET /api/dataagent/semantic/graph-config` 返回 `enabled/uri/username/database/password_set/revision`，密码及凭据密文均不回显。
+- 同路径 POST 按 `revision` 保存。POST 到其 `/test` 子路径只测试草稿，不持久化。
+- 禁止访问、版本冲突、连接失败分别返回 403、409、422。远端需配置 HTTPS 公共地址和受信任代理。新连接读取新版本，在途任务沿用自己的连接。
 
 ## 不变量
 

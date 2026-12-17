@@ -44,13 +44,8 @@ OLD_LOCATIONS = (
 
 # 基座里允许引用引擎代码的文件（相对 jiuwenswarm/）。新增条目要说明原因。
 BASE_FILES_USING_ENGINE = {
-    "agents/harness/common/prompt/data_entry.py",  # 产品入口提示的纯适配导入
-    "agents/harness/common/rails/analysis_runtime_rail.py",  # 产品客户端适配导入，执行只经内部 HTTP
-    "agents/harness/common/rails/analysis_task_tool.py",  # 工具参数诊断适配导入
-    "agents/harness/common/rails/data_entry_contracts.py",  # 纯入口数据契约
     # 网关内部通知入口（分析有更新、工作空间变更）的公共校验，校验令牌时用引擎的函数
     "gateway/channel_manager/web/internal_http.py",
-    "server/runtime/agent_adapter/interface_deep.py",  # 读取工作空间列表
     "agents/harness/common/rails/runtime_prompt_rail.py",  # 会话流程读取工作空间上下文
     # 技能脚本解析 agent 交来的 JSON，走引擎的统一入口 validation_feedback（只依赖标准库）
 }
@@ -187,6 +182,20 @@ def test_engine_does_not_import_base_code():
             if not allowed:
                 offenders.append(f"{rel}: {module}")
     assert not offenders, "引擎里还有对基座代码的引用：\n" + "\n".join(sorted(set(offenders)))
+
+
+def test_analysis_execution_does_not_use_the_knowledge_extraction_model():
+    """The knowledge pipeline retains its provider, but analysis may not borrow it for agent turns."""
+    forbidden = (f"{ENGINE}.engine.knowledge.extraction_llm", f"{ENGINE}.engine.metrics.llm",
+                 "openjiuwen.core.foundation.llm", "openai", "anthropic")
+    paths = [*_py_files(REPO / "dataswarm/knowledge/engine/analysis"),
+             REPO / "dataswarm/knowledge/service/analysis_session.py"]
+    for path in paths:
+        tree = _parse(path)
+        assert tree is not None
+        package = ".".join(path.relative_to(REPO).parent.parts)
+        for name in _absolute_imports(tree, package):
+            assert not any(name == p or name.startswith(p + ".") for p in forbidden), (path, name)
 
 
 def test_chat_adapter_cannot_execute_or_mutate_analysis_locally():

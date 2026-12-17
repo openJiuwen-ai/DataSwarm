@@ -167,8 +167,8 @@ def test_partial_completion_keeps_business_answer_and_findings_in_parent_receipt
 
 @pytest.mark.parametrize("protocol", ["openai", "anthropic"])
 def test_worker_full_read_reaches_actual_provider_and_history_only_appends(runtime, monkeypatch, protocol):  # noqa: F811
-    from dataswarm.knowledge.engine.analysis import worker
     from dataswarm.knowledge.engine.analysis.contracts import FetchAction
+    from tests.unit_tests.dataagent import scripted_worker as worker
 
     aid, body = _setup()
     record = _save(body, [[f"a{i}", i] for i in range(48)])
