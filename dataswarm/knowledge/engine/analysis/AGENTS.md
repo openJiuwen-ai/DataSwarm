@@ -6,7 +6,8 @@ DataSwarm 完整分析的后端编排核心。规约见 `docs/specs/S_02`（编�
 
 | 关注点 | 入口 |
 |---|---|
-| 会话执行与模型记账 | `session_runtime.py` 持有 worker 批次；`../../service/analysis_session.py` 校验会话归属及处理预算、交付回调 |
+| 会话执行与模型记账 | `session_runtime.py` 处理会话业务动作与插件派发；`../../service/analysis_session.py` 校验会话归属及处理预算、交付回调 |
+| 主管插件 | `../../../extension/analysis_runtime/entry.py` 注册和释放会话 Rail，`prompts.py` 提供入口与身份提示 |
 | 会话工具适配 | `../../client/analysis_rail.py` 注册工具、追加快照、捕获实际 usage 和发送文件；通过内部 HTTP 调用执行，不直接访问账本 |
 | 原生 HTTP 动作 | `runtime_api.py` `handle`；`api.py` |
 | 任务生命周期 | `fetch_service.py` `submit_plan/_plan_candidate/dispatch/prepare/step/_complete/finish` |
@@ -14,7 +15,7 @@ DataSwarm 完整分析的后端编排核心。规约见 `docs/specs/S_02`（编�
 | 事务账本 | `task_store.py`（SQLite 短 `BEGIN IMMEDIATE` / MySQL 行锁；任务与 attempts 内嵌 `state_json`） |
 | 预算/租约 | `budget_service.py`、`sql_accounting`（中立钩子） |
 | 生命周期 | `lifecycle.py` `exploring→closing→delivered` |
-| worker | `worker.py`、`worker_batch.py`、`worker_dialogue.py`、`recovery.py`、`transient.py`、`behavior_policy.py` |
+| worker | `worker.py`、`plugin_worker.py`、`worker_materials.py`、`worker_grants.py`、`recovery.py`、`transient.py`、`behavior_policy.py` |
 | 证据/计算 | `evidence.py`、`data_products.py`、`task_acceptance.py`、`result_tools.py`、`result_reader.py`、`compute_*.py`、`parent_compute.py`、`algorithm_tools.py` |
 | 召回 | `recall.py`、`recall_scoring.py`、`rerank.py`、`context_pack.py`、`graph_expand.py`、`field_context.py`、`full_context.py`、`service.py` |
 | 本体资料消费 | `graph_expand` 经 `semantic/workbench.entity_seeds` 扩展当前映射的表列；`service` 和 `fetch_service._public_context` 追加有界语义资料，`model_materials` 保留。视图不影响召回，手动关系不生成 join（S05/S07） |
@@ -26,7 +27,7 @@ DataSwarm 完整分析的后端编排核心。规约见 `docs/specs/S_02`（编�
 start → context（公共召回）
   → submit-plan（草案校验 + 原子提交；意图不可改）
   → dispatch（按依赖与并发上限发放 lease，默认并发 3）
-  → 隔离 worker（worker_batch 持 future；先完成先返回）
+  → 隔离 worker（系统插件持有原生子任务句柄；先完成先返回）
   → 指标编译 / LLM SQL → execute（guard → 协调 → 只读执行）
   → _complete（保存 CSV/evidence/results，query_succeeded）
   → complete_task（验收 + completion；查询成功≠任务完成）
@@ -44,7 +45,7 @@ start → context（公共召回）
 7. 查询成功 ≠ 任务完成；多份 `results`；证据带 hash/质量/来源/版本；截断与 `unknown` 保留。
 8. 计算读取完整 hash 校验 CSV；`compute_runner` 是 Python 层约束，**不是 OS 沙箱**；父 Agent 本地文件不自动注册证据。
 9. 变化信息只追加末尾；状态快照带序号/观测时间，旧快照原位保留；历史发送后不改写（S13）。
-10. worker 批次和预算由知识服务进程持有，客户端不可回落本地执行；同一会话重建客户端沿用服务执行对象。模型票据和交付确认只接受实例令牌保护的内部接口。
+10. 插件负责分析推理和对话，知识服务按租约执行动作、管理证据和预算。`worker_grants.py` 在事务内分配额度，`plugin_worker.py` 记录待确认动作，结果未知禁止重跑。无插件时不在服务端调用模型。模型票据和交付确认只接受实例令牌保护的内部接口。
 
 ## 改哪里，验证哪里
 

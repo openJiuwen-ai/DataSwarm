@@ -112,6 +112,18 @@ def _embed_node() -> dict:
 
 
 def embed_settings() -> dict[str, str]:
+    """A saved service connection takes precedence, including explicit disablement."""
+    from .embedding_config import load_saved
+
+    saved = load_saved()
+    if saved is None:
+        return legacy_settings()
+    if not saved.enabled:
+        return {"api_key": "", "model": "", "base_url": ""}
+    return {"api_key": saved.api_key, "model": saved.model, "base_url": saved.base_url}
+
+
+def legacy_settings() -> dict[str, str]:
     """嵌入模型的三项配置（api_key/base_url/model）。
 
     环境变量优先，其次是引擎配置文件 ``knowledge.yaml`` 的 ``embed`` 节点，缺的项逐项补齐。
@@ -145,6 +157,16 @@ def emb_available() -> bool:
 def emb_model() -> str:
     """当前配置的 embed 模型名（缓存有效性判定用；读不到返回空串）。"""
     return str(embed_settings().get("model") or "")
+
+
+def _cache_model() -> str:
+    """Do not reuse vectors from a previous endpoint with the same model name."""
+    from .embedding_config import load_saved
+
+    saved = load_saved()
+    if saved is None or not saved.enabled:
+        return emb_model()
+    return saved.model + "@" + sha256_of(saved.base_url.removesuffix("/embeddings"))[:16]
 
 
 def emb_root(workspace_id: str) -> Path:
@@ -476,7 +498,7 @@ def load_or_build(
         _note(notes, WARN_DOCS_CAPPED)
         docs = sorted(docs, key=lambda kv: kv[0])[:EMB_MAX_DOCS]
 
-    model = emb_model()
+    model = _cache_model()
     digest = _docs_digest(docs)
     memo_key = (workspace_id, scope_id, model, digest)
     memo = _INDEX_MEMO.get(memo_key)
@@ -583,7 +605,7 @@ def query_vectors(question: str, *, timeout_s: int = EMB_TIMEOUT_S) -> EmbedOutc
     """
     if not emb_available():
         return EmbedOutcome(error=WARN_UNAVAILABLE)
-    key = (emb_model(), question)
+    key = (_cache_model(), question)
     with _QUERY_VEC_CACHE_LOCK:
         cached = _QUERY_VEC_CACHE.get(key)
         if cached is not None:

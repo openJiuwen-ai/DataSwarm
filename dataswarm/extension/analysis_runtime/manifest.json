@@ -1,0 +1,12 @@
+{
+  "package_type": "extension",
+  "schemaVersion": 1,
+  "package": {
+    "id": "dataswarm.analysis.runtime",
+    "version": "1.0.0",
+    "domain": "agentserver",
+    "displayName": "DataSwarm 分析主管",
+    "description": "装配数据能力提示、分析工具和主管会话控制。"
+  },
+  "extensions": [{"id": "runtime", "runtime": "backend", "module": "entry.py"}]
+}

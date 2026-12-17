@@ -15,6 +15,9 @@ from dataswarm import boot as dataswarm_boot
 
 _ENV_KEYS = (
     "JIUWENSWARM_DATA_DIR",
+    "DATASWARM_ENGINE_URL",
+    "DATASWARM_ENGINE_PORT",
+    "DWAGENT_BASE",
     "JIUWENSWARM_HOME",
     "JIUWENSWARM_SHELL_PREFERENCE",
     "JIUWENSWARM_DATA_LAYOUT",

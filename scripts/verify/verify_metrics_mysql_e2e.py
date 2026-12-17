@@ -56,7 +56,7 @@ ORDERS_ROWS = [
 
 OSSIE_EXAMPLE = (
     Path(__file__).resolve().parents[1]
-    / "jiuwenswarm" / "resources" / "ossie" / "commerce-metrics.example.yaml"
+    / "dataswarm" / "resources" / "ossie" / "commerce-metrics.example.yaml"
 )
 
 _REPO = Path(__file__).resolve().parents[1]

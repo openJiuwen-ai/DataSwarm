@@ -16,6 +16,7 @@
 | `generator.py` | 确定性编译覆盖不到时，由模型生成 SQL 的备用通路 |
 | `ossie.py`、`import_sources.py` | 导入 Apache Ossie 格式的语义模型 |
 | `graph_projection.py` | 把当前生效的指标投影到语义图 |
+| `embedding_config.py` | 服务端保存和测试实例级检索模型配置，验证见 `test_embedding_settings.py` |
 | `embedding.py` | 向量召回通道：候选指标和表列的向量 |
 | `llm.py` | 指标模块调用模型的入口：读取模型配置，发起一次调用 |
 | `projection.py`、`sql_structure.py` | 展示用的公式摘要；SQL 结构特征的提取 |

@@ -5,9 +5,9 @@
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `jiuwenswarm/agents/harness/common/prompt/data_entry.py`、`jiuwenswarm/agents/harness/common/rails/data_entry_contracts.py`、`jiuwenswarm/common/mode_matrix.py` |
-| 最近一次修订日期 | 2026-12-07 |
-| 关联 feature | （暂无） |
+| 关联模块 | `dataswarm/extension/analysis_runtime/`、`dataswarm/knowledge/client/analysis_rail.py`、`dataswarm/knowledge/engine/analysis/entry.py` |
+| 最近一次修订日期 | 2026-12-17 |
+| 关联 feature | [F_13](../features/F_13_backend-system-extensions.md) |
 
 ## 范围 / 边界
 
@@ -26,12 +26,12 @@
 
 ## 接口契约
 
-- `data_entry.py` 的 `data_entry_section`：主 Agent 的全局能力选择提示，声明可见能力与选择原则，不硬编码业务库名或具体数据集。
-- `data_entry_contracts.py`：
+- `analysis_runtime/prompts.py` 的 `data_entry_section`：主 Agent 的全局能力选择提示，声明可见能力与选择原则，不硬编码业务库名或具体数据集。
+- `engine/analysis/entry.py`：
   - `EntryDecision`：入口决策的结构（选了哪种能力、理由），作为可选元信息挂到分析请求上。
   - `validate_analysis_entry`：启动声明检查，只做结构/权限边界校验，不替模型做业务判断。
-- `common/mode_matrix.py`：模式矩阵，约束各入口模式下能力的可见与可用关系。
-- 会话 rail（`analysis_runtime_rail.py`）在技能加载后暴露工具；接入点是 `interface_deep.py` 与 `interface_code.py`。DataSwarm 不使用基座的团队模式，团队成员不装配分析 rail（2026-12-07 起）。
+- V2 主管插件在 `turn.start` 按绑定会话及 Agent 身份查找原生主管，仅接入工作和代码模式，跳过 NPC、其他 Agent 和已有分析工具的宿主。主管角色仅替换标准工作身份，保留代码模式和自定义指令。
+- `analysis_rail.py` 在技能加载后暴露分析工具，使用当前技能集合与禁用清单。终态且没有待收取任务时注销本插件装配的 Rail 和工具，恢复原有身份。原生子任务不获得主管入口。
 
 ## 数据结构 / 状态机
 

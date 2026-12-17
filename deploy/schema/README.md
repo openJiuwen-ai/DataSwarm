@@ -26,7 +26,7 @@
 1. env `JIUWENSWARM_DEPLOY_SCHEMA_DIR`
 2. `<数据根>/deploy-schema/`（`scripts/dw-ops/sync_schema.py` 刷新的副本；数据根经 `get_user_workspace_dir` 解析，`JIUWENSWARM_DATA_DIR` 优先，DataSwarm 入口默认 `~/.dataswarm`，无 env 回退 `~/.jiuwenswarm`）
 3. 本仓库 `deploy/schema/`（沿 `ensure.py` 的 `__file__` 上溯，开发模式零配置）
-4. 包内 `jiuwenswarm/resources/deploy-schema/`（whl 形态兜底：构建时 `build_dataswarm_dist.py` 把本目录注入包内，前三级皆空时命中此级）
+4. 包内 `dataswarm/resources/deploy-schema/`（whl 形态兜底：构建时 `build_dataswarm_dist.py` 把本目录注入包内，前三级皆空时命中此级）
 
 修改本目录后执行 `python scripts/dw-ops/sync_schema.py` 刷新运行目录副本。
 调用方（三处同一幂等入口）：

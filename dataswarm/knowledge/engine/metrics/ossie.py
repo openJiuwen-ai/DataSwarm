@@ -44,7 +44,7 @@ from .model import (
 from .store import new_id
 
 # 官方 schema 与示例随包分发（deploy 时不依赖 D:\\job\\plan 下的方案目录）
-_RESOURCE_ROOT = Path(__file__).resolve().parents[4] / "jiuwenswarm/resources"
+_RESOURCE_ROOT = Path(__file__).resolve().parents[3] / "resources"
 OSSIE_SCHEMA_PATH = _RESOURCE_ROOT / "ossie" / "ossie-schema.json"
 
 VENDOR_DATASWARM = "DATASWARM"

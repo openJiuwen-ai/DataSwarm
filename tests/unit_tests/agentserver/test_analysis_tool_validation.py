@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 from openjiuwen.core.foundation.tool import LocalFunction
 import pytest
 
-from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
+from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
 
 
 def registered_tool():

@@ -230,7 +230,8 @@ namespaces = false
 
 [tool.setuptools.package-data]
 "*" = ["LICENSE"]
-dataswarm = ["skills/**/*", "skills/*", "knowledge/engine/analysis/references/*.md", "baseline.json"]
+dataswarm = ["skills/**/*", "skills/*", "knowledge/engine/analysis/references/*.md", "baseline.json",
+             "extension/**/*", "resources/**/*"]
 jiuwenswarm = [
     "channels/process_cli/protocol/schema.json",
     "agents/harness/common/auto_harness/issue_fix/code_rule.txt",

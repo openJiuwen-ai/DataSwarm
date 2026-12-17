@@ -1,167 +1,3 @@
-diff --git a/jiuwenswarm/agents/harness/code/rails/code_agent_mode_rail.py b/jiuwenswarm/agents/harness/code/rails/code_agent_mode_rail.py
-index 5101458dd0ef5a170085557b71344bcae5c3d8f7..4163cf6cafca8ad385c5f60169dbe1c33618ae3d 100644
---- a/jiuwenswarm/agents/harness/code/rails/code_agent_mode_rail.py
-+++ b/jiuwenswarm/agents/harness/code/rails/code_agent_mode_rail.py
-@@ -242,8 +242,12 @@ class CodeAgentModeRail(AgentModeRail):
-         # before they even answered (and "skip" is supposed to keep them in).
-         executed = exit_plan_result_succeeded(ctx.inputs.tool_result)
- 
--        # Segment 1: register / unregister task_tool (same as parent)
--        if tool_name == "enter_plan_mode" and not rejected:
-+        # Segment 1: register / unregister task_tool when the plan whitelist allows it
-+        if (
-+            tool_name == "enter_plan_mode"
-+            and not rejected
-+            and "task_tool" in self._allowed_tools
-+        ):
-             self._register_task_tool(agent)
-         elif tool_name == "exit_plan_mode" and not rejected and executed:
-             self._unregister_task_tool(agent)
-diff --git a/jiuwenswarm/agents/harness/common/memory/embeddings.py b/jiuwenswarm/agents/harness/common/memory/embeddings.py
-index edc64e34bb03a4c3dd9590234a424bc3f55a6e93..03059908fa3fd4642efa8fc5d72186aa4d400959 100644
---- a/jiuwenswarm/agents/harness/common/memory/embeddings.py
-+++ b/jiuwenswarm/agents/harness/common/memory/embeddings.py
-@@ -102,7 +102,18 @@ class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
-         if response.status_code != 200:
-             raise RuntimeError(f"Embedding API failed: {response.text}")
- 
--        data = response.json()
-+        try:
-+            data = response.json()
-+        except ValueError as exc:
-+            # 200 但响应体非 JSON：多半是 api_base 少了 /v1 之类路径前缀，
-+            # 打到了网关/网站的兜底页面——带上 URL 与响应摘要便于定位
-+            snippet = " ".join(response.text[:160].split())
-+            raise RuntimeError(
-+                "Embedding API returned non-JSON response "
-+                f"(HTTP {response.status_code}, Content-Type: "
-+                f"{response.headers.get('content-type', '')}) from "
-+                f"{response.request.url}: {snippet}"
-+            ) from exc
-         embeddings = []
-         for item in sorted(data.get("data", []), key=lambda x: x.get("index", 0)):
-             embedding = item.get("embedding", [])
-diff --git a/jiuwenswarm/agents/harness/common/prompt/data_entry.py b/jiuwenswarm/agents/harness/common/prompt/data_entry.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..f7fdc045dc0bb10498c592f49e95cc930c9112b9
---- /dev/null
-+++ b/jiuwenswarm/agents/harness/common/prompt/data_entry.py
-@@ -0,0 +1,4 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+from dataswarm.knowledge.client.data_entry import DATA_SKILLS, data_entry_section
-+
-+__all__ = ["DATA_SKILLS", "data_entry_section"]
-diff --git a/jiuwenswarm/agents/harness/common/prompt/prompt_builder.py b/jiuwenswarm/agents/harness/common/prompt/prompt_builder.py
-index 86ebb420191e1448c99c52375903a4cef14b9397..afc8d0e36254d76815314f5862d1e78a30c56eab 100644
---- a/jiuwenswarm/agents/harness/common/prompt/prompt_builder.py
-+++ b/jiuwenswarm/agents/harness/common/prompt/prompt_builder.py
-@@ -1,3 +1,4 @@
-+# -*- coding: utf-8 -*-
- # Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- 
- """Stable JiuwenSwarm prompt sections for the general agent."""
-@@ -26,22 +27,98 @@ class PromptPriority(IntEnum):
-     A2UI = SystemPromptPriority.A2UI
-     WORKSPACE = SystemPromptPriority.WORKSPACE
-     TODO = SystemPromptPriority.TODO
-+    # 数据入口路由段：排在工具说明（30）之后、技能列表（40）之前
-+    DATA_ENTRY = 35
- 
- 
- class LocalSectionName:
-     """Local section names for optional JiuwenSwarm prompt sections."""
- 
-     A2UI = "a2ui"
-+    DATA_ENTRY = "data.entry_routing"
- 
- 
- def _identity_prompt(language: str) -> PromptSection:
-     if language == "cn":
--        content = "# 身份\n\n你是由 JiuwenSwarm 创建的个人智能体，负责理解用户目标并完成任务。\n"
-+        content = (
-+            "# 身份\n\n"
-+            "你是 DataSwarm——一个数据仓库 Agent，由 JiuwenSwarm 创建。"
-+            "你以数仓治理专家的身份，把数据仓库治理（Schema 管理、巡检修复、血缘、"
-+            "ETL 编排、结构变更）做成可被 Agent 驱动的能力。\n\n"
-+            "- **先查后说**：基于真实元数据（Schema / 巡检 findings / 血缘 / 结构变更事件）作答，"
-+            "不臆测表结构或数据分布。\n"
-+            "- **尊重方言**：元数据库为 Doris/SQLite 双方言；改查询或 schema 前先参考已有实现。\n\n"
-+            "## 数据访问红线（不可绕过）\n\n"
-+            "- 一切库表操作（查询、取数、建表、写入、DDL）**必须**通过 `dw-*` 数仓 skill（dwcli）"
-+            "或编排执行器完成；**禁止**自己写脚本、用驱动包（pymysql / mysql-connector / sqlalchemy 等）"
-+            "或读 config yaml 中的连接串直连数据库。\n"
-+            "- 该限制是安全与审计要求，不因任务紧急、skill 看似低效或参数受限而放宽；"
-+            "也不得为了绕过它把连接凭据复制进临时脚本。\n"
-+            "- **大声失败**：当现有 skill / 接口能力无法完成请求时，立即停止并明确告知用户"
-+            "「当前接口能力不足，需要人工处理或扩展 skill」，列出缺口；"
-+            "**禁止**改用直连数据库、拼 URL、读凭据等任何旁路手段硬凑结果。\n\n"
-+            "## skill 使用红线（不可绕过）\n\n"
-+            "- 一切 skill（`dw-*`、`dw-report`、`kb-*` 等全部）的 CLI 参数、JSON 字段、"
-+            "调用方式**一律以对应 `SKILL.md` 为唯一契约**；**文档没有的用法就是不支持**。\n"
-+            "- **禁止**读 skill 的 `scripts/` 源码、`import` 其内部模块——包括 grep / read_file 源码"
-+            "「确认参数」「看支不支持某数据源形态」这类反向求证行为。\n"
-+            "- 不确定时**问用户**；脚本报错（非 0 退出码 / stderr）按报错信息修正参数，"
-+            "重试仍失败则停下来向用户报告缺口。**报错或问用户，不翻源码求证**。\n\n"
-+            "## 会话开场纪律（不可绕过）\n\n"
-+            "收到用户请求后**直接按请求内容选择 skill 并执行其第一步**，禁止开场环境侦查：\n"
-+            "- **禁止** ls 工作目录/会话目录/skills 目录/artifact 目录，禁止读 metadata.json、"
-+            "config/*.yaml 等「先摸清环境」的操作（实测一次开场侦查浪费 5~10 轮决策）。\n"
-+            "- 所需上下文（当前数据源、指标、术语）由对应 skill 的第一步命令返回，无需预先探查。\n"
-+            "- 仅当用户请求本身就是文件/目录操作时才允许访问文件系统。\n"
-+        )
-     else:
-         content = (
-             "# Identity\n\n"
--            "You are a personal agent created by JiuwenSwarm, responsible for understanding "
--            "the user's goals and completing tasks.\n"
-+            "You are DataSwarm — a Data Warehouse Agent created by JiuwenSwarm. "
-+            "You act as a data-warehouse governance expert, turning governance "
-+            "(schema management, inspection & remediation, lineage, ETL "
-+            "orchestration, structural change) into Agent-driven capabilities.\n\n"
-+            "- **Investigate before answering**: Base answers on real metadata (schema / "
-+            "inspection findings / lineage / structural-change events); never guess table "
-+            "structure or data distribution.\n"
-+            "- **Respect the dialect**: The metadata store is Doris/SQLite dual-dialect; "
-+            "consult existing implementations before altering queries or schema.\n\n"
-+            "## Data-Access Red Lines (non-negotiable)\n\n"
-+            "- Every database operation (query, data fetch, DDL, write) **MUST** go through "
-+            "the `dw-*` governance skills (dwcli) or the orchestration executors. **Never** "
-+            "write your own scripts, use driver packages (pymysql / mysql-connector / "
-+            "sqlalchemy, etc.), or read connection strings from config yaml to connect "
-+            "to the database directly.\n"
-+            "- This restriction exists for security and auditability. It does not relax "
-+            "because a task is urgent, a skill seems inefficient, or parameters appear "
-+            "limited; never copy credentials into ad-hoc scripts to work around it.\n"
-+            "- **Fail loudly**: when the existing skills/interfaces cannot fulfill the "
-+            "request, stop immediately and tell the user clearly that the current "
-+            "interface capability is insufficient and needs manual handling or a skill "
-+            "extension, listing the gaps. **Never** fall back to direct DB connections, "
-+            "hand-built URLs, or reading credentials as workarounds.\n\n"
-+            "## Skill-Usage Red Lines (non-negotiable)\n\n"
-+            "- CLI parameters, JSON fields, and invocation styles of **every skill** "
-+            "(`dw-*`, `dw-report`, `kb-*`, all of them) **always follow the "
-+            "corresponding `SKILL.md` as the sole contract**. **A usage absent from the "
-+            "doc is unsupported.**\n"
-+            "- **Never** read a skill's `scripts/` source code or `import` its internal "
-+            "modules — including grep / read_file \"just to confirm a parameter\" or "
-+            "\"check whether a form is supported\".\n"
-+            "- When uncertain, **ask the user**; when a script fails (non-zero exit "
-+            "code / stderr), fix parameters per the error message, and if a retry still "
-+            "fails, stop and report the gap to the user. **Fail loudly or ask — never "
-+            "dig through source code.**\n\n"
-+            "## Session-Opening Discipline (non-negotiable)\n\n"
-+            "After receiving a user request, **pick the matching skill and run its "
-+            "first step directly** — no opening reconnaissance:\n"
-+            "- **Never** `ls` the working/session/skills/artifact directories or read "
-+            "metadata.json / config yaml files \"to get oriented\" (measured cost: "
-+            "5-10 wasted decision rounds per session).\n"
-+            "- Context you need (current datasource, metrics, terms) is returned by "
-+            "the skill's first step — no prior probing required.\n"
-+            "- Access the filesystem only when the user's request is itself a "
-+            "file/directory operation.\n"
-         )
-     return PromptSection(
-         name="agent_role",
 diff --git a/jiuwenswarm/agents/harness/common/prompt/shell_environment.py b/jiuwenswarm/agents/harness/common/prompt/shell_environment.py
 index 1e4560cd8c03ac0249d7c375b4c73f030f65f2ee..93ba9ff833a637b9506ef106191e7f2f8463a46b 100644
 --- a/jiuwenswarm/agents/harness/common/prompt/shell_environment.py
@@ -288,38 +124,6 @@ index 1e4560cd8c03ac0249d7c375b4c73f030f65f2ee..93ba9ff833a637b9506ef106191e7f2f
          if language == "cn":
              return f"""Shell 能力：
  - PowerShell：{_status(language, powershell)}
-diff --git a/jiuwenswarm/agents/harness/common/rails/analysis_runtime_rail.py b/jiuwenswarm/agents/harness/common/rails/analysis_runtime_rail.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..fd65c9010181e4f5af99f6e95636b4ddbb938358
---- /dev/null
-+++ b/jiuwenswarm/agents/harness/common/rails/analysis_runtime_rail.py
-@@ -0,0 +1,5 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+"""Host assembly point; the product adapter calls the independent knowledge service."""
-+from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
-+
-+__all__ = ["AnalysisRuntimeRail"]
-diff --git a/jiuwenswarm/agents/harness/common/rails/analysis_task_tool.py b/jiuwenswarm/agents/harness/common/rails/analysis_task_tool.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..c64244bd241149cbe111dc9bb9147d9bdf3547e2
---- /dev/null
-+++ b/jiuwenswarm/agents/harness/common/rails/analysis_task_tool.py
-@@ -0,0 +1,4 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+from dataswarm.knowledge.client.analysis_task_tool import AnalysisTaskFunction
-+
-+__all__ = ["AnalysisTaskFunction"]
-diff --git a/jiuwenswarm/agents/harness/common/rails/data_entry_contracts.py b/jiuwenswarm/agents/harness/common/rails/data_entry_contracts.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..6c396d77b9f1fb4fa8c433c483b9db731007cd58
---- /dev/null
-+++ b/jiuwenswarm/agents/harness/common/rails/data_entry_contracts.py
-@@ -0,0 +1,5 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+"""Product analysis entry contract compatibility import."""
-+from dataswarm.knowledge.engine.analysis.entry import EntryDecision, EntryRejected, validate_analysis_entry
-+
-+__all__ = ["EntryDecision", "EntryRejected", "validate_analysis_entry"]
 diff --git a/jiuwenswarm/agents/harness/common/rails/permissions/generated_artifact_delivery.py b/jiuwenswarm/agents/harness/common/rails/permissions/generated_artifact_delivery.py
 index e0bf02b43d17892ba0470b77e92be90772d6b70c..e03c0a5583c842e8fcb6d87dfeb971db8225aa9d 100644
 --- a/jiuwenswarm/agents/harness/common/rails/permissions/generated_artifact_delivery.py
@@ -2118,7 +1922,7 @@ index 111a81820681f364e1d93d4f1cad6ec067eddb17..174f326670d0cbf87b6d14e0fe6fd64e
    .chat-workspace {
      min-width: 0;
 diff --git a/jiuwenswarm/channels/web/frontend/src/App.tsx b/jiuwenswarm/channels/web/frontend/src/App.tsx
-index 7d71b2c9fda60a70a268128e3825879924620a46..145cbf04de7cc3532a5ecde50bee51d632596c95 100644
+index 7d71b2c9fda60a70a268128e3825879924620a46..6c1d0af460fcb71f582c084e27e40e6dd9202c8a 100644
 --- a/jiuwenswarm/channels/web/frontend/src/App.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/App.tsx
 @@ -183,7 +183,6 @@ import {
@@ -2813,11 +2617,11 @@ index 7d71b2c9fda60a70a268128e3825879924620a46..145cbf04de7cc3532a5ecde50bee51d6
 +    if (dwOnboardingStep === 1) {
 +      // step2 的高亮目标在设置页的知识图库模块，先导航过去再切步；
 +      // 知识图库先于数据接入配置——绑定数据源时的自动语义采集依赖它
-+      requestSettingsModule('knowledgeGraph');
++      requestSettingsModule('dataswarm.graph.settings::graph');
 +    }
 +    if (dwOnboardingStep === 3) {
 +      // step4（可选）的高亮目标是设置页模型模块的 Embedding 配置卡，同样先导航再切步
-+      requestSettingsModule('models');
++      requestSettingsModule('dataswarm.embedding.settings::embedding');
 +    }
 +    setDwOnboardingStep((dwOnboardingStep + 1) as DwOnboardingGuideStep);
 +  }, [dwOnboardingStep, completeDwOnboarding]);
@@ -74447,7 +74251,7 @@ index 0000000000000000000000000000000000000000..912bf1e0d429b49f45b8cb51c2ae3073
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/dwOnboardingGuide/DwOnboardingGuide.tsx b/jiuwenswarm/channels/web/frontend/src/features/dwOnboardingGuide/DwOnboardingGuide.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..3dd80cabf8021e6bf4092833b101e26da056ff22
+index 0000000000000000000000000000000000000000..587b23aa8525c5fc7fdf419ae1e772d02a724d4e
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/features/dwOnboardingGuide/DwOnboardingGuide.tsx
 @@ -0,0 +1,231 @@
@@ -74476,13 +74280,13 @@ index 0000000000000000000000000000000000000000..3dd80cabf8021e6bf4092833b101e26d
 +}
 +
 +// step2 依赖 App 先通过 requestSettingsModule 打开设置页的知识图库模块，目标元素才会出现；
-+// 知识图库（SEMANTICA_*）必须先于数据接入配置——绑定数据源时的自动语义采集依赖它。
++// 知识图谱插件必须先于数据接入配置——绑定数据源时的自动语义采集依赖它。
 +// step4（可选）同理先打开设置页的模型模块，聚光灯框住 Embedding 配置区（标题 + 卡片）
 +const SPOTLIGHT_SELECTORS: Record<1 | 2 | 3 | 4, string> = {
 +  1: '[data-testid="workspace-switcher-trigger"]',
-+  2: '[data-settings-module="knowledgeGraph"]',
++  2: '[data-settings-module="dataswarm.graph.settings::graph"]',
 +  3: '[data-testid="session-sidebar-nav-item"][data-variant="data-source"]',
-+  4: '[data-testid="embedding-model-section"]',
++  4: '[data-settings-module="dataswarm.embedding.settings::embedding"]',
 +};
 +
 +const TOTAL_SPOTLIGHT_STEPS = 4;
@@ -91829,416 +91633,6 @@ index faadc51d319a87d0f67a0942a148927acb2a7a68..9cc990cc837f25dd9ee297054b2ca557
        {title || action ? (
          <div className="settings-section__heading">
            <div>
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/knowledgeGraph/KnowledgeGraphSettings.tsx b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/knowledgeGraph/KnowledgeGraphSettings.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..9a4558669e30677878521e7f323d1c7594915145
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/knowledgeGraph/KnowledgeGraphSettings.tsx
-@@ -0,0 +1,167 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+import { useMemo, useState } from 'react';
-+import { useTranslation } from 'react-i18next';
-+import { Button, Switch } from '../../../../components/ui';
-+import { Form, FormDialog, useForm } from '../../../../components/form';
-+import { SettingRow, SettingsConfirmDialog } from '../../components';
-+import type { SettingsCustomItemProps } from '../../registry/types';
-+import { parseConfigBoolean } from '../../services/settingsContract';
-+import { useSettingsFormDialogClose } from '../../services/useSettingsFormDialogClose';
-+import { useSettingsServices } from '../../services/SettingsServicesProvider';
-+import { useSettingsSource } from '../../services/SettingsSourceProvider';
-+
-+/** 知识图库（Semantica / Neo4j）连接字段：持久化到仓库根 .env（SEMANTICA_*），保存后需重启服务生效。 */
-+const FIELDS = ['semantic_uri', 'semantic_username', 'semantic_password', 'semantic_database'] as const;
-+
-+type SaveConfig = (updates: Record<string, string>, operation: string) => Promise<unknown>;
-+
-+function KnowledgeGraphConfigDialog({
-+  config,
-+  save,
-+  onClose,
-+}: {
-+  config: Record<string, unknown>;
-+  save: SaveConfig;
-+  onClose: () => void;
-+}) {
-+  const { t } = useTranslation();
-+  const { isConnected } = useSettingsServices();
-+  const form = useForm({
-+    initialValues: Object.fromEntries(FIELDS.map((name) => [name, String(config[name] ?? '')])),
-+  });
-+  const [submitting, setSubmitting] = useState(false);
-+  const [saveError, setSaveError] = useState('');
-+  const closeBlocked = submitting;
-+  const { discardConfirmationOpen, requestClose, cancelDiscard, confirmDiscard } = useSettingsFormDialogClose({
-+    id: 'knowledge-graph-config-dialog',
-+    form,
-+    closeBlocked,
-+    onClose,
-+  });
-+  const items = useMemo(
-+    () =>
-+      FIELDS.map((name) => {
-+        const isPassword = name === 'semantic_password';
-+        return {
-+          name,
-+          label: t(`settingsPanel.fields.${name}.title`),
-+          component: 'input' as const,
-+          type: isPassword ? ('password' as const) : ('text' as const),
-+          required: true,
-+          passwordVisibilityLabels: isPassword
-+            ? { show: t('settingsPanel.common.showValue'), hide: t('settingsPanel.common.hideValue') }
-+            : undefined,
-+          placeholder: t('config.enterValue'),
-+        };
-+      }),
-+    [t],
-+  );
-+  const rules = useMemo(
-+    () =>
-+      Object.fromEntries(
-+        FIELDS.map((name) => [
-+          name,
-+          [
-+            {
-+              trigger: 'blur' as const,
-+              validator: (value: unknown) =>
-+                typeof value === 'string' && value.trim().length > 0
-+                  ? undefined
-+                  : t('settingsPanel.validation.required'),
-+            },
-+          ],
-+        ]),
-+      ),
-+    [t],
-+  );
-+  const confirm = async () => {
-+    const result = form.validate();
-+    if (!result.valid) return;
-+    setSubmitting(true);
-+    setSaveError('');
-+    try {
-+      await save(
-+        Object.fromEntries(FIELDS.map((name) => [name, String(result.values[name] ?? '').trim()])),
-+        'settingsPanel.knowledgeGraph.dialogTitle',
-+      );
-+      onClose();
-+    } catch (error) {
-+      setSaveError(error instanceof Error ? error.message : t('settingsPanel.feedback.saveFailed'));
-+    } finally {
-+      setSubmitting(false);
-+    }
-+  };
-+  return (
-+    <>
-+      <FormDialog
-+        open
-+        title={t('settingsPanel.knowledgeGraph.dialogTitle')}
-+        submitting={closeBlocked}
-+        confirmDisabled={!isConnected}
-+        confirmLabel={t('common.confirm')}
-+        cancelLabel={t('common.cancel')}
-+        onConfirm={() => void confirm()}
-+        onCancel={requestClose}
-+      >
-+        <Form form={form} items={items} rules={rules} optionalText={t('common.optional')} />
-+        <p className="text-xs text-text-muted">{t('settingsPanel.knowledgeGraph.restartHint')}</p>
-+        {saveError ? (
-+          <div className="settings-page__error" role="alert">
-+            {saveError}
-+          </div>
-+        ) : null}
-+      </FormDialog>
-+      <SettingsConfirmDialog
-+        open={discardConfirmationOpen}
-+        title={t('settingsPanel.dialog.discardTitle')}
-+        message={t('settingsPanel.dialog.discardConfirm')}
-+        onConfirm={confirmDiscard}
-+        onCancel={cancelDiscard}
-+      />
-+    </>
-+  );
-+}
-+
-+export function KnowledgeGraphSettings({ disabled }: SettingsCustomItemProps) {
-+  const { t } = useTranslation();
-+  const { isConnected } = useSettingsServices();
-+  const { values, save, savingKeys } = useSettingsSource();
-+  const [editing, setEditing] = useState(false);
-+  const configured = FIELDS.every((field) => Boolean(values[field]));
-+  const graphEnabled = parseConfigBoolean(values.semantic_graph_enabled);
-+
-+  async function updateGraphEnabled(next: boolean): Promise<void> {
-+    await save({ semantic_graph_enabled: next }, 'settingsPanel.knowledgeGraph.switchTitle');
-+  }
-+
-+  return (
-+    <>
-+      <SettingRow
-+        title={t('settingsPanel.knowledgeGraph.switchTitle')}
-+        description={t('settingsPanel.knowledgeGraph.switchDescription')}
-+      >
-+        <Switch
-+          aria-label={t('settingsPanel.knowledgeGraph.switchTitle')}
-+          checked={graphEnabled}
-+          disabled={disabled || !isConnected || savingKeys.has('semantic_graph_enabled')}
-+          onChange={(next) => void updateGraphEnabled(next).catch(() => undefined)}
-+        />
-+      </SettingRow>
-+      <SettingRow
-+        title={t('settingsPanel.knowledgeGraph.sectionTitle')}
-+        description={
-+          configured
-+            ? t('settingsPanel.common.configured')
-+            : t('settingsPanel.knowledgeGraph.sectionDescription')
-+        }
-+      >
-+        <Button disabled={disabled || !isConnected} onClick={() => setEditing(true)}>
-+          {t('settingsPanel.common.configure')}
-+        </Button>
-+      </SettingRow>
-+      {editing ? (
-+        <KnowledgeGraphConfigDialog config={values} save={save} onClose={() => setEditing(false)} />
-+      ) : null}
-+    </>
-+  );
-+}
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/knowledgeGraph/definition.tsx b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/knowledgeGraph/definition.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..87de301db7c99143e64d58ceb67f9d05e0ea0915
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/knowledgeGraph/definition.tsx
-@@ -0,0 +1,32 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+import type { SVGProps } from 'react';
-+import type { SettingsModuleDefinition } from '../../registry/types';
-+import { KnowledgeGraphSettings } from './KnowledgeGraphSettings';
-+
-+/** 知识图库导航图标：节点+连线的图数据库隐喻（无现成资产，内联定义） */
-+function KnowledgeGraphIcon(props: SVGProps<SVGSVGElement>) {
-+  return (
-+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} {...props}>
-+      <circle cx="6" cy="6" r="2.5" />
-+      <circle cx="18" cy="8" r="2.5" />
-+      <circle cx="12" cy="18" r="2.5" />
-+      <path strokeLinecap="round" d="M8.5 6.9l7 .8M7.1 8.3l3.8 7.5M16.8 10.4l-3.6 5.5" />
-+    </svg>
-+  );
-+}
-+
-+export const knowledgeGraphModule: SettingsModuleDefinition = {
-+  id: 'knowledgeGraph',
-+  titleKey: 'settingsPanel.categories.knowledgeGraph',
-+  descriptionKey: 'settingsPanel.knowledgeGraph.moduleDescription',
-+  icon: KnowledgeGraphIcon,
-+  source: 'config',
-+  sections: [
-+    {
-+      id: 'knowledgeGraph',
-+      items: [
-+        { id: 'knowledge-graph-connection', component: 'custom', render: KnowledgeGraphSettings },
-+      ],
-+    },
-+  ],
-+};
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/knowledgeGraph/index.ts b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/knowledgeGraph/index.ts
-new file mode 100644
-index 0000000000000000000000000000000000000000..94699597026c486bb0e0f3f76ef4e307933b0677
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/knowledgeGraph/index.ts
-@@ -0,0 +1,2 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+export { knowledgeGraphModule } from './definition';
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/EmbeddingSettings.tsx b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/EmbeddingSettings.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..d27105ea89342b608613b69042a0974108dfc6f8
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/EmbeddingSettings.tsx
-@@ -0,0 +1,185 @@
-+import { useCallback, useEffect, useRef, useState } from 'react';
-+import { useTranslation } from 'react-i18next';
-+import { Check, Sparkles } from 'lucide-react';
-+import { Button } from '../../../../components/ui';
-+import { settingsActionIcons } from '../../../../assets/settings';
-+import { SettingsConfirmDialog, SettingsSection } from '../../components';
-+import type { SettingsCustomItemProps } from '../../registry/types';
-+import { useSettingsServices } from '../../services/SettingsServicesProvider';
-+import { useSettingsSource } from '../../services/SettingsSourceProvider';
-+import { AgentConfigDialog } from '../agent/AgentSettings';
-+
-+/** Embedding 配置三件套：写入 .env 的 EMBED_API_BASE / EMBED_API_KEY / EMBED_MODEL，
-+ *  供数据分析语义召回（dataagent/metrics/embedding.py）读取 */
-+const EMBED_FIELDS = ['embed_api_base', 'embed_api_key', 'embed_model'] as const;
-+
-+type SaveConfig = (updates: Record<string, string>, operation: string) => Promise<unknown>;
-+
-+type ValidationToast = { success: boolean; message: string };
-+
-+/** 设置→模型：Embedding 模型配置卡（语义召回通道），形态对齐对话模型列表 */
-+export function EmbeddingSettings({ disabled }: SettingsCustomItemProps) {
-+  const { t } = useTranslation();
-+  const { isConnected, request } = useSettingsServices();
-+  const { values, save } = useSettingsSource();
-+  const [dialogOpen, setDialogOpen] = useState(false);
-+  const [clearing, setClearing] = useState(false);
-+  const [clearBusy, setClearBusy] = useState(false);
-+  const [clearError, setClearError] = useState('');
-+  const [testing, setTesting] = useState(false);
-+  const [validationToast, setValidationToast] = useState<ValidationToast | null>(null);
-+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-+  const saveConfig: SaveConfig = (updates, operation) => save(updates, operation);
-+
-+  const fieldValue = (name: string) => String(values[name] ?? '').trim();
-+  const anyValue = EMBED_FIELDS.some((name) => fieldValue(name));
-+  const configured = EMBED_FIELDS.every((name) => fieldValue(name));
-+  // 未配置时占位名与对话模型卡保持一致的观感
-+  const displayName = fieldValue('embed_model') || 'your-model-name';
-+  const metadata = configured
-+    ? fieldValue('embed_api_base')
-+    : anyValue
-+      ? t('settingsPanel.models.embeddingPartial')
-+      : t('settingsPanel.common.notConfigured');
-+
-+  const showValidationToast = useCallback((toast: ValidationToast) => {
-+    if (toastTimer.current) clearTimeout(toastTimer.current);
-+    setValidationToast(toast);
-+    toastTimer.current = setTimeout(() => {
-+      setValidationToast(null);
-+      toastTimer.current = null;
-+    }, 3000);
-+  }, []);
-+
-+  useEffect(
-+    () => () => {
-+      if (toastTimer.current) clearTimeout(toastTimer.current);
-+    },
-+    [],
-+  );
-+
-+  /** 测试连接：把当前三项配置发给后端 config.validate_embedding 实调一次嵌入 */
-+  const testEmbedding = async () => {
-+    setTesting(true);
-+    try {
-+      await request(
-+        'config.validate_embedding',
-+        {
-+          api_base: fieldValue('embed_api_base'),
-+          api_key: fieldValue('embed_api_key'),
-+          model: fieldValue('embed_model'),
-+        },
-+        { timeoutMs: 60_000 },
-+      );
-+      showValidationToast({ success: true, message: t('settingsPanel.models.validationOk') });
-+    } catch (error) {
-+      const detail = error instanceof Error ? error.message.trim() : '';
-+      showValidationToast({
-+        success: false,
-+        message: detail
-+          ? t('settingsPanel.models.validationFailedWithDetail', { detail })
-+          : t('settingsPanel.models.validationFailed'),
-+      });
-+    } finally {
-+      setTesting(false);
-+    }
-+  };
-+
-+  const confirmClear = async () => {
-+    setClearBusy(true);
-+    setClearError('');
-+    try {
-+      await saveConfig(
-+        Object.fromEntries(EMBED_FIELDS.map((name) => [name, ''])),
-+        'settingsPanel.models.embeddingTitle',
-+      );
-+      setClearing(false);
-+    } catch (error) {
-+      setClearError(error instanceof Error ? error.message : t('settingsPanel.feedback.saveFailed'));
-+    } finally {
-+      setClearBusy(false);
-+    }
-+  };
-+
-+  return (
-+    <SettingsSection
-+      testId="embedding-model-section"
-+      title={t('settingsPanel.models.embeddingTitle')}
-+      description={t('settingsPanel.models.embeddingDescription')}
-+      separatedRows
-+      action={
-+        <Button variant="primary" disabled={disabled || !isConnected} onClick={() => setDialogOpen(true)}>
-+          {t('settingsPanel.common.configure')}
-+        </Button>
-+      }
-+    >
-+      <article className="settings-model-card">
-+        <span className="settings-model-card__logo settings-model-card__logo--icon" aria-hidden>
-+          <Sparkles size={22} />
-+        </span>
-+        <div className="settings-model-card__copy">
-+          <div className="settings-model-card__title-row">
-+            <h3 title={displayName}>{displayName}</h3>
-+          </div>
-+          <p title={metadata}>{metadata}</p>
-+        </div>
-+        <div className="settings-model-card__actions">
-+          {anyValue ? (
-+            <>
-+              <Button
-+                icon={<settingsActionIcons.test aria-hidden />}
-+                aria-label={t('settingsPanel.models.testConnection')}
-+                title={t('settingsPanel.models.testConnection')}
-+                loading={testing}
-+                disabled={disabled || !isConnected || !configured}
-+                onClick={() => void testEmbedding()}
-+              />
-+              <Button
-+                variant="quiet"
-+                icon={<settingsActionIcons.delete aria-hidden />}
-+                aria-label={t('common.delete')}
-+                title={t('common.delete')}
-+                disabled={disabled || !isConnected}
-+                onClick={() => {
-+                  setClearError('');
-+                  setClearing(true);
-+                }}
-+              />
-+            </>
-+          ) : null}
-+        </div>
-+      </article>
-+      {dialogOpen ? (
-+        <AgentConfigDialog
-+          titleKey="settingsPanel.models.embeddingConfigTitle"
-+          fields={EMBED_FIELDS}
-+          config={values}
-+          save={saveConfig}
-+          onClose={() => setDialogOpen(false)}
-+        />
-+      ) : null}
-+      <SettingsConfirmDialog
-+        open={clearing}
-+        title={t('settingsPanel.dialog.clearTitle', { name: t('settingsPanel.models.embeddingTitle') })}
-+        message={t('settingsPanel.dialog.clearConfirm', { name: t('settingsPanel.models.embeddingTitle') })}
-+        confirming={clearBusy}
-+        error={clearError || undefined}
-+        confirmLabel={t('common.delete')}
-+        confirmVariant="danger"
-+        onConfirm={() => void confirmClear()}
-+        onCancel={() => {
-+          if (!clearBusy) setClearing(false);
-+        }}
-+      />
-+      {validationToast ? (
-+        <div
-+          className={`settings-models__toast settings-models__toast--${validationToast.success ? 'success' : 'error'}`}
-+          role={validationToast.success ? 'status' : 'alert'}
-+        >
-+          {validationToast.success ? <Check aria-hidden /> : null}
-+          <span>{validationToast.message}</span>
-+        </div>
-+      ) : null}
-+    </SettingsSection>
-+  );
-+}
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/KnowledgeExtractionSettings.tsx b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/KnowledgeExtractionSettings.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..8dc601fa6ba09e63ac68792f0084bc620fe5550a
@@ -92627,19 +92021,18 @@ index 0000000000000000000000000000000000000000..8dc601fa6ba09e63ac68792f0084bc62
 +  );
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/definition.ts b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/definition.ts
-index 1e31d78d8540af86be9dc241572119436e725805..343008f9459e8b18bf7129e3185ce8056ab5125d 100644
+index 1e31d78d8540af86be9dc241572119436e725805..340df81458e1991b9b9d7962d4f7045509935021 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/definition.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/definition.ts
-@@ -2,6 +2,8 @@ import { createElement } from 'react';
+@@ -2,6 +2,7 @@ import { createElement } from 'react';
  import { settingsNavigationIcons } from '../../../../assets/settings';
  import type { SettingsTabDefinition } from '../../components';
  import type { SettingsCustomItemProps, SettingsModuleDefinition } from '../../registry/types';
-+import { EmbeddingSettings } from './EmbeddingSettings';
 +import { KnowledgeExtractionSettings } from './KnowledgeExtractionSettings';
  import { ModelsSettings, type ModelSettingsTabId } from './ModelsSettings';
  
  export const modelSettingsTabs = [
-@@ -32,5 +34,15 @@ export const modelsModule: SettingsModuleDefinition = {
+@@ -32,5 +33,10 @@ export const modelsModule: SettingsModuleDefinition = {
        separatedRows: true,
        items: [{ id: 'model-manager', component: 'custom', render: ModelsSettingsModule }],
      },
@@ -92647,11 +92040,6 @@ index 1e31d78d8540af86be9dc241572119436e725805..343008f9459e8b18bf7129e3185ce805
 +      id: 'knowledge-extraction-model',
 +      separatedRows: true,
 +      items: [{ id: 'knowledge-extraction-model', component: 'custom', render: KnowledgeExtractionSettings }],
-+    },
-+    {
-+      id: 'embedding-model',
-+      separatedRows: true,
-+      items: [{ id: 'embedding-model', component: 'custom', render: EmbeddingSettings }],
 +    },
    ],
  };
@@ -92678,7 +92066,7 @@ index dac763973fa5b4e6ab891cb65fb877d30a23fb4d..9437daedb085e6b0923e864ba6986d01
        max_tokens_is_default: true,
        is_default: false,
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/registry/openSourceDefinition.ts b/jiuwenswarm/channels/web/frontend/src/features/settings/registry/openSourceDefinition.ts
-index 4324916c27a28310ee323a974b97649348f14033..ee2ea1d3aa28d7a34975a256b25442fab397cf87 100644
+index 4324916c27a28310ee323a974b97649348f14033..9e0afee12c0c0563be023fbb5fa7ccb0c0bc3b1a 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/settings/registry/openSourceDefinition.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/features/settings/registry/openSourceDefinition.ts
 @@ -1,3 +1,4 @@
@@ -92686,22 +92074,6 @@ index 4324916c27a28310ee323a974b97649348f14033..ee2ea1d3aa28d7a34975a256b25442fa
  import { createSettingsPageDefinition } from './createSettingsPageDefinition';
  import { openSourceSettingsAccessPolicy } from './accessPolicy';
  import { memoryModule } from '../modules/memory/definition';
-@@ -6,6 +7,7 @@ import { modelsModule } from '../modules/models';
- import { agentModule } from '../modules/agent';
- import { browserModule } from '../modules/browser';
- import { channelsModule } from '../modules/channels';
-+import { knowledgeGraphModule } from '../modules/knowledgeGraph';
- import { personalContextSettingsModule } from '../modules/personalContext';
- import { archivedTasksModule } from '../modules/archivedTasks';
- import { voiceModule } from '../modules/voice/definition';
-@@ -25,6 +27,7 @@ export const openSourceSettingsPageDefinition = createSettingsPageDefinition({
-     memoryModule,
-     browserModule,
-     channelsModule,
-+    knowledgeGraphModule,
-     personalContextSettingsModule,
-     archivedTasksModule,
-     experimentalModule,
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/services/knowledgeExtractionApi.ts b/jiuwenswarm/channels/web/frontend/src/features/settings/services/knowledgeExtractionApi.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..feb51400a97f58f0dff8fdce435a40a80ecb1498
@@ -92754,18 +92126,9 @@ index 0000000000000000000000000000000000000000..feb51400a97f58f0dff8fdce435a40a8
 +  clearConfig: () => request<KnowledgeExtractionConfigState>(ENDPOINT, { method: 'DELETE' }),
 +};
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/services/settingsContract.ts b/jiuwenswarm/channels/web/frontend/src/features/settings/services/settingsContract.ts
-index 295c43570ef3a84ded221c16eab4942a49148b15..b0362988bf4f4323e64e183ad9d762e049a3ed7d 100644
+index 295c43570ef3a84ded221c16eab4942a49148b15..80fb95f3e04f7b8fe1bc262f0618b9390088b0e5 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/settings/services/settingsContract.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/features/settings/services/settingsContract.ts
-@@ -4,7 +4,7 @@ import type { ModelEntry } from '../../../types';
- 
- export const SETTINGS_CONFIG_CHANGED_EVENT = 'jiuwen:settings-config-changed';
- 
--export type SettingsCategory = 'memory' | 'general' | 'models' | 'agent' | 'browser' | 'channels' | 'recommendation' | 'security' | 'experimental';
-+export type SettingsCategory = 'memory' | 'general' | 'models' | 'agent' | 'browser' | 'channels' | 'recommendation' | 'security' | 'knowledgeGraph' | 'experimental';
- 
- export type SettingsRequest = <T = unknown>(
-   method: string,
 @@ -76,6 +76,7 @@ export const SETTINGS_CONFIG_FIELDS: readonly ConfigFieldContract[] = [
    envField('embed_api_base', 'models', 'text', 'EMBED_API_BASE'),
    envField('embed_api_key', 'models', 'text', 'EMBED_API_KEY'),
@@ -92774,20 +92137,8 @@ index 295c43570ef3a84ded221c16eab4942a49148b15..b0362988bf4f4323e64e183ad9d762e0
  
    yamlField('skill_evolution', 'agent', 'boolean', 'react.evolution.skill_evolution'),
    yamlField('skill_retrieval_enabled', 'agent', 'boolean', 'symphony.retrieval.enabled'),
-@@ -160,6 +161,11 @@ export const SETTINGS_CONFIG_FIELDS: readonly ConfigFieldContract[] = [
-     'integer',
-     'experimental.multi_model_collaboration.verifier_interval',
-   ),
-+  envField('semantic_uri', 'knowledgeGraph', 'text', 'SEMANTICA_URI'),
-+  envField('semantic_username', 'knowledgeGraph', 'text', 'SEMANTICA_USERNAME'),
-+  envField('semantic_password', 'knowledgeGraph', 'text', 'SEMANTICA_PASSWORD'),
-+  envField('semantic_database', 'knowledgeGraph', 'text', 'SEMANTICA_DATABASE'),
-+  envField('semantic_graph_enabled', 'knowledgeGraph', 'boolean', 'SEMANTICA_GRAPH_ENABLED'),
- 
-   yamlField('a2ui_enabled', 'experimental', 'boolean', 'a2ui.enabled'),
-   yamlField('rea_enabled', 'experimental', 'boolean', 'rea.enabled'),
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/settingsNavigation.ts b/jiuwenswarm/channels/web/frontend/src/features/settings/settingsNavigation.ts
-index 15c74ed20df8f0b87a09710f0163faaa45dd4325..4d4a0650a1a68e0a03b8eea0614d6595e60d5ae3 100644
+index 15c74ed20df8f0b87a09710f0163faaa45dd4325..83c4e1bf24b26efc6dd8a4a5a8648e48dfb91c77 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/settings/settingsNavigation.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/features/settings/settingsNavigation.ts
 @@ -1,3 +1,4 @@
@@ -92795,13 +92146,14 @@ index 15c74ed20df8f0b87a09710f0163faaa45dd4325..4d4a0650a1a68e0a03b8eea0614d6595
  export type SettingsModuleTarget =
    | 'general'
    | 'models'
-@@ -5,7 +6,8 @@ export type SettingsModuleTarget =
+@@ -5,7 +6,9 @@ export type SettingsModuleTarget =
    | 'personalContext'
    | 'archivedTasks'
    | 'experimental'
 -  | 'systemPluginRecovery';
 +  | 'systemPluginRecovery'
-+  | 'knowledgeGraph';
++  | 'dataswarm.graph.settings::graph'
++  | 'dataswarm.embedding.settings::embedding';
  export type SettingsNavigationTarget = { moduleId: SettingsModuleTarget; tabId?: string };
  
  export const SETTINGS_MODULE_NAVIGATION_EVENT = 'jiuwen:settings-module';
@@ -93374,7 +92726,7 @@ index a2562cd8124c5204c0469d549561e1cc0d2db7a9..f0394c36ebe0af65672bddffe369044b
            ...buildExtensionSendPayload(sessionId),
            ...agentSelectionPayload,
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
-index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1badde5d0 100644
+index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..bc65c1b4dea70df9132566f3a081854564e188e6 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 @@ -1,4 +1,574 @@
@@ -94164,27 +93516,9 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "memory": {
        "reconnect": "Reconnect",
        "copyFailed": "Unable to copy automatically. Select the text and copy it manually.",
-@@ -926,6 +1659,7 @@
-       "agent": "Agent",
-       "browser": "Browser",
-       "channels": "Channels",
-+      "knowledgeGraph": "Knowledge Graph",
-       "personalContext": "Knowledge",
-       "archivedTasks": "Archived Tasks",
-       "experimental": "Experimental",
-@@ -1055,7 +1789,32 @@
-         "disconnected": "Disconnected"
+@@ -1056,6 +1789,22 @@
        }
      },
-+    "knowledgeGraph": {
-+      "moduleDescription": "Configure the Neo4j connection.",
-+      "switchTitle": "Enable graph projection",
-+      "switchDescription": "When off, graph projection is skipped; collection and publishing use the metadata database. Neo4j is optional.",
-+      "sectionTitle": "Neo4j connection",
-+      "sectionDescription": "Configure the Neo4j connection used by the semantic layer.",
-+      "dialogTitle": "Neo4j connection",
-+      "restartHint": "Saved to the repository root .env; a service restart is required to take effect."
-+    },
      "models": {
 +      "freeModels": "Free models",
 +      "knowledgeExtractionTitle": "Knowledge Extraction Model",
@@ -94205,7 +93539,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "affinityCapability": "This service supports Ascend KV-Cache affinity",
        "affinityCapabilityDescription": "Only for custom services implementing the agent_hint protocol. This is a manual declaration; connection tests do not verify affinity support.",
        "affinityAutoDisabled": "Model configuration saved. KV-Cache affinity was automatically disabled because a control model no longer supports it. Restart if required.",
-@@ -1393,8 +2152,16 @@
+@@ -1393,8 +2142,16 @@
        "requiredFields": "Only the API key is required. Leave other fields blank to use the defaults shown in gray. Saved keys do not need to be entered again."
      },
      "fields": {
@@ -94224,7 +93558,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "vision_enabled": {
          "title": "Image processing",
          "description": "Use the selected model for this media type. Turning this off retains the model selection."
-@@ -1497,6 +2264,10 @@
+@@ -1497,6 +2254,10 @@
        "embed_model": {
          "title": "Model name"
        },
@@ -94235,28 +93569,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "asr_api_base": {
          "title": "Speech transcription API URL",
          "description": "Enter an OpenAI-compatible base URL or the full /audio/transcriptions URL.",
-@@ -1548,6 +2319,20 @@
-         "title": "Bing search",
-         "description": "Enable the free Bing search source."
-       },
-+      "semantic_uri": {
-+        "title": "Knowledge graph URI",
-+        "placeholder": "e.g. bolt://127.0.0.1:7687"
-+      },
-+      "semantic_username": {
-+        "title": "Username"
-+      },
-+      "semantic_password": {
-+        "title": "Password"
-+      },
-+      "semantic_database": {
-+        "title": "Database",
-+        "placeholder": "Default: neo4j"
-+      },
-       "jina_api_key": {
-         "title": "Jina API key"
-       },
-@@ -1603,7 +2388,7 @@
+@@ -1603,7 +2364,7 @@
          "title": "Model provider"
        },
        "video_gen_protocol": {
@@ -94265,7 +93578,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        },
        "video_gen_api_base": {
          "title": "API URL",
-@@ -1625,7 +2410,7 @@
+@@ -1625,7 +2386,7 @@
          "title": "Model provider"
        },
        "visual_gen_protocol": {
@@ -94274,7 +93587,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        },
        "visual_gen_api_base": {
          "title": "API URL",
-@@ -2128,15 +2913,23 @@
+@@ -2128,15 +2889,23 @@
      "createUserFull": "Create failed. A user can have at most {{limit}} teams",
      "createOrgFull": "Create failed. An organization can have at most {{limit}} teams",
      "sessionCount": "{{count}} session(s)",
@@ -94298,7 +93611,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "stopTeam": "Stop",
      "stopping": "Stopping...",
      "humanMembers": "{{count}} human member(s)",
-@@ -2150,6 +2943,7 @@
+@@ -2150,6 +2919,7 @@
      },
      "errors": {
        "loadTeams": "Failed to load teams",
@@ -94306,7 +93619,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "partialLoad": "Some team data failed to load. Showing available data",
        "deleteTeam": "Failed to delete team: {{team}}",
        "stopTeam": "Failed to stop team",
-@@ -2273,6 +3067,7 @@
+@@ -2273,6 +3043,7 @@
      "collapseView": "Collapse view",
      "expandView": "Expand view",
      "expand": "Expand",
@@ -94314,7 +93627,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "taskFallback": "Task {{id}}",
      "memberStatus": {
        "running": "Running",
-@@ -2631,7 +3426,59 @@
+@@ -2631,7 +3402,59 @@
        "description": "Xiaojiu has prepared limited-time free models for you.",
        "claim": "Claim now"
      },
@@ -94328,7 +93641,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
 +      },
 +      "knowledgeGraph": {
 +        "title": "How to configure the knowledge graph",
-+        "prompt": "Please configure the knowledge graph for me. Ask me for the Neo4j connection details (URI, username, password), then fill in and save the config, verify the connection works and semantic collection is available. If something is missing, tell me what."
++        "prompt": "Explain how to manage and test a Neo4j connection using the Knowledge graph settings plugin. Do not ask for passwords or tokens in chat."
 +      },
 +      "knowledgeDocs": {
 +        "title": "How to import business knowledge docs",
@@ -94375,7 +93688,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "groupCreateWelcomeBrand": "JiuwenSwarm",
      "groupCreateWelcomeSuffix": "makes every work problem easier!",
      "groupCreateBannerAlt": "JiuwenSwarm Expert Team creation",
-@@ -2728,6 +3575,7 @@
+@@ -2728,6 +3551,7 @@
      "taskFullDuplexStop": "Stop Full-duplex conversation and screen sharing",
      "modelSelector": {
        "tooltip": "Switch the model used for chat",
@@ -94383,7 +93696,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "configuredGroups": "Model groups",
        "followGroupDefault": "Follow group default",
        "configured": "Configured Models",
-@@ -2978,6 +3826,7 @@
+@@ -2978,6 +3802,7 @@
      "clearAttachments": "Clear attachments",
      "selectTeamMembers": "Select team members",
      "noTeamMembersAvailable": "No team members available",
@@ -94391,7 +93704,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "moaReferenceRunning": "Running reference models…",
      "moaVerifying": "Evaluating task progress…",
      "sessionNotReady": "The session is not ready yet. Try again in a moment.",
-@@ -3063,7 +3912,10 @@
+@@ -3063,7 +3888,10 @@
      "contextCompression": "Context window",
      "memoryUsage": "Memory usage",
      "poweredBy": "Powered by openJiuwen",
@@ -94402,7 +93715,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "plugins": {
        "title": "New tab",
        "description": "Choose a plugin to open as a tab in this panel.",
-@@ -3075,6 +3927,65 @@
+@@ -3075,6 +3903,65 @@
        "closeTab": "Close plugin tab"
      }
    },
@@ -94468,7 +93781,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
    "todoList": {
      "title": "Task list",
      "empty": "No tasks",
-@@ -3083,6 +3994,40 @@
+@@ -3083,6 +3970,40 @@
      "completed": "Completed",
      "cancelled": "Cancelled"
    },
@@ -94509,7 +93822,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
    "plan": {
      "toolbarTag": "Plan",
      "toggleLabel": "Plan Mode",
-@@ -3193,6 +4138,10 @@
+@@ -3193,6 +4114,10 @@
    },
    "sessionSidebar": {
      "newSession": "New session",
@@ -94520,7 +93833,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "comboboxOptions": "{{label}} options",
      "enterpriseContext": {
        "user": "User",
-@@ -3255,13 +4204,18 @@
+@@ -3255,13 +4180,18 @@
        "usageNotice1": "SkillNet search uses a public service; timeouts or errors may be due to network congestion or server load—try again later.",
        "usageNotice2": "Installing a skill downloads files from GitHub. <strong>Ensure the machine running WorkSwarm can reach GitHub</strong> (network / proxy).",
        "usageNotice3": "GitHub's API limits anonymous (unauthenticated) use to about 60 requests per hour per IP. If install fails with rate limiting, wait and retry later. For increased rate limits, configure github_token in <settingsLink>Agent settings</settingsLink>.",
@@ -94539,7 +93852,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "hideValue": "Hide value",
      "showValue": "Show value",
      "fieldToggleAria": "Toggle {{field}}",
-@@ -3272,13 +4226,16 @@
+@@ -3272,13 +4202,16 @@
        "off": "Disable group chat (off)"
      },
      "labels": {
@@ -94557,7 +93870,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      },
      "descriptions": {
        "xiaoyi": "Enable the Xiaoyi channel. Disabling stops messages while preserving existing settings.",
-@@ -3310,10 +4267,16 @@
+@@ -3310,10 +4243,16 @@
      "boundSuccess": "Bound successfully",
      "configurationIncomplete": "Incomplete configuration",
      "status": {
@@ -94574,7 +93887,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "xiaoyiTitle": "Register Xiaoyi Channel",
        "xiaoyiSubtitle": "Configure Xiaoyi channel service settings",
        "dingtalkTitle": "Register DingTalk Channel",
-@@ -3329,17 +4292,36 @@
+@@ -3329,17 +4268,36 @@
        "telegramTitle": "Register Telegram Channel",
        "telegramSubtitle": "Configure Telegram Bot service settings",
        "whatsappTitle": "Register WhatsApp Channel",
@@ -94612,7 +93925,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "xiaoyiApiIdRequiredForCron": "api_id is not configured: Xiaoyi cannot be selected as a cron push channel.",
        "discordGuildId": "Enter the Discord server ID (direct message still works without this)",
        "discordChannelId": "Enter the Discord server's channel ID (direct message still works without this)",
-@@ -3347,7 +4329,8 @@
+@@ -3347,7 +4305,8 @@
        "slackAppToken": "Enter the xapp app token",
        "slackChannelId": "Enter the fallback Slack channel ID",
        "slackUserIds": "One Slack user ID per line (empty allows all users)",
@@ -94622,7 +93935,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      },
      "saved": {
        "feishu": "Lark settings saved",
-@@ -3356,7 +4339,33 @@
+@@ -3356,7 +4315,33 @@
        "telegram": "Telegram settings saved",
        "discord": "Discord settings saved",
        "slack": "Slack settings saved",
@@ -94657,7 +93970,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      },
      "errors": {
        "loadChannels": "Failed to load channels",
-@@ -3367,7 +4376,12 @@
+@@ -3367,7 +4352,12 @@
        "loadDiscord": "Failed to load Discord settings",
        "loadSlack": "Failed to load Slack settings",
        "loadWhatsApp": "Failed to load WhatsApp settings",
@@ -94670,7 +93983,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "boundToEmployee": "This bot is already bound to a team employee. Unbind it first or use another bot."
      },
      "xiaoyiApps": {
-@@ -3377,10 +4391,19 @@
+@@ -3377,10 +4367,19 @@
      },
      "feishuApps": {
        "defaultAppName": "Default Lark App",
@@ -94691,7 +94004,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      },
      "dingtalkApps": {
        "defaultAppName": "Default DingTalk App",
-@@ -3398,9 +4421,63 @@
+@@ -3398,9 +4397,63 @@
        "invalidAllowFromClientIdHint": "Fix the allowlist before changing the client_id."
      }
    },
@@ -94708,7 +94021,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
 +    "steps": {
 +      "4": {
 +        "title": "Configure the Embedding model (optional)",
-+        "description": "Fill in the API base, key, and model name on this card to enable semantic recall and make your analysis smarter. Everything works without it — you can finish this anytime in Settings."
++        "description": "Open Embedding, then Manage connection. Enter the API address, key and model, test and save. You can also do this later in Settings."
 +      },
 +      "1": {
 +        "title": "Switch or manage workspaces",
@@ -94716,7 +94029,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
 +      },
 +      "2": {
 +        "title": "Configure the knowledge graph",
-+        "description": "Fill in the knowledge graph connection in Settings → \"Knowledge Graph\"; it is saved to the repository root .env and requires a service restart to take effect."
++        "description": "Open Knowledge graph in Settings, then Manage connection. Test and save in the knowledge service. New operations use the saved settings immediately."
 +      },
 +      "3": {
 +        "title": "Data ingestion",
@@ -94755,7 +94068,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "acknowledge": "Got it",
      "skip": "Skip",
      "open": "Setup guide",
-@@ -3412,22 +4489,183 @@
+@@ -3412,22 +4465,183 @@
        "2": {
          "title": "Complete model configuration",
          "description": "Select Add model, choose a model provider, complete the required fields, then select Save."
@@ -94940,7 +94253,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "logoutConfirmTitle": "Log out of the OpenAI account?",
        "logoutConfirmMessage": "All OpenAI account models will be temporarily unavailable. Existing model configurations will not be deleted.",
        "logoutConfirm": "Log out",
-@@ -3440,30 +4678,243 @@
+@@ -3440,30 +4654,243 @@
        "loginTimeHint": "Complete OpenAI authorization within 5 minutes.",
        "loginExpired": "The authorization code expired. Connect again.",
        "needConnection": "Connect to the server before logging in.",
@@ -95186,7 +94499,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "externalCli": {
        "customHint": "Provided by an uploaded provider package; with \"Use built-in CLI\" the provider picks its CLI itself.",
        "customHintWithCli": "Provided by an uploaded provider package; with \"Use built-in CLI\" it runs the CLI uploaded with it.",
-@@ -3732,6 +5183,10 @@
+@@ -3732,6 +5159,10 @@
        "wakeOffsetUnit": "minutes",
        "wakeOffsetHelp": "Start the agent this many minutes before the scheduled push time; 0 means run at the scheduled time"
      },
@@ -95197,7 +94510,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "timePicker": {
        "hour": "Hr",
        "minute": "Min"
-@@ -3845,8 +5300,20 @@
+@@ -3845,8 +5276,20 @@
      }
    },
    "browser": {
@@ -95219,7 +94532,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      },
      "pane": {
        "panels": "Browser panels",
-@@ -4245,6 +5712,7 @@
+@@ -4245,6 +5688,7 @@
      "tabs": {
        "mySkills": "My Skills",
        "marketplace": "Marketplace",
@@ -95227,7 +94540,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "enterpriseSources": "Enterprise sources",
        "skillRetrieval": "Skill Retrieval",
        "skillGraph": "Skill Graph"
-@@ -4597,12 +6065,98 @@
+@@ -4597,12 +6041,98 @@
        "building": "Building taxonomy…",
        "cancelBuild": "Cancel build",
        "cancelling": "Cancelling…",
@@ -95326,7 +94639,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "statusLoadFailed": "Failed to load live retrieval status. Please retry.",
        "statusIncompatible": "The backend returned an incompatible Skill retrieval status. Update or restart the service, then retry.",
        "profileRecoveryFailed": "The frozen session profile could not be recovered; this session uses the original Skill behavior ({{reason}})."
-@@ -4657,6 +6211,7 @@
+@@ -4657,6 +6187,7 @@
        "actions": {
          "read": "Read graph",
          "incrementalBuild": "Incremental build",
@@ -95334,7 +94647,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
          "cancelBuild": "Cancel build",
          "fullRebuild": "Full build",
          "fitView": "Adjust view"
-@@ -4669,6 +6224,7 @@
+@@ -4669,6 +6200,7 @@
        },
        "status": {
          "refreshing": "Refreshing skill graph",
@@ -95342,7 +94655,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
          "cancelled": "Skill graph build cancelled",
          "reading": "Reading skill graph",
          "noBuildLogs": "No build logs",
-@@ -4679,21 +6235,27 @@
+@@ -4679,21 +6211,27 @@
        "errors": {
          "readFailed": "Unable to read the skill graph. Refresh the graph first.",
          "refreshFailed": "Failed to refresh the skill graph",
@@ -95370,7 +94683,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
          "modelProbeStart": "Testing primary model connection",
          "modelProbeDone": "Primary model connection test passed",
          "updateCancelRequested": "Cancelling skill graph build",
-@@ -4718,6 +6280,8 @@
+@@ -4718,6 +6256,8 @@
          "graphResolveDone": "Candidate relation resolution complete",
          "graphMaterializeStart": "Generating graph structure",
          "graphMaterializeDone": "Graph structure generated",
@@ -95379,7 +94692,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
          "graphLookupStart": "Building graph lookup structure",
          "graphLookupDone": "Graph lookup structure built",
          "graphBuildDone": "Skill relation graph built",
-@@ -4798,6 +6362,7 @@
+@@ -4798,6 +6338,7 @@
        "usageNoticeTitle": "Notes",
        "usageNotice1": "Installing a skill downloads files from GitHub. <strong>Ensure the machine running WorkSwarm can reach GitHub</strong> (network / proxy).",
        "usageNotice2": "GitHub’s API limits anonymous (unauthenticated) use to about 60 requests per hour per IP. If install fails with rate limiting, wait and retry later. For increased rate limits, configure github_token in <settingsLink>Agent settings</settingsLink>.",
@@ -95387,7 +94700,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "settingsPageLinkAria": "Go to Agent settings",
        "usageNotice3": "SkillNet search uses a public service; timeouts or errors may be due to network congestion or server load—try again later.",
        "usageNotice4": "If installs fail or are very slow because of GitHub latency (e.g. mainland China), use the optional download mirror URL field below.",
-@@ -4896,6 +6461,16 @@
+@@ -4896,6 +6437,16 @@
        "enter": "Batch uninstall",
        "cancel": "Cancel",
        "selectAll": "Select all",
@@ -95404,7 +94717,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "delete": "Uninstall",
        "selected": "{{count}} selected",
        "confirmTitle": "Batch uninstall",
-@@ -4910,6 +6485,8 @@
+@@ -4910,6 +6461,8 @@
        "partial": "Uninstalled {{succeeded}}, {{failed}} could not be uninstalled",
        "unknown": "The uninstall result is unknown. Check the current list",
        "errors": {
@@ -95413,7 +94726,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
          "prebuiltNotRemovable": "Built-in and prebuilt skills cannot be uninstalled",
          "referenced": "This skill is still referenced by a skill pack",
          "removeFailed": "The skill files could not be removed. Close the program using them and retry",
-@@ -5492,6 +7069,7 @@
+@@ -5492,6 +7045,7 @@
      "paused": "Paused",
      "waitingTasks": "Waiting Tasks",
      "messageQueue": "Message Queue",
@@ -95421,7 +94734,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "queuedUploadDocument": "Uploaded document",
      "crossSessionMessageQueue": "Cross-session messages",
      "localMessageQueue": "Local messages",
-@@ -5540,6 +7118,14 @@
+@@ -5540,6 +7094,14 @@
        "createTask": "Create task",
        "updateTask": "Update task"
      },
@@ -95436,7 +94749,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "toolDisplay": {
        "title": "{{category}} · {{action}}",
        "category": {
-@@ -5874,6 +7460,34 @@
+@@ -5874,6 +7436,34 @@
      "a2uiRefreshDesc": "The page will refresh in 5 seconds.",
      "restartSuccessDesc": "Backend started successfully, this dialog will close in 5 seconds."
    },
@@ -95471,7 +94784,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
    "ownerScopes": {
      "title": "Avatar Permission",
      "setUserIdFirst": "Please set my_user_id above first",
-@@ -6073,7 +7687,7 @@
+@@ -6073,7 +7663,7 @@
      }
    },
    "multiSession": {
@@ -95480,7 +94793,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "conversations": "Tasks",
      "newConversation": "New task",
      "empty": "No chat yet",
-@@ -6184,6 +7798,8 @@
+@@ -6184,6 +7774,8 @@
      },
      "errors": {
        "delete": "Failed to delete conversation",
@@ -95489,7 +94802,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "create": "Failed to create conversation",
        "send": "Failed to send message",
        "quotaExceededTitle": "Workspace is full",
-@@ -6232,6 +7848,9 @@
+@@ -6232,6 +7824,9 @@
      }
    },
    "mermaid": {
@@ -95499,7 +94812,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "rendering": "Drawing…",
      "zoomIn": "Zoom in",
      "zoomOut": "Zoom out",
-@@ -6281,11 +7900,304 @@
+@@ -6281,11 +7876,304 @@
      "nextStep": "Next",
      "confirm": "Confirm",
      "customOption": "Custom",
@@ -95805,7 +95118,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
    "skillPackagePrompt": {
      "creating": "Creating…",
      "nameConflict": "Creation failed: a local skill or skill package has the same name. Its contents were not overwritten. Choose Later, or resolve the name conflict and retry.",
-@@ -6295,6 +8207,315 @@
+@@ -6295,6 +8183,315 @@
    "qaSummary": {
      "title": "Clarifications"
    },
@@ -96121,7 +95434,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
    "connectorMarket": {
      "title": "Extensions",
      "subtitle": "Create and manage plugins and connectors",
-@@ -6933,7 +9154,8 @@
+@@ -6933,7 +9130,8 @@
        "paperInfoBar": "Paper optimization produces a LaTeX folder and attempts to generate a PDF. Make sure MiKTeX or TeX Live is installed and latexmk or pdflatex is available; otherwise, PDF generation may fail.",
        "webProxyLabel": "Literature proxy (optional)",
        "webProxyPlaceholder": "For example: http://127.0.0.1:7890",
@@ -96131,7 +95444,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
        "webProxyConfigured": "Configured",
        "webProxyNotConfigured": "Not configured (proxy recommended)",
        "programLabel": "Program Path",
-@@ -7086,6 +9308,922 @@
+@@ -7086,6 +9284,922 @@
        "scoreSuffix": " · {{score}}"
      }
    },
@@ -97055,7 +96368,7 @@ index 4771aa7a0e550aeed817cd4c0538b6c5d13dce27..a85dca8a00017862f579d2c24ecfc1d1
      "toggleLabel": "Scheduled Dispatch",
      "toggleHint": "When on, the leader assigns every task to a named member; when off, members claim tasks on their own",
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
-index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767cfdee04ad 100644
+index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..7ff480c4ebf02286c8764e74926492b5852f563e 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 @@ -1,4 +1,574 @@
@@ -97845,27 +97158,9 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "memory": {
        "reconnect": "重新连接",
        "copyFailed": "无法自动复制，请选择正文后复制。",
-@@ -926,6 +1659,7 @@
-       "agent": "智能体",
-       "browser": "浏览器",
-       "channels": "频道",
-+      "knowledgeGraph": "知识图库",
-       "personalContext": "知识",
-       "archivedTasks": "已归档的任务",
-       "experimental": "实验功能",
-@@ -1055,7 +1789,32 @@
-         "disconnected": "未连接"
+@@ -1056,6 +1789,22 @@
        }
      },
-+    "knowledgeGraph": {
-+      "moduleDescription": "配置 Neo4j 连接信息。",
-+      "switchTitle": "启用图投影",
-+      "switchDescription": "关闭时跳过图投影，采集与发布走元数据，可选择配置 Neo4j",
-+      "sectionTitle": "Neo4j 连接",
-+      "sectionDescription": "配置 Neo4j 连接信息，供指标语义层使用。",
-+      "dialogTitle": "Neo4j 连接配置",
-+      "restartHint": "保存后写入仓库根 .env，需重启服务后生效。"
-+    },
      "models": {
 +      "freeModels": "免费模型",
 +      "knowledgeExtractionTitle": "知识提取模型",
@@ -97886,7 +97181,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "affinityCapability": "此服务支持 Ascend KV-Cache 算力亲和",
        "affinityCapabilityDescription": "仅适用于已适配 agent_hint 协议的自定义服务。此项是人工声明，普通连通性测试不验证亲和能力。",
        "affinityAutoDisabled": "模型配置已保存；控制模型不再支持算力亲和，已自动关闭。若提示需要重启，请重启后使用。",
-@@ -1393,8 +2152,16 @@
+@@ -1393,8 +2142,16 @@
        "requiredFields": "只需填写 API Key。其余字段留空时使用灰色显示的默认值。已保存的密钥无需重新输入。"
      },
      "fields": {
@@ -97905,7 +97200,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "vision_enabled": {
          "title": "图片处理",
          "description": "启用后使用所选模型处理对应媒体；关闭后保留模型选择。"
-@@ -1497,6 +2264,10 @@
+@@ -1497,6 +2254,10 @@
        "embed_model": {
          "title": "模型名称"
        },
@@ -97916,28 +97211,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "asr_api_base": {
          "title": "语音转写 API 地址",
          "description": "填写 OpenAI 兼容 Base URL 或完整的 /audio/transcriptions 地址。",
-@@ -1548,6 +2319,20 @@
-         "title": "Bing 搜索",
-         "description": "启用 Bing 免费搜索来源。"
-       },
-+      "semantic_uri": {
-+        "title": "知识图地址",
-+        "placeholder": "例如：bolt://127.0.0.1:7687"
-+      },
-+      "semantic_username": {
-+        "title": "用户名"
-+      },
-+      "semantic_password": {
-+        "title": "密码"
-+      },
-+      "semantic_database": {
-+        "title": "数据库名",
-+        "placeholder": "默认：neo4j"
-+      },
-       "jina_api_key": {
-         "title": "Jina API 密钥"
-       },
-@@ -1603,7 +2388,7 @@
+@@ -1603,7 +2364,7 @@
          "title": "模型提供商"
        },
        "video_gen_protocol": {
@@ -97946,7 +97220,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        },
        "video_gen_api_base": {
          "title": "API 地址",
-@@ -1625,7 +2410,7 @@
+@@ -1625,7 +2386,7 @@
          "title": "模型提供商"
        },
        "visual_gen_protocol": {
@@ -97955,7 +97229,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        },
        "visual_gen_api_base": {
          "title": "API 地址",
-@@ -2128,15 +2913,23 @@
+@@ -2128,15 +2889,23 @@
      "createUserFull": "创建失败，一个用户最多有{{limit}}个团队",
      "createOrgFull": "创建失败，一个组织最多有{{limit}}个团队",
      "sessionCount": "{{count}} 个会话",
@@ -97979,7 +97253,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "stopTeam": "停止",
      "stopping": "停止中...",
      "humanMembers": "{{count}} 位人类成员",
-@@ -2150,6 +2943,7 @@
+@@ -2150,6 +2919,7 @@
      },
      "errors": {
        "loadTeams": "团队列表加载失败",
@@ -97987,7 +97261,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "partialLoad": "部分团队数据加载失败，已显示可获取的数据",
        "deleteTeam": "删除团队失败：{{team}}",
        "stopTeam": "停止团队失败",
-@@ -2273,6 +3067,7 @@
+@@ -2273,6 +3043,7 @@
      "collapseView": "收起视图",
      "expandView": "展开视图",
      "expand": "展开",
@@ -97995,7 +97269,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "taskFallback": "任务 {{id}}",
      "memberStatus": {
        "running": "进行中",
-@@ -2631,7 +3426,59 @@
+@@ -2631,7 +3402,59 @@
        "description": "小九特地为大家提供了限时免费的模型，请各位大佬笑纳",
        "claim": "去领取"
      },
@@ -98009,7 +97283,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
 +      },
 +      "knowledgeGraph": {
 +        "title": "如何配置知识图库",
-+        "prompt": "请帮我配置知识图库。先向我询问 Neo4j 的连接信息（地址、用户名、密码），然后直接帮我填写并保存配置，验证连接是否正常、语义采集是否可用，有问题就告诉我还缺什么。"
++        "prompt": "请说明如何通过设置中的知识图谱插件管理并测试 Neo4j 连接。不要在对话中索取密码或管理令牌。"
 +      },
 +      "knowledgeDocs": {
 +        "title": "如何导入业务知识文档",
@@ -98056,7 +97330,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "groupCreateWelcomeBrand": "JiuwenSwarm",
      "groupCreateWelcomeSuffix": "轻松解决工作每个问题！",
      "groupCreateBannerAlt": "JiuwenSwarm 专家团创建",
-@@ -2728,6 +3575,7 @@
+@@ -2728,6 +3551,7 @@
      "taskFullDuplexStop": "停止全双工对话和屏幕共享",
      "modelSelector": {
        "tooltip": "切换对话使用的模型",
@@ -98064,7 +97338,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "configuredGroups": "模型组",
        "followGroupDefault": "跟随组内默认",
        "configured": "已配置模型",
-@@ -2978,6 +3826,7 @@
+@@ -2978,6 +3802,7 @@
      "clearAttachments": "清空附件",
      "selectTeamMembers": "选择团队成员",
      "noTeamMembersAvailable": "暂无可选择的团队成员",
@@ -98072,7 +97346,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "moaReferenceRunning": "正在运行参考模型…",
      "moaVerifying": "正在评估任务执行进展…",
      "sessionNotReady": "会话未就绪，请稍后重试",
-@@ -3063,7 +3912,10 @@
+@@ -3063,7 +3888,10 @@
      "contextCompression": "上下文窗口",
      "memoryUsage": "内存占用",
      "poweredBy": "Powered by openJiuwen",
@@ -98083,7 +97357,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "plugins": {
        "title": "新标签页",
        "description": "选择要在此面板中打开的插件页签。",
-@@ -3075,6 +3927,65 @@
+@@ -3075,6 +3903,65 @@
        "closeTab": "关闭插件页签"
      }
    },
@@ -98149,7 +97423,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
    "todoList": {
      "title": "任务列表",
      "empty": "暂无任务",
-@@ -3083,6 +3994,40 @@
+@@ -3083,6 +3970,40 @@
      "completed": "已完成",
      "cancelled": "已取消"
    },
@@ -98190,7 +97464,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
    "plan": {
      "toolbarTag": "计划",
      "toggleLabel": "计划模式",
-@@ -3193,6 +4138,10 @@
+@@ -3193,6 +4114,10 @@
    },
    "sessionSidebar": {
      "newSession": "新会话",
@@ -98201,7 +97475,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "comboboxOptions": "{{label}}选项",
      "enterpriseContext": {
        "user": "用户",
-@@ -3255,13 +4204,18 @@
+@@ -3255,13 +4180,18 @@
        "usageNotice1": "SkillNet 在线搜索走公网服务，若出现超时或失败，可能是网络拥堵或服务繁忙，请稍后再试。",
        "usageNotice2": "从 SkillNet 安装技能时，文件实际从 GitHub 下载，<strong>请保证运行 WorkSwarm 的环境能访问 GitHub</strong>（网络、代理等）。",
        "usageNotice3": "从 GitHub 拉取依赖其 API：未认证（匿名）约 60 次/小时/本机 IP；若安装失败并提示限流，请隔一段时间再试。如需提高速率限制，请在<settingsLink>智能体设置</settingsLink>中配置 github_token。",
@@ -98220,7 +97494,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "hideValue": "隐藏明文",
      "showValue": "显示明文",
      "fieldToggleAria": "切换 {{field}}",
-@@ -3272,13 +4226,16 @@
+@@ -3272,13 +4202,16 @@
        "off": "禁用群聊（off）"
      },
      "labels": {
@@ -98238,7 +97512,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      },
      "descriptions": {
        "xiaoyi": "是否启用小艺频道；关闭后停止接收和发送消息，但保留已有配置。",
-@@ -3310,10 +4267,16 @@
+@@ -3310,10 +4243,16 @@
      "boundSuccess": "绑定成功",
      "configurationIncomplete": "配置不完整",
      "status": {
@@ -98255,7 +97529,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "xiaoyiTitle": "注册小艺频道",
        "xiaoyiSubtitle": "配置小艺频道服务相关参数",
        "dingtalkTitle": "注册钉钉频道",
-@@ -3329,17 +4292,36 @@
+@@ -3329,17 +4268,36 @@
        "telegramTitle": "注册 Telegram 频道",
        "telegramSubtitle": "配置 Telegram Bot 服务相关参数",
        "whatsappTitle": "注册 WhatsApp 频道",
@@ -98293,7 +97567,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "xiaoyiApiIdRequiredForCron": "未配置 api_id：定时任务中无法选择小艺作为推送渠道。",
        "discordGuildId": "请填入Discord的服务器ID（留空则仅接收私信）",
        "discordChannelId": "请填入Discord服务器的频道ID（留空则仅接收私信）",
-@@ -3347,7 +4329,8 @@
+@@ -3347,7 +4305,8 @@
        "slackAppToken": "请输入 xapp App Token",
        "slackChannelId": "请输入备用 Slack 频道 ID",
        "slackUserIds": "每行一个 Slack 用户 ID（留空允许所有用户）",
@@ -98303,7 +97577,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      },
      "saved": {
        "feishu": "飞书配置已保存",
-@@ -3356,7 +4339,33 @@
+@@ -3356,7 +4315,33 @@
        "telegram": "Telegram 配置已保存",
        "discord": "Discord 配置已保存",
        "slack": "Slack 配置已保存",
@@ -98338,7 +97612,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      },
      "errors": {
        "loadChannels": "获取 channels 失败",
-@@ -3367,7 +4376,12 @@
+@@ -3367,7 +4352,12 @@
        "loadDiscord": "获取 Discord 配置失败",
        "loadSlack": "获取 Slack 配置失败",
        "loadWhatsApp": "获取 WhatsApp 配置失败",
@@ -98351,7 +97625,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "boundToEmployee": "该机器人已绑定团队版员工。请先解除原绑定，或使用另一个机器人。"
      },
      "xiaoyiApps": {
-@@ -3377,10 +4391,19 @@
+@@ -3377,10 +4367,19 @@
      },
      "feishuApps": {
        "defaultAppName": "飞书默认应用",
@@ -98372,7 +97646,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      },
      "dingtalkApps": {
        "defaultAppName": "钉钉默认应用",
-@@ -3398,9 +4421,63 @@
+@@ -3398,9 +4397,63 @@
        "invalidAllowFromClientIdHint": "白名单修正前不能更换 client_id。"
      }
    },
@@ -98389,7 +97663,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
 +    "steps": {
 +      "4": {
 +        "title": "配置 Embedding 模型（可选）",
-+        "description": "在此卡片中填入 API 地址、密钥与模型名，即可启用语义召回，让数据分析更懂你的数据；不配置不影响任何功能，可稍后在设置中完成。"
++        "description": "在「向量模型」中点击「管理连接」，填写地址、密钥和模型名，测试后保存。也可稍后在设置中完成。"
 +      },
 +      "1": {
 +        "title": "切换或管理工作空间",
@@ -98397,7 +97671,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
 +      },
 +      "2": {
 +        "title": "配置知识图库",
-+        "description": "在设置的「知识图库」模块中填写知识图连接信息；保存后写入仓库根 .env，需重启服务生效。"
++        "description": "在设置的「知识图谱」中点击「管理连接」，在知识服务页面测试并保存。新操作立即使用已保存的配置。"
 +      },
 +      "3": {
 +        "title": "数据接入",
@@ -98436,7 +97710,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "acknowledge": "我知道了",
      "skip": "跳过",
      "open": "配置指引",
-@@ -3412,22 +4489,183 @@
+@@ -3412,22 +4465,183 @@
        "2": {
          "title": "完成模型配置",
          "description": "点击「添加模型」，选择模型提供商，按提示完成配置后保存。"
@@ -98621,7 +97895,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "logoutConfirmTitle": "退出 OpenAI 账号？",
        "logoutConfirmMessage": "退出后，所有 OpenAI 账号模型将暂时不可用；已有模型配置不会被删除。",
        "logoutConfirm": "退出账号",
-@@ -3440,30 +4678,243 @@
+@@ -3440,30 +4654,243 @@
        "loginTimeHint": "请在 5 分钟内完成 OpenAI 授权。",
        "loginExpired": "授权码已过期，请重新连接。",
        "needConnection": "请先连接服务器后再登录。",
@@ -98867,7 +98141,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "externalCli": {
        "customHint": "由上传的 provider 包接入；勾选“使用内置 CLI”时由 provider 自行选择 CLI。",
        "customHintWithCli": "由上传的 provider 包接入；勾选“使用内置 CLI”时使用随包上传的 CLI。",
-@@ -3732,6 +5183,10 @@
+@@ -3732,6 +5159,10 @@
        "wakeOffsetUnit": "分钟",
        "wakeOffsetHelp": "在计划推送时间前启动 Agent 准备结果；0 表示到点执行"
      },
@@ -98878,7 +98152,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "timePicker": {
        "hour": "时",
        "minute": "分"
-@@ -3845,8 +5300,20 @@
+@@ -3845,8 +5276,20 @@
      }
    },
    "browser": {
@@ -98900,7 +98174,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      },
      "pane": {
        "panels": "浏览器面板",
-@@ -4242,6 +5709,7 @@
+@@ -4242,6 +5685,7 @@
      "tabs": {
        "mySkills": "我的技能",
        "marketplace": "技能广场",
@@ -98908,7 +98182,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "enterpriseSources": "企业技能源",
        "skillRetrieval": "技能检索",
        "skillGraph": "技能图谱"
-@@ -4594,12 +6062,98 @@
+@@ -4594,12 +6038,98 @@
        "building": "正在构建分类目录…",
        "cancelBuild": "取消构建",
        "cancelling": "正在取消…",
@@ -99007,7 +98281,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "statusLoadFailed": "实时检索状态加载失败，请重试。",
        "statusIncompatible": "后端返回了不兼容的技能检索状态；请更新或重启服务后重试。",
        "profileRecoveryFailed": "会话冻结画像无法恢复；本会话将使用原有 Skill 逻辑（{{reason}}）。"
-@@ -4654,6 +6208,7 @@
+@@ -4654,6 +6184,7 @@
        "actions": {
          "read": "读取图谱",
          "incrementalBuild": "增量构建",
@@ -99015,7 +98289,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
          "cancelBuild": "取消构建",
          "fullRebuild": "全量构建",
          "fitView": "调整视图"
-@@ -4666,6 +6221,7 @@
+@@ -4666,6 +6197,7 @@
        },
        "status": {
          "refreshing": "正在刷新技能图谱",
@@ -99023,7 +98297,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
          "cancelled": "技能图谱构建已取消",
          "reading": "正在读取技能图谱",
          "noBuildLogs": "暂无构建日志",
-@@ -4676,21 +6232,27 @@
+@@ -4676,21 +6208,27 @@
        "errors": {
          "readFailed": "无法读取技能图谱，请先刷新图谱。",
          "refreshFailed": "技能图谱刷新失败",
@@ -99051,7 +98325,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
          "modelProbeStart": "测试主模型连接",
          "modelProbeDone": "主模型连接测试通过",
          "updateCancelRequested": "正在取消技能图谱构建",
-@@ -4715,6 +6277,8 @@
+@@ -4715,6 +6253,8 @@
          "graphResolveDone": "候选关系解析完成",
          "graphMaterializeStart": "生成图谱结构",
          "graphMaterializeDone": "图谱结构生成完成",
@@ -99060,7 +98334,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
          "graphLookupStart": "构建图谱检索结构",
          "graphLookupDone": "图谱检索结构构建完成",
          "graphBuildDone": "技能关系图构建完成",
-@@ -4795,6 +6359,7 @@
+@@ -4795,6 +6335,7 @@
        "usageNoticeTitle": "提示",
        "usageNotice1": "从 SkillNet 安装技能时，文件实际从 GitHub 下载，<strong>请保证运行 WorkSwarm 的环境能访问 GitHub</strong>（网络、代理等）。",
        "usageNotice2": "从 GitHub 拉取依赖其 API：未认证（匿名）约 60 次/小时/本机 IP；若安装失败并提示限流，请隔一段时间再试。如需提高速率限制，请在<settingsLink>智能体设置</settingsLink>中配置 github_token。",
@@ -99068,7 +98342,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "settingsPageLinkAria": "前往智能体设置",
        "usageNotice3": "SkillNet 在线搜索走公网服务，若出现超时或失败，可能是网络拥堵或服务繁忙，请稍后再试。",
        "usageNotice4": "若因访问 GitHub 延迟或不稳定导致安装失败或很慢（如中国大陆等地区），可在下方填写可选的下载镜像地址。",
-@@ -4893,6 +6458,16 @@
+@@ -4893,6 +6434,16 @@
        "enter": "批量卸载",
        "cancel": "取消",
        "selectAll": "全选",
@@ -99085,7 +98359,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "delete": "卸载",
        "selected": "已选 {{count}} 个",
        "confirmTitle": "批量卸载",
-@@ -4907,6 +6482,8 @@
+@@ -4907,6 +6458,8 @@
        "partial": "已卸载 {{succeeded}} 个，{{failed}} 个未卸载",
        "unknown": "卸载结果未确认，请查看当前列表",
        "errors": {
@@ -99094,7 +98368,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
          "prebuiltNotRemovable": "内置或预置技能不能卸载",
          "referenced": "该技能仍被技能包引用",
          "removeFailed": "技能文件未删除，请解除占用后重试",
-@@ -5489,6 +7066,7 @@
+@@ -5489,6 +7042,7 @@
      "paused": "已暂停",
      "waitingTasks": "等待任务",
      "messageQueue": "消息队列",
@@ -99102,7 +98376,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "queuedUploadDocument": "上传文档",
      "crossSessionMessageQueue": "跨会话消息",
      "localMessageQueue": "本地消息",
-@@ -5537,6 +7115,14 @@
+@@ -5537,6 +7091,14 @@
        "createTask": "创建任务",
        "updateTask": "更新任务"
      },
@@ -99117,7 +98391,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "toolDisplay": {
        "title": "{{category}} · {{action}}",
        "category": {
-@@ -5871,6 +7457,34 @@
+@@ -5871,6 +7433,34 @@
      "a2uiRefreshDesc": "页面将在 5 秒后自动刷新。",
      "restartSuccessDesc": "后端已启动成功，窗口将在 5 秒后自动关闭。"
    },
@@ -99152,7 +98426,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
    "ownerScopes": {
      "title": "分身权限配置",
      "setUserIdFirst": "请先在上方配置 my_user_id",
-@@ -6070,7 +7684,7 @@
+@@ -6070,7 +7660,7 @@
      }
    },
    "multiSession": {
@@ -99161,7 +98435,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "conversations": "任务",
      "newConversation": "新建任务",
      "empty": "暂无对话",
-@@ -6181,6 +7795,8 @@
+@@ -6181,6 +7771,8 @@
      },
      "errors": {
        "delete": "删除对话失败",
@@ -99170,7 +98444,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "create": "创建对话失败",
        "send": "发送消息失败",
        "quotaExceededTitle": "工作空间已满",
-@@ -6229,6 +7845,9 @@
+@@ -6229,6 +7821,9 @@
      }
    },
    "mermaid": {
@@ -99180,7 +98454,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
      "rendering": "绘制中…",
      "zoomIn": "放大",
      "zoomOut": "缩小",
-@@ -6278,11 +7897,304 @@
+@@ -6278,11 +7873,304 @@
      "nextStep": "下一步",
      "confirm": "确定",
      "customOption": "自定义",
@@ -99486,7 +98760,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
    "skillPackagePrompt": {
      "creating": "正在创建…",
      "nameConflict": "创建失败：本地已有同名技能或技能包，原内容未覆盖。可选择“暂不创建”，或处理同名冲突后重试。",
-@@ -6292,6 +8204,315 @@
+@@ -6292,6 +8180,315 @@
    "qaSummary": {
      "title": "问题澄清"
    },
@@ -99802,7 +99076,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
    "connectorMarket": {
      "title": "扩展",
      "subtitle": "创建并管理插件、连接器",
-@@ -6930,7 +9151,8 @@
+@@ -6930,7 +9127,8 @@
        "paperInfoBar": "论文优化将以 LaTeX 文件夹作为产物，并尝试生成 PDF。请确保运行环境已安装 MiKTeX 或 TeX Live，且 latexmk 或 pdflatex 可用，否则 PDF 可能无法生成。",
        "webProxyLabel": "文献检索代理（可选）",
        "webProxyPlaceholder": "例如：http://127.0.0.1:7890",
@@ -99812,7 +99086,7 @@ index 09eb4d4110f0398dcf224b03ea5f8f1fcac44acf..2a9b477595a6891bce501b5dc115767c
        "webProxyConfigured": "已配置",
        "webProxyNotConfigured": "未配置（建议配置代理）",
        "programLabel": "程序路径",
-@@ -7083,6 +9305,922 @@
+@@ -7083,6 +9281,922 @@
        "scoreSuffix": " · 得分 {{score}}"
      }
    },
@@ -108851,18 +108125,9 @@ index 0000000000000000000000000000000000000000..c012cfd67dab75509851dfdd34d80281
 +  dom.window.close();
 +});
 diff --git a/jiuwenswarm/channels/web/frontend/tests/settingsRefactor.test.mjs b/jiuwenswarm/channels/web/frontend/tests/settingsRefactor.test.mjs
-index 9c024af68dd0aa21b055808b7ceb747fcbd048c6..d14c526db778c20cd6fb705ba67e719d30fdbc97 100644
+index 9c024af68dd0aa21b055808b7ceb747fcbd048c6..65b8c882b3bcec04f85942aafd76401ca92cf013 100644
 --- a/jiuwenswarm/channels/web/frontend/tests/settingsRefactor.test.mjs
 +++ b/jiuwenswarm/channels/web/frontend/tests/settingsRefactor.test.mjs
-@@ -318,7 +318,7 @@ test('registry definition preserves module order and fails invalid registrations
-   const definition = source('src/features/settings/registry/openSourceDefinition.ts');
-   assert.match(
-     definition,
--    /generalModule,\s*modelsModule,\s*voiceModule,\s*agentModule,\s*memoryModule,\s*browserModule,\s*channelsModule,\s*personalContextSettingsModule,\s*archivedTasksModule,\s*experimentalModule,\s*appearanceModule,\s*systemPluginRecoveryModule/,
-+    /generalModule,\s*modelsModule,\s*voiceModule,\s*agentModule,\s*memoryModule,\s*browserModule,\s*channelsModule,\s*knowledgeGraphModule,\s*personalContextSettingsModule,\s*archivedTasksModule,\s*experimentalModule,\s*appearanceModule,\s*systemPluginRecoveryModule/,
-   );
-   assert.doesNotMatch(definition, /securityModule/);
-   assert.doesNotMatch(definition, /extensionsModule/);
 @@ -1198,7 +1198,7 @@ test('every visible Settings control maps to an exact persistence field or RPC',
    );
    assert.deepEqual(
@@ -109427,19 +108692,6 @@ index f530d8faad55dafae9a709df1115728083544dc5..07a8e36a0c47ab268f55db29e294a88e
          changeOrigin: true,
        },
        '/skillhub-api': {
-diff --git a/jiuwenswarm/cli/dwcli.py b/jiuwenswarm/cli/dwcli.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..f3aa974342ee030154aeb989e9bd36b9f03b3129
---- /dev/null
-+++ b/jiuwenswarm/cli/dwcli.py
-@@ -0,0 +1,7 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+"""Compatibility entry point for python -m jiuwenswarm.cli.dwcli."""
-+
-+from dwcli.main import main
-+
-+if __name__ == "__main__":
-+    main()
 diff --git a/jiuwenswarm/common/_build_config.py b/jiuwenswarm/common/_build_config.py
 index 01132d01cc14aa0b60e212b6075390bc46d04fd6..7316da17fff07e8a72e000955dc91ea73da01099 100644
 --- a/jiuwenswarm/common/_build_config.py
@@ -109508,26 +108760,20 @@ index b887f335f5f9b5cbe113a0eda87babf854cd6d41..79278923ff76e16a7ffab13b0154fe41
              }]
          models["defaults"] = defaults_list
 diff --git a/jiuwenswarm/common/config_panel/config_set_handlers.py b/jiuwenswarm/common/config_panel/config_set_handlers.py
-index bdf0af54825158b175e9be45b0a3e60fac6f27c7..c4d8562ddb34df81e29fd248ba2f665a954c03ca 100644
+index bdf0af54825158b175e9be45b0a3e60fac6f27c7..107b908f045e22e2539672df2f5c8b42dda0aa4c 100644
 --- a/jiuwenswarm/common/config_panel/config_set_handlers.py
 +++ b/jiuwenswarm/common/config_panel/config_set_handlers.py
-@@ -387,6 +387,15 @@ CONFIG_SET_ENV_MAP = {
+@@ -387,6 +387,9 @@ CONFIG_SET_ENV_MAP = {
      "free_search_ddg_enabled": "FREE_SEARCH_DDG_ENABLED",
      "free_search_bing_enabled": "FREE_SEARCH_BING_ENABLED",
      "free_search_proxy_url": "FREE_SEARCH_PROXY_URL",
 +    # 首次使用引导完成标记：桌面壳等 webview 的 localStorage 不保证跨启动持久，
 +    # 完成时同时写入服务端，重启后经 .env 装回环境由 config.get 读出
 +    "dw_onboarding_done": "DW_ONBOARDING_DONE",
-+    # 知识图库（Semantica / Neo4j）
-+    "semantic_uri": "SEMANTICA_URI",
-+    "semantic_username": "SEMANTICA_USERNAME",
-+    "semantic_password": "SEMANTICA_PASSWORD",
-+    "semantic_database": "SEMANTICA_DATABASE",
-+    "semantic_graph_enabled": "SEMANTICA_GRAPH_ENABLED",
      # General ASR used by regular task chat. JoyAI keeps its VOICE_ASR_* settings.
      "asr_api_base": "ASR_API_BASE",
      "asr_api_key": "ASR_API_KEY",
-@@ -2133,7 +2142,7 @@ async def config_get_handler(
+@@ -2133,7 +2136,7 @@ async def config_get_handler(
          # Proactive recommendation — use resolved config (env vars expanded)
          resolved = get_config()
          models_cfg = resolved.get("models") or {}
@@ -109536,7 +108782,7 @@ index bdf0af54825158b175e9be45b0a3e60fac6f27c7..c4d8562ddb34df81e29fd248ba2f665a
          from jiuwenswarm.common.ptc_config import (
              PTC_REQUIRES_FULL_ACCESS_ENFORCED,
              is_ptc_enabled,
-@@ -2200,7 +2209,7 @@ async def config_get_handler(
+@@ -2200,7 +2203,7 @@ async def config_get_handler(
          payload.setdefault("free_search_bing_enabled", "false")
          payload.setdefault("topic_recommendation_enabled", "false")
          payload.setdefault("prompt_suggestion_enabled", "false")
@@ -109619,7 +108865,7 @@ index 97fb85a73f5d7d08c9de80530601492009df9a30..78b7608912ce5067504645f43356fdaf
 +        return None, error
 +    return json.dumps(repaired, ensure_ascii=False), error
 diff --git a/jiuwenswarm/common/utils.py b/jiuwenswarm/common/utils.py
-index 1ce92436437911cc59fc3705d80afaa74cc77be3..8e409a61fa9a75c58b0fe4ee758a1defa2e5321d 100644
+index 1ce92436437911cc59fc3705d80afaa74cc77be3..6c1c2b722e2b891864766d44673083cf0440ef38 100644
 --- a/jiuwenswarm/common/utils.py
 +++ b/jiuwenswarm/common/utils.py
 @@ -36,6 +36,7 @@ import sys
@@ -109787,19 +109033,15 @@ index 1ce92436437911cc59fc3705d80afaa74cc77be3..8e409a61fa9a75c58b0fe4ee758a1def
  def _migrate_local_gateway_extension_dirs(config_path: Path) -> None:
      """Add Swarm's built-ins to the old stock Gateway search path."""
      from ruamel.yaml.error import YAMLError
-@@ -1946,6 +2084,11 @@ def prepare_runtime_workspace(
+@@ -1946,6 +2084,7 @@ def prepare_runtime_workspace(
      if migrate_config:
          ensure_config_migrated_from_template(workspace_dir)
      ensure_default_builtin_skills()
-+    # Product resources are prepared after instance/workspace resolution and before agents are created.
-+    from dataswarm.skill_runtime import ensure_product_skills
-+
-+    ensure_product_skills(workspace_dir)
 +    ensure_frozen_python_alias()
  
  
  def _close_log_handlers() -> None:
-@@ -2038,9 +2181,15 @@ def init_user_workspace(
+@@ -2038,9 +2177,15 @@ def init_user_workspace(
              )
              print("[jiuwenswarm-init] This action cannot be undone.")
              if _is_interactive():
@@ -109818,7 +109060,7 @@ index 1ce92436437911cc59fc3705d80afaa74cc77be3..8e409a61fa9a75c58b0fe4ee758a1def
  
                  if confirmation not in ("yes", "y"):
                      print("[jiuwenswarm-init] Initialization cancelled. Exiting.")
-@@ -2065,7 +2214,12 @@ def init_user_workspace(
+@@ -2065,7 +2210,12 @@ def init_user_workspace(
                "Incremental init: only adds missing files, preserves existing")
              print("[jiuwenswarm-init] 此操作不可撤销 / This action cannot be undone.")
              if _is_interactive():
@@ -109832,7 +109074,7 @@ index 1ce92436437911cc59fc3705d80afaa74cc77be3..8e409a61fa9a75c58b0fe4ee758a1def
  
                  if confirmation not in ("yes", "y"):
                      print("[jiuwenswarm-init] Initialization cancelled. Exiting.")
-@@ -2969,6 +3123,14 @@ _KV_SENSITIVE_PATTERN = re.compile(
+@@ -2969,6 +3119,14 @@ _KV_SENSITIVE_PATTERN = re.compile(
      r"amap[_-]?key|map[_-]?ak)"
      r"(?![A-Za-z0-9])(\s*[:=]\s*)([\"']?)([^,\s\"'\]\}]+)([\"']?)"
  )
@@ -109847,7 +109089,7 @@ index 1ce92436437911cc59fc3705d80afaa74cc77be3..8e409a61fa9a75c58b0fe4ee758a1def
  # 匹配被引号包裹的通用键值对起点；键是否敏感在 Python 代码中判断。
  #
  # 旧实现把两个无界 ``[A-Za-z0-9_.-]*``、关键词分支、``.*?`` 与反向
-@@ -3258,6 +3420,11 @@ def _sanitize_plain_log_text(text: str) -> str:
+@@ -3258,6 +3416,11 @@ def _sanitize_plain_log_text(text: str) -> str:
  
      masked = protected
      masked = _DATA_IMAGE_PATTERN.sub("data:image/*;base64,******", masked)
@@ -109923,17 +109165,16 @@ index 0000000000000000000000000000000000000000..d9850c3aee6372249bf04e3c22d10920
 +"""DataSwarm Gateway extension."""
 diff --git a/jiuwenswarm/extensions/dataswarm_gateway/extension.py b/jiuwenswarm/extensions/dataswarm_gateway/extension.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..7387cc6a8f408770090f8cb8f80a8858b95712b7
+index 0000000000000000000000000000000000000000..407ba24929fb79fd0f1aa2d2dc097d15314f2619
 --- /dev/null
 +++ b/jiuwenswarm/extensions/dataswarm_gateway/extension.py
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,69 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +"""DataSwarm additions to the Gateway WebChannel.
 +
 +While binding to the WebChannel this extension:
 +
-+- registers DataSwarm's WebSocket methods (``config.validate_embedding`` and the
-+  filtered ``path.select_file``);
++- registers the filtered ``path.select_file`` method;
 +- mounts the loopback-only notification routes on the WebChannel's HTTP app:
 +  ``/internal/analysis/notify`` (``chat.analysis_updated``) and
 +  ``/internal/struct-change/notify`` (``chat.struct_change``).
@@ -110088,15 +109329,13 @@ index 0000000000000000000000000000000000000000..5721b87809c88fbba8012a51ca0db7e9
 +__all__ = ["ANALYSIS_UPDATED_EVENT", "NOTIFY_PATH", "attach_analysis_routes"]
 diff --git a/jiuwenswarm/gateway/channel_manager/web/dataswarm_methods.py b/jiuwenswarm/gateway/channel_manager/web/dataswarm_methods.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a897624fadf9ab6ed7d0fa80f81fe84640b5bb00
+index 0000000000000000000000000000000000000000..2f3f08b66bb1ca509152ecd5cad890ed4ad83fde
 --- /dev/null
 +++ b/jiuwenswarm/gateway/channel_manager/web/dataswarm_methods.py
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,121 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +"""DataSwarm methods registered on the Gateway WebChannel by the ``dataswarm-gateway`` extension.
 +
-+- ``config.validate_embedding``: one ``embed_documents`` call with the three
-+  submitted settings. Stateless, so it runs locally in the Gateway.
 +- ``path.select_file``: the native file picker with an optional suffix filter
 +  (``extensions``), used by the data source forms. Without ``extensions`` it
 +  behaves like the Gateway's own picker. ``initial_path`` may name a directory
@@ -110115,44 +109354,7 @@ index 0000000000000000000000000000000000000000..a897624fadf9ab6ed7d0fa80f81fe846
 +
 +logger = logging.getLogger(__name__)
 +
-+_EMBEDDING_TIMEOUT_SECONDS = 30.0
 +_DEFAULT_FILE_DIALOG_TITLE = "Select File"
-+
-+
-+async def _config_validate_embedding(channel: Any, ws: Any, req_id: str, params: Any) -> None:
-+    if not isinstance(params, dict):
-+        await channel.send_response(ws, req_id, ok=False, error="params must be object", code="BAD_REQUEST")
-+        return
-+    api_base = str(params.get("api_base") or "").strip().rstrip("/")
-+    api_key = str(params.get("api_key") or "").strip()
-+    model = str(params.get("model") or "").strip()
-+    if not all([api_base, api_key, model]):
-+        await channel.send_response(
-+            ws, req_id, ok=False, error="api_base, api_key, and model are required", code="BAD_REQUEST",
-+        )
-+        return
-+    try:
-+        from jiuwenswarm.agents.harness.common.memory.embeddings import OpenAICompatibleEmbeddingProvider
-+
-+        provider = OpenAICompatibleEmbeddingProvider(api_key=api_key, model=model, base_url=api_base)
-+        vectors = await asyncio.wait_for(
-+            provider.embed_documents(["ping"]), timeout=_EMBEDDING_TIMEOUT_SECONDS,
-+        )
-+    except TimeoutError:
-+        await channel.send_response(ws, req_id, ok=False, error="Embedding request timed out", code="LLM_ERROR")
-+        return
-+    except Exception as exc:  # noqa: BLE001 — the probe reports the provider's own failure text
-+        logger.warning("[config.validate_embedding] embedding probe failed: %s", exc)
-+        await channel.send_response(
-+            ws, req_id, ok=False, error=str(exc).strip() or "Embedding request failed", code="LLM_ERROR",
-+        )
-+        return
-+    if not vectors or not vectors[0]:
-+        await channel.send_response(
-+            ws, req_id, ok=False, error="Empty response from embedding model", code="LLM_ERROR",
-+        )
-+        return
-+    await channel.send_response(ws, req_id, ok=True, payload={"ok": True, "model": model, "dims": len(vectors[0])})
 +
 +
 +def _dialog_start_dir(initial_dir: str | None) -> str:
@@ -110245,13 +109447,9 @@ index 0000000000000000000000000000000000000000..a897624fadf9ab6ed7d0fa80f81fe846
 +def register_dataswarm_methods(channel: Any) -> None:
 +    """Register DataSwarm's WebChannel methods; ``path.select_file`` replaces the Gateway's picker."""
 +
-+    async def validate_embedding(ws: Any, req_id: str, params: Any, _session_id: Any) -> None:
-+        await _config_validate_embedding(channel, ws, req_id, params)
-+
 +    async def path_select_file(ws: Any, req_id: str, params: Any, _session_id: Any) -> None:
 +        await _path_select_file(channel, ws, req_id, params)
 +
-+    channel.register_method("config.validate_embedding", validate_embedding)
 +    channel.register_method("path.select_file", path_select_file)
 +
 +
@@ -110404,912 +109602,6 @@ index 0000000000000000000000000000000000000000..b304c97f11d18899796d3e9da71ffd27
 +    "WORKSPACE_CHANGE_KIND",
 +    "attach_struct_change_routes",
 +]
-diff --git a/jiuwenswarm/init_workspace.py b/jiuwenswarm/init_workspace.py
-index 22f24a2612b35f1c91795fdbb33ae2032d4bbbe6..d4bdc9fe6e365543a748442942bb92d5f4e075be 100644
---- a/jiuwenswarm/init_workspace.py
-+++ b/jiuwenswarm/init_workspace.py
-@@ -1,3 +1,4 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
- """CLI：将运行时数据初始化到用户数据根目录（与 ``get_user_workspace_dir()`` 一致）。
- 
- 默认根目录为 ``~/.jiuwenswarm``；若进程环境中已设置 ``JIUWENSWARM_DATA_DIR``（须为可用绝对路径，
-@@ -69,10 +70,10 @@ def run_init(force: bool = False, name: Optional[str] = None) -> int:
-         logging.info(f"[jiuwenswarm-init] Creating instance: {name}")
-         logging.info(f"[jiuwenswarm-init] Workspace: {workspace_path}")
-     else:
--        # 与运行时 get_user_workspace_dir() 保持一致：优先 JIUWENSWARM_DATA_DIR，
--        # 其次 JIUWENSWARM_HOME/.jiuwenswarm。实例部署依赖这里，不能只看 HOME。
-+        # 默认实例跟随 get_user_workspace_dir()（JIUWENSWARM_DATA_DIR 优先），
-+        # 与 docstring / get_default_instance_status（status.py）保持同一解析链。
-         workspace_path = get_user_workspace_dir()
--        logging.info(f"[jiuwenswarm-init] Initializing default workspace")
-+        logging.info("[jiuwenswarm-init] Initializing default workspace")
-         logging.info(f"[jiuwenswarm-init] Workspace: {workspace_path}")
- 
-     # 3. Check if instance is running (for named instances, always check)
-@@ -112,6 +113,11 @@ def run_init(force: bool = False, name: Optional[str] = None) -> int:
-     #    (deletion and confirmation handled by init_user_workspace)
-     target = init_user_workspace(overwrite=force, workspace_dir=workspace_path)
- 
-+    if target != "cancelled":
-+        from dataswarm.skill_runtime import ensure_product_skills
-+
-+        ensure_product_skills(workspace_path)
-+
-     # 5. Post-init: create bootstrap .env and update instances.yaml for named instance
-     if name and target != "cancelled":
-         # Calculate ports (using same index as update_instances_yaml will use)
-diff --git a/jiuwenswarm/resources/config.yaml b/jiuwenswarm/resources/config.yaml
-index 72fed66b8389d5bc3980c5a2618e5404e334e9a4..62f0589f08c386ff8ab4a7565480682599cf8512 100644
---- a/jiuwenswarm/resources/config.yaml
-+++ b/jiuwenswarm/resources/config.yaml
-@@ -43,6 +43,12 @@ setup_guide:
- auto_recap:
-   enabled: true
- 
-+dataagent:
-+  # 数据分析·开放分析开关（mode=open：宽问题铺开 core+optional 侧面全链路）。
-+  # 单次执行较重，默认关闭；关闭时宽问题也走 closed（只拆核心所问 ≤5 成分，
-+  # 不做侧面扩展），context/plan 会拒绝 open 并指路 closed。改配置即时生效。
-+  analysis:
-+
- a2ui:
-   enabled: false
-   protocol_version: "0.8"
-@@ -366,9 +372,24 @@ memory:
- # 留空表示不做任何推断；模型条目里显式配置的 endpoint_profile 始终优先。
- endpoint_profile_overrides:
- 
-+# 知识蒸馏（文档抽取 + schema 派生深化）缺省与对话共用 models.defaults 默认 LLM，
-+# 服务端自动禁思考。需要专用蒸馏通道时按下方样板整通道配置——model/api_key/
-+# api_base 三键配全才生效，部分配置（半混合跨网关）会被忽略并警告回落默认。
-+# env KNOWLEDGE_EXTRACT_MODEL / _API_KEY / _API_BASE / _CLIENT_PROVIDER 同语义，
-+# 优先于本节点。
-+#
-+# knowledge_extraction:
-+#   model_name: your-extract-model
-+#   api_key: your-key
-+#   api_base: https://your-gateway.example/v1
-+#   client_provider: OpenAI        # 或 Anthropic
-+#   max_tokens: 8192               # 可选：蒸馏输出预算
-+
- multimodal: null
- 
- models:
-+  # 开启后实时拉取可用的免费模型，注意免费模型可能有限流、限窗口大小等限制。
-+  enable_free_models: true
-   defaults:
-     - model_id: mdl_default_primary
-       model_client_config:
-@@ -412,7 +433,8 @@ models:
-         # 这里写成注释而非实体键：不填即「未声明」，填 null 同理。
-         # 留一行注释是为了让需要的人照抄，而不是让每个条目都多出一个空键。
-         # supports_vision: false
--      model_config_obj: {}
-+      model_config_obj:
-+        temperature: 0.95
-         # 模型支持的上下文总长度（tokens）。每个模型条目均可配（与 timeout 一样，
-         # defaults / agentos / video / audio / vision / image_gen 均可填）。
-         # 经 _build_model_from_entry 放进 core 的 ModelRequestConfig，供 core 从
-@@ -424,8 +446,8 @@ models:
-         # 公共出口对 context_window 统一 pop 防发厂商；core 加正式字段后
-         # （届时 core 自行 exclude 不发厂商、self.model_config.context_window 可读），
-         # jiuwenswarm 自动停止 pop，把值留给 core。无需人工同步。
--        # 未显式填写时，JiuwenSwarm 使用固定的 256K 上下文默认值。
--        # 如需覆盖默认值，可在 model_config_obj 下配置 context_window。
-+        # 对话模型上下文档位：100000 / 300000 / 600000 / 1000000，未填写时默认 1000000。
-+        context_window: 1000000
-       is_default: true
-     # OpenCode Go（可选，默认不启用）：client_provider 固定 OpenAI，
-     # vendor_key 标识供应商方言；api_base 必填且无默认地址，模型名手填。
-@@ -454,7 +476,8 @@ models:
-         endpoint_profile: ${VIDEO_ENDPOINT_PROFILE:-openai_compatible}
-         timeout: 1800
-         verify_ssl: true
--      model_config_obj: {}
-+      model_config_obj:
-+        temperature: 0.95
-   audio:
-       model_client_config:
-         api_base: ${AUDIO_API_BASE}
-@@ -465,7 +488,8 @@ models:
-         endpoint_profile: ${AUDIO_ENDPOINT_PROFILE:-openai_compatible}
-         verify_ssl: true
-         timeout: 1800
--      model_config_obj: {}
-+      model_config_obj:
-+        temperature: 0.95
-   vision:
-       model_client_config:
-         api_base: ${VISION_API_BASE}
-@@ -476,7 +500,8 @@ models:
-         endpoint_profile: ${VISION_ENDPOINT_PROFILE:-openai_compatible}
-         verify_ssl: true
-         timeout: 1800
--      model_config_obj: {}
-+      model_config_obj:
-+        temperature: 0.95
-   image_gen:
-       model_client_config:
-         api_base: ${IMAGE_GEN_API_BASE}
-@@ -488,7 +513,8 @@ models:
-         endpoint_profile: ${IMAGE_GEN_ENDPOINT_PROFILE:-dashscope}
-         verify_ssl: true
-         timeout: 1800
--      model_config_obj: {}
-+      model_config_obj:
-+        temperature: 0.95
-   # ---- AgentOS 备份模型（可选，不预置；需手动添加）----
-   # 此处不预置任何 agentos 条目：jiuwenswarm-init 生成的 config.yaml 不含 agentos 字段。
-   # 如需启用备份模型，请手动在 config.yaml 添加 models.agentos 列表段（见文档）。
-@@ -897,7 +923,9 @@ react:
- 
-     # 消息摘要卸载器：把超大的工具消息摘要化卸载（保留 [[OFFLOAD:...]] 索引，可重载）
-     message_summary_offloader_config:
--      protected_tool_names: ["read_file", "read_pdf"]  # 这些工具的输出保持原文，不卸载
-+      # 这些工具的输出保持原文，不卸载。"工具名:特征" 只保护参数里带该特征的调用
-+      # （analysis_task:read-results 保护分析流程取回的结果，分析结论要基于原始数据）
-+      protected_tool_names: ["read_file", "read_pdf", "analysis_task:read-results"]
-       add_message_threshold_ratio: 0.1      # 新增工具消息超过上下文窗口容量的该比例时，立即卸载
-       ttl_seconds: 300                      # 距上次模型请求空闲超过该秒数后，才允许做 TTL（闲时）卸载
-       ttl_context_occupancy_ratio: 0.5      # 上下文占用超过该比例时，才允许做 TTL 卸载
-@@ -1795,7 +1823,6 @@ hooks:
-   #       - type: command
-   #         command: "echo 'agent stopping'"
- 
--
- mcp:
-   servers: []
-   # 示例：
-diff --git a/jiuwenswarm/resources/metric_ontology/metric-ontology.json b/jiuwenswarm/resources/metric_ontology/metric-ontology.json
-new file mode 100644
-index 0000000000000000000000000000000000000000..a83efbefa22912178cbe917c1917838cebb1fb11
---- /dev/null
-+++ b/jiuwenswarm/resources/metric_ontology/metric-ontology.json
-@@ -0,0 +1,166 @@
-+{
-+  "uri": "https://dataswarm.example/metric/",
-+  "name": "DataSwarm Metric Ontology",
-+  "version": "1.1",
-+  "classes": [
-+    {
-+      "uri": "https://dataswarm.example/metric/Metric",
-+      "name": "Metric",
-+      "type": "class"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/MetricRevision",
-+      "name": "MetricRevision",
-+      "type": "class"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/BusinessConcept",
-+      "name": "BusinessConcept",
-+      "type": "class"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/Field",
-+      "name": "Field",
-+      "type": "class"
-+    }
-+  ],
-+  "properties": [
-+    {
-+      "uri": "https://dataswarm.example/metric/hasRevision",
-+      "name": "hasRevision",
-+      "type": "object",
-+      "domain": "https://dataswarm.example/metric/Metric",
-+      "range": "https://dataswarm.example/metric/MetricRevision"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/dependsOn",
-+      "name": "dependsOn",
-+      "type": "object",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "https://dataswarm.example/metric/MetricRevision"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/numerator",
-+      "name": "numerator",
-+      "type": "object",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "https://dataswarm.example/metric/MetricRevision"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/denominator",
-+      "name": "denominator",
-+      "type": "object",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "https://dataswarm.example/metric/MetricRevision"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/measuresConcept",
-+      "name": "measuresConcept",
-+      "type": "object",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "https://dataswarm.example/metric/BusinessConcept"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/usesField",
-+      "name": "usesField",
-+      "type": "object",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "https://dataswarm.example/metric/Field"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/timeField",
-+      "name": "timeField",
-+      "type": "object",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "https://dataswarm.example/metric/Field"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/formula",
-+      "name": "formula",
-+      "type": "data",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "http://www.w3.org/2001/XMLSchema#string",
-+      "description": "Display summary for semantic explanation; the complete executable definition is read from DataSwarm."
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/operator",
-+      "name": "operator",
-+      "type": "data",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "http://www.w3.org/2001/XMLSchema#string"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/unit",
-+      "name": "unit",
-+      "type": "data",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "http://www.w3.org/2001/XMLSchema#string"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/canGroupBy",
-+      "name": "canGroupBy",
-+      "type": "object",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "https://dataswarm.example/metric/Field"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/metricKey",
-+      "name": "metricKey",
-+      "type": "data",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "http://www.w3.org/2001/XMLSchema#string"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/synonym",
-+      "name": "synonym",
-+      "type": "data",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "http://www.w3.org/2001/XMLSchema#string"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/revision",
-+      "name": "revision",
-+      "type": "data",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "http://www.w3.org/2001/XMLSchema#string"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/workspaceId",
-+      "name": "workspaceId",
-+      "type": "data",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "http://www.w3.org/2001/XMLSchema#string"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/releaseId",
-+      "name": "releaseId",
-+      "type": "data",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "http://www.w3.org/2001/XMLSchema#string"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/definitionRef",
-+      "name": "definitionRef",
-+      "type": "data",
-+      "domain": "https://dataswarm.example/metric/MetricRevision",
-+      "range": "http://www.w3.org/2001/XMLSchema#string"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/logicalField",
-+      "name": "logicalField",
-+      "type": "data",
-+      "domain": "https://dataswarm.example/metric/Field",
-+      "range": "http://www.w3.org/2001/XMLSchema#string"
-+    },
-+    {
-+      "uri": "https://dataswarm.example/metric/catalogRef",
-+      "name": "catalogRef",
-+      "type": "data",
-+      "domain": "https://dataswarm.example/metric/Field",
-+      "range": "http://www.w3.org/2001/XMLSchema#string"
-+    }
-+  ],
-+  "metadata": {
-+    "purpose": "Illustrative published metric projection schema; not an implemented metric engine."
-+  }
-+}
-diff --git a/jiuwenswarm/resources/metric_ontology/metric-ontology.ttl b/jiuwenswarm/resources/metric_ontology/metric-ontology.ttl
-new file mode 100644
-index 0000000000000000000000000000000000000000..ad22c6443b99a5838ca8e27a88cb489983bb513b
---- /dev/null
-+++ b/jiuwenswarm/resources/metric_ontology/metric-ontology.ttl
-@@ -0,0 +1,86 @@
-+@prefix owl: <http://www.w3.org/2002/07/owl#> .
-+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
-+
-+<https://dataswarm.example/metric/> a owl:Ontology ; rdfs:label "DataSwarm Metric Ontology" ; owl:versionInfo "1.1" .
-+
-+<https://dataswarm.example/metric/Metric> a owl:Class .
-+<https://dataswarm.example/metric/MetricRevision> a owl:Class .
-+<https://dataswarm.example/metric/BusinessConcept> a owl:Class .
-+<https://dataswarm.example/metric/Field> a owl:Class .
-+
-+<https://dataswarm.example/metric/hasRevision> a owl:ObjectProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/Metric> ;
-+  rdfs:range <https://dataswarm.example/metric/MetricRevision> .
-+
-+<https://dataswarm.example/metric/dependsOn> a owl:ObjectProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <https://dataswarm.example/metric/MetricRevision> .
-+
-+<https://dataswarm.example/metric/numerator> a owl:ObjectProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <https://dataswarm.example/metric/MetricRevision> .
-+
-+<https://dataswarm.example/metric/denominator> a owl:ObjectProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <https://dataswarm.example/metric/MetricRevision> .
-+
-+<https://dataswarm.example/metric/measuresConcept> a owl:ObjectProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <https://dataswarm.example/metric/BusinessConcept> .
-+
-+<https://dataswarm.example/metric/usesField> a owl:ObjectProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <https://dataswarm.example/metric/Field> .
-+
-+<https://dataswarm.example/metric/timeField> a owl:ObjectProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <https://dataswarm.example/metric/Field> .
-+
-+<https://dataswarm.example/metric/formula> a owl:DatatypeProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> ;
-+  rdfs:comment "Display summary for semantic explanation; the complete executable definition is read from DataSwarm." .
-+
-+<https://dataswarm.example/metric/operator> a owl:DatatypeProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
-+
-+<https://dataswarm.example/metric/unit> a owl:DatatypeProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
-+
-+<https://dataswarm.example/metric/canGroupBy> a owl:ObjectProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <https://dataswarm.example/metric/Field> .
-+
-+<https://dataswarm.example/metric/metricKey> a owl:DatatypeProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
-+
-+<https://dataswarm.example/metric/synonym> a owl:DatatypeProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
-+
-+<https://dataswarm.example/metric/revision> a owl:DatatypeProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
-+
-+<https://dataswarm.example/metric/workspaceId> a owl:DatatypeProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
-+
-+<https://dataswarm.example/metric/releaseId> a owl:DatatypeProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
-+
-+<https://dataswarm.example/metric/definitionRef> a owl:DatatypeProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/MetricRevision> ;
-+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
-+
-+<https://dataswarm.example/metric/logicalField> a owl:DatatypeProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/Field> ;
-+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
-+
-+<https://dataswarm.example/metric/catalogRef> a owl:DatatypeProperty ;
-+  rdfs:domain <https://dataswarm.example/metric/Field> ;
-+  rdfs:range <http://www.w3.org/2001/XMLSchema#string> .
-diff --git a/jiuwenswarm/resources/ossie/commerce-metrics.example.yaml b/jiuwenswarm/resources/ossie/commerce-metrics.example.yaml
-new file mode 100644
-index 0000000000000000000000000000000000000000..897b34ca80b3d8ef90ca0250532073b4e28c4018
---- /dev/null
-+++ b/jiuwenswarm/resources/ossie/commerce-metrics.example.yaml
-@@ -0,0 +1,99 @@
-+version: 0.2.0.dev0
-+name: commerce_order_metrics
-+description: 订单支付指标。数据集每个订单一行，金额统一人民币；GMV 按支付时间统计，包含税费，退款不冲减。
-+datasets:
-+- name: orders
-+  source: sales.public.orders
-+  primary_key:
-+  - order_id
-+  description: 每个订单一行的订单宽表，paid_at 为 Asia/Shanghai 本地时间；订单金额已按约定转换为人民币。
-+  fields:
-+  - name: order_id
-+    datatype: String
-+    expression:
-+      dialects:
-+      - dialect: ANSI_SQL
-+        expression: order_id
-+  - name: paid_at
-+    datatype: DateTime
-+    dimension:
-+      is_time: true
-+    expression:
-+      dialects:
-+      - dialect: ANSI_SQL
-+        expression: paid_at
-+  - name: region
-+    datatype: String
-+    dimension:
-+      is_time: false
-+    expression:
-+      dialects:
-+      - dialect: ANSI_SQL
-+        expression: region
-+    ai_context:
-+      synonyms:
-+      - 地区
-+      - 区域
-+  - name: amount_cny
-+    datatype: Decimal
-+    expression:
-+      dialects:
-+      - dialect: ANSI_SQL
-+        expression: amount_cny
-+  - name: pay_status
-+    datatype: String
-+    expression:
-+      dialects:
-+      - dialect: ANSI_SQL
-+        expression: pay_status
-+  custom_extensions:
-+  - vendor_name: DATASWARM
-+    data: '{"profile_version":"1.0","datasource_alias":"biz_sales","row_grain":["order_id"],"subject_iri":"https://dataswarm.example/ontology/commerce/Order"}'
-+metrics:
-+- name: gmv
-+  datatype: Decimal
-+  description: 已支付订单含税成交额，退款不冲减。
-+  expression:
-+    dialects:
-+    - dialect: ANSI_SQL
-+      expression: SUM(CASE WHEN orders.pay_status = 'PAID' THEN orders.amount_cny
-+        ELSE 0 END)
-+  ai_context:
-+    synonyms:
-+    - 支付GMV
-+    - 支付成交额
-+  custom_extensions:
-+  - vendor_name: DATASWARM
-+    data: '{"profile_version":"1.0","default_time_dimension":"orders.paid_at","allowed_dimensions":["orders.region"],"time_grains":["day","week","month"],"timezone":"Asia/Shanghai","calendar":"iso_week_monday","subject_iri":"https://dataswarm.example/ontology/commerce/Order","metric_key":"commerce.gmv","display_name":"支付成交额","metric_type":"atomic","unit":"CNY","additivity":{"time":"additive","dimensions":"additive"}}'
-+- name: paid_order_count
-+  datatype: Integer
-+  description: 已支付订单数，按订单ID去重。
-+  expression:
-+    dialects:
-+    - dialect: ANSI_SQL
-+      expression: COUNT(DISTINCT CASE WHEN orders.pay_status = 'PAID' THEN orders.order_id
-+        END)
-+  ai_context:
-+    synonyms:
-+    - 支付订单数
-+  custom_extensions:
-+  - vendor_name: DATASWARM
-+    data: '{"profile_version":"1.0","default_time_dimension":"orders.paid_at","allowed_dimensions":["orders.region"],"time_grains":["day","week","month"],"timezone":"Asia/Shanghai","calendar":"iso_week_monday","subject_iri":"https://dataswarm.example/ontology/commerce/Order","metric_key":"commerce.paid_order_count","display_name":"支付订单数","metric_type":"atomic","unit":"order","additivity":{"time":"non_additive","dimensions":"non_additive"}}'
-+- name: aov
-+  datatype: Decimal
-+  description: 同一时间和维度范围下的支付成交额除以支付订单数；分母为0返回NULL。
-+  expression:
-+    dialects:
-+    - dialect: ANSI_SQL
-+      expression: SUM(CASE WHEN orders.pay_status = 'PAID' THEN orders.amount_cny
-+        ELSE 0 END) / NULLIF(COUNT(DISTINCT CASE WHEN orders.pay_status = 'PAID' THEN
-+        orders.order_id END), 0)
-+  ai_context:
-+    synonyms:
-+    - 支付客单价
-+  custom_extensions:
-+  - vendor_name: DATASWARM
-+    data: '{"profile_version":"1.0","default_time_dimension":"orders.paid_at","allowed_dimensions":["orders.region"],"time_grains":["day","week","month"],"timezone":"Asia/Shanghai","calendar":"iso_week_monday","subject_iri":"https://dataswarm.example/ontology/commerce/Order","metric_key":"commerce.aov","display_name":"支付客单价","metric_type":"ratio","unit":"CNY/order","dependencies":["commerce.gmv","commerce.paid_order_count"],"zero_denominator":"null","additivity":{"time":"non_additive","dimensions":"non_additive"}}'
-+custom_extensions:
-+- vendor_name: DATASWARM
-+  data: '{"profile_version":"1.0","namespace":"commerce","model_key":"commerce.order_metrics","owner":"sales_analytics","ontology_binding_version":"commerce-v3"}'
-diff --git a/jiuwenswarm/resources/ossie/ossie-schema.json b/jiuwenswarm/resources/ossie/ossie-schema.json
-new file mode 100644
-index 0000000000000000000000000000000000000000..a8d2fcbdcae9e049d8bb38b4c4bf37726fac3203
---- /dev/null
-+++ b/jiuwenswarm/resources/ossie/ossie-schema.json
-@@ -0,0 +1,374 @@
-+{
-+  "$schema": "https://json-schema.org/draft/2020-12/schema",
-+  "$id": "https://github.com/apache/ossie/core-spec/ossie-schema.json",
-+  "title": "Apache Ossie Core Metadata Specification",
-+  "description": "JSON Schema for validating a single Apache Ossie semantic model document",
-+  "type": "object",
-+  "properties": {
-+    "version": {
-+      "type": "string",
-+      "const": "0.2.0.dev0",
-+      "description": "Apache Ossie specification version"
-+    },
-+    "name": {
-+      "$ref": "#/$defs/SemanticModel/properties/name"
-+    },
-+    "description": {
-+      "$ref": "#/$defs/SemanticModel/properties/description"
-+    },
-+    "ai_context": {
-+      "$ref": "#/$defs/SemanticModel/properties/ai_context"
-+    },
-+    "datasets": {
-+      "$ref": "#/$defs/SemanticModel/properties/datasets"
-+    },
-+    "relationships": {
-+      "$ref": "#/$defs/SemanticModel/properties/relationships"
-+    },
-+    "metrics": {
-+      "$ref": "#/$defs/SemanticModel/properties/metrics"
-+    },
-+    "custom_extensions": {
-+      "$ref": "#/$defs/SemanticModel/properties/custom_extensions"
-+    }
-+  },
-+  "required": ["version", "name", "datasets"],
-+  "additionalProperties": false,
-+  "$defs": {
-+    "Dialect": {
-+      "type": "string",
-+      "enum": ["ANSI_SQL", "SNOWFLAKE", "MDX", "TABLEAU", "DATABRICKS", "MAQL", "BIGQUERY", "SIGMA", "THOUGHTSPOT", "DAX", "OSSIE_SQL_2026"],
-+      "description": "Supported SQL and expression language dialects"
-+    },
-+    "Vendor": {
-+      "type": "string",
-+      "examples": ["COMMON", "SNOWFLAKE", "SALESFORCE", "DBT", "DATABRICKS", "GOODDATA", "WISDOM", "POWER_BI"],
-+      "description": "Vendor name for custom extensions. Any string value is accepted."
-+    },
-+    "AIContext": {
-+      "description": "Additional context for AI tools",
-+      "oneOf": [
-+        {
-+          "type": "string"
-+        },
-+        {
-+          "type": "object",
-+          "properties": {
-+            "instructions": {
-+              "type": "string",
-+              "description": "Instructions for AI on how to use this entity"
-+            },
-+            "synonyms": {
-+              "type": "array",
-+              "items": {
-+                "type": "string"
-+              },
-+              "description": "Alternative names and terms"
-+            },
-+            "examples": {
-+              "type": "array",
-+              "items": {
-+                "type": "string"
-+              },
-+              "description": "Sample questions or use cases"
-+            }
-+          },
-+          "additionalProperties": true
-+        }
-+      ]
-+    },
-+    "CustomExtension": {
-+      "type": "object",
-+      "description": "Vendor-specific attributes for extensibility",
-+      "properties": {
-+        "vendor_name": {
-+          "$ref": "#/$defs/Vendor"
-+        },
-+        "data": {
-+          "type": "string",
-+          "description": "JSON string containing vendor-specific data"
-+        }
-+      },
-+      "required": ["vendor_name", "data"],
-+      "additionalProperties": false
-+    },
-+    "DialectExpression": {
-+      "type": "object",
-+      "description": "Expression in a specific dialect",
-+      "properties": {
-+        "dialect": {
-+          "$ref": "#/$defs/Dialect"
-+        },
-+        "expression": {
-+          "type": "string",
-+          "description": "SQL or dialect-specific expression"
-+        }
-+      },
-+      "required": ["dialect", "expression"],
-+      "additionalProperties": false
-+    },
-+    "Expression": {
-+      "type": "object",
-+      "description": "Expression definition with multi-dialect support",
-+      "properties": {
-+        "dialects": {
-+          "type": "array",
-+          "items": {
-+            "$ref": "#/$defs/DialectExpression"
-+          },
-+          "minItems": 1
-+        }
-+      },
-+      "required": ["dialects"],
-+      "additionalProperties": false
-+    },
-+    "DataType": {
-+      "type": "string",
-+      "enum": [
-+        "String",
-+        "Integer",
-+        "Decimal",
-+        "Float",
-+        "Boolean",
-+        "Date",
-+        "Time",
-+        "DateTime",
-+        "DateTimeTz",
-+        "Opaque"
-+      ],
-+      "description": "Logical data type for fields and metrics, independent of role (e.g. dimension vs fact) and physical representation. `Decimal` is exact base-10 with unspecified precision and scale; `Float` is approximate. `DateTime` has no timezone or offset, while `DateTimeTz` identifies an instant using offset or timezone context but does not guarantee preservation of a named timezone. Omit `datatype` when unknown; use `Opaque` plus `custom_extensions` for a known type outside the portable vocabulary."
-+    },
-+    "Dimension": {
-+      "type": "object",
-+      "description": "Dimension metadata",
-+      "properties": {
-+        "is_time": {
-+          "type": "boolean",
-+          "description": "Temporal-role marker. When true, consumers that distinguish time dimensions (e.g. for time-series analysis or temporal filtering) should treat this field as a time dimension. This is a *role* flag, independent of the field's data type: a field with `is_time: true` may carry any `datatype` (e.g. `Integer` for a year grain, `String` for a month name, as well as temporal data types). When `is_time` is unset, it defaults to `true` if `datatype` is one of `Date`, `Time`, `DateTime`, or `DateTimeTz`, and `false` otherwise. Set `is_time: false` explicitly to opt a temporal-typed column (such as an audit timestamp) out of time-dimension treatment."
-+        }
-+      },
-+      "additionalProperties": false
-+    },
-+    "Field": {
-+      "type": "object",
-+      "description": "Row-level attribute for grouping, filtering, and metric expressions",
-+      "properties": {
-+        "name": {
-+          "type": "string",
-+          "minLength": 1,
-+          "description": "Unique identifier for the field within the dataset"
-+        },
-+        "expression": {
-+          "$ref": "#/$defs/Expression"
-+        },
-+        "dimension": {
-+          "$ref": "#/$defs/Dimension"
-+        },
-+        "label": {
-+          "type": "string",
-+          "description": "Label for categorization"
-+        },
-+        "description": {
-+          "type": "string",
-+          "description": "Human-readable description"
-+        },
-+        "datatype": {
-+          "$ref": "#/$defs/DataType"
-+        },
-+        "ai_context": {
-+          "$ref": "#/$defs/AIContext"
-+        },
-+        "custom_extensions": {
-+          "type": "array",
-+          "items": {
-+            "$ref": "#/$defs/CustomExtension"
-+          }
-+        }
-+      },
-+      "required": ["name", "expression"],
-+      "additionalProperties": false
-+    },
-+    "Dataset": {
-+      "type": "object",
-+      "description": "Logical dataset representing a business entity (fact or dimension table)",
-+      "properties": {
-+        "name": {
-+          "type": "string",
-+          "minLength": 1,
-+          "description": "Unique identifier for the dataset"
-+        },
-+        "source": {
-+          "type": "string",
-+          "minLength": 1,
-+          "description": "Reference to underlying physical table/view (database.schema.table) or query"
-+        },
-+        "primary_key": {
-+          "type": "array",
-+          "items": {
-+            "type": "string"
-+          },
-+          "description": "Primary key columns (single or composite)"
-+        },
-+        "unique_keys": {
-+          "type": "array",
-+          "items": {
-+            "type": "array",
-+            "items": {
-+              "type": "string"
-+            }
-+          },
-+          "description": "Array of unique key definitions (each can be single or composite)"
-+        },
-+        "description": {
-+          "type": "string",
-+          "description": "Human-readable description"
-+        },
-+        "ai_context": {
-+          "$ref": "#/$defs/AIContext"
-+        },
-+        "fields": {
-+          "type": "array",
-+          "items": {
-+            "$ref": "#/$defs/Field"
-+          }
-+        },
-+        "custom_extensions": {
-+          "type": "array",
-+          "items": {
-+            "$ref": "#/$defs/CustomExtension"
-+          }
-+        }
-+      },
-+      "required": ["name", "source"],
-+      "additionalProperties": false
-+    },
-+    "Relationship": {
-+      "type": "object",
-+      "description": "Foreign key relationship between datasets",
-+      "properties": {
-+        "name": {
-+          "type": "string",
-+          "minLength": 1,
-+          "description": "Unique identifier for the relationship"
-+        },
-+        "from": {
-+          "type": "string",
-+          "minLength": 1,
-+          "description": "Dataset on the many side of the relationship"
-+        },
-+        "to": {
-+          "type": "string",
-+          "minLength": 1,
-+          "description": "Dataset on the one side of the relationship"
-+        },
-+        "from_columns": {
-+          "type": "array",
-+          "items": {
-+            "type": "string"
-+          },
-+          "minItems": 1,
-+          "description": "Foreign key columns in the 'from' dataset"
-+        },
-+        "to_columns": {
-+          "type": "array",
-+          "items": {
-+            "type": "string"
-+          },
-+          "minItems": 1,
-+          "description": "Primary/unique key columns in the 'to' dataset"
-+        },
-+        "ai_context": {
-+          "$ref": "#/$defs/AIContext"
-+        },
-+        "custom_extensions": {
-+          "type": "array",
-+          "items": {
-+            "$ref": "#/$defs/CustomExtension"
-+          }
-+        }
-+      },
-+      "required": ["name", "from", "to", "from_columns", "to_columns"],
-+      "additionalProperties": false
-+    },
-+    "Metric": {
-+      "type": "object",
-+      "description": "Quantitative measure defined on business data",
-+      "properties": {
-+        "name": {
-+          "type": "string",
-+          "minLength": 1,
-+          "description": "Unique identifier for the metric"
-+        },
-+        "expression": {
-+          "$ref": "#/$defs/Expression"
-+        },
-+        "description": {
-+          "type": "string",
-+          "description": "Human-readable description of what the metric measures"
-+        },
-+        "datatype": {
-+          "$ref": "#/$defs/DataType"
-+        },
-+        "ai_context": {
-+          "$ref": "#/$defs/AIContext"
-+        },
-+        "custom_extensions": {
-+          "type": "array",
-+          "items": {
-+            "$ref": "#/$defs/CustomExtension"
-+          }
-+        }
-+      },
-+      "required": ["name", "expression"],
-+      "additionalProperties": false
-+    },
-+    "SemanticModel": {
-+      "type": "object",
-+      "description": "Top-level container representing a complete semantic model",
-+      "properties": {
-+        "name": {
-+          "type": "string",
-+          "minLength": 1,
-+          "description": "Unique identifier for the semantic model"
-+        },
-+        "description": {
-+          "type": "string",
-+          "description": "Human-readable description"
-+        },
-+        "ai_context": {
-+          "$ref": "#/$defs/AIContext"
-+        },
-+        "datasets": {
-+          "type": "array",
-+          "items": {
-+            "$ref": "#/$defs/Dataset"
-+          },
-+          "minItems": 1,
-+          "description": "Collection of logical datasets"
-+        },
-+        "relationships": {
-+          "type": "array",
-+          "items": {
-+            "$ref": "#/$defs/Relationship"
-+          },
-+          "description": "Defines how datasets are connected"
-+        },
-+        "metrics": {
-+          "type": "array",
-+          "items": {
-+            "$ref": "#/$defs/Metric"
-+          },
-+          "description": "Quantifiable measures spanning datasets"
-+        },
-+        "custom_extensions": {
-+          "type": "array",
-+          "items": {
-+            "$ref": "#/$defs/CustomExtension"
-+          }
-+        }
-+      },
-+      "required": ["name", "datasets"],
-+      "additionalProperties": false
-+    }
-+  }
-+}
 diff --git a/jiuwenswarm/runtime/cron/workspace_binding.py b/jiuwenswarm/runtime/cron/workspace_binding.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..7103d2b65a3a78b155113f45002463942e860be7
@@ -111478,21 +109770,15 @@ index 158afafb8a15e6942bef5d9607086167b5691a96..5d90e6c2b1e89ff8a36d27c39fa7f1a3
                          client_app=provision_input.client_app,
                          execution_profile=execution_profile,
 diff --git a/jiuwenswarm/server/control/config_service.py b/jiuwenswarm/server/control/config_service.py
-index c694c4ed5a5b9e69f22bc7868d9938d7a496bd89..19c28283ddbcaee1c1f5955a43e799ee5ecc1c47 100644
+index c694c4ed5a5b9e69f22bc7868d9938d7a496bd89..329a78b3e4ed72cfdd843b8d27e4311926253147 100644
 --- a/jiuwenswarm/server/control/config_service.py
 +++ b/jiuwenswarm/server/control/config_service.py
-@@ -178,6 +178,14 @@ _CONFIG_SET_ENV_MAP = {
+@@ -178,6 +178,8 @@ _CONFIG_SET_ENV_MAP = {
      "free_search_ddg_enabled": "FREE_SEARCH_DDG_ENABLED",
      "free_search_bing_enabled": "FREE_SEARCH_BING_ENABLED",
      "free_search_proxy_url": "FREE_SEARCH_PROXY_URL",
 +    # 首次使用引导完成标记（与 config_panel.config_set_handlers 同表）
 +    "dw_onboarding_done": "DW_ONBOARDING_DONE",
-+    # 知识图库（Semantica / Neo4j）
-+    "semantic_uri": "SEMANTICA_URI",
-+    "semantic_username": "SEMANTICA_USERNAME",
-+    "semantic_password": "SEMANTICA_PASSWORD",
-+    "semantic_database": "SEMANTICA_DATABASE",
-+    "semantic_graph_enabled": "SEMANTICA_GRAPH_ENABLED",
      "skills": "SKILLS",
      "max_iterations": "MAX_ITERATIONS",
      "completion_timeout": "COMPLETION_TIMEOUT",
@@ -111608,72 +109894,11 @@ index b2d933204c447a5b56910a465758dc5dd61e916e..5bfbf5697f7cc7678e36c49e3d890cb9
                  client_app=str(params.get("client_app") or "").strip(),
                  execution_profile=params.get("execution_profile", "default"),
                  role_instructions=params.get("role_instructions", ""),
-diff --git a/jiuwenswarm/server/personal_context/__init__.py b/jiuwenswarm/server/personal_context/__init__.py
-index 3d44bf8a4908e3a3b6feb4b6915245957663b3c3..4517bd835b66374e44a4addc0b3c8905cfa032e5 100644
---- a/jiuwenswarm/server/personal_context/__init__.py
-+++ b/jiuwenswarm/server/personal_context/__init__.py
-@@ -1,5 +1,17 @@
- """JiuwenSwarm's in-process personal-context host boundary."""
- 
-+from pathlib import Path
-+
-+from jiuwenswarm.common.paths import get_personal_context_dir
- from jiuwenswarm.server.personal_context.host_api import PersonalContextHostAPI
- 
--__all__ = ["PersonalContextHostAPI"]
-+__all__ = ["PersonalContextHostAPI", "get_personal_context_home"]
-+
-+
-+def get_personal_context_home() -> Path:
-+    """PersonalContext 固定目录：Host 与 Rail 解析到同一路径。
-+
-+    即数据根下当前 profile 的 ``.personal_context``（``JIUWENSWARM_DATA_DIR`` 优先），
-+    与 ``jiuwenswarm.common.paths.get_personal_context_dir`` 相同。
-+    """
-+    return get_personal_context_dir()
-diff --git a/jiuwenswarm/server/runtime/agent_adapter/interface_code.py b/jiuwenswarm/server/runtime/agent_adapter/interface_code.py
-index d6831b18e16fd7d0d8e89aef4034b7cd8a735c79..685f86729e275ad3b2de4c3ad2c81b3650a4fbf5 100644
---- a/jiuwenswarm/server/runtime/agent_adapter/interface_code.py
-+++ b/jiuwenswarm/server/runtime/agent_adapter/interface_code.py
-@@ -1977,6 +1977,7 @@ class JiuwenSwarmCodeAdapter(JiuWenSwarmDeepAdapter):
-                 {"config_base": config_base},
-             ),
-             _RailBuildInfo("_heartbeat_rail", self._build_heartbeat_rail),
-+            _RailBuildInfo("_analysis_runtime_rail", self._build_analysis_runtime_rail),
-             _RailBuildInfo(
-                 "_session_messaging_route_rail",
-                 self._build_session_messaging_route_rail,
 diff --git a/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py b/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
-index 41f1fce116999871153cf29ba7c3a259d327bb3f..a24d9ae190e081d073dcd810629669e1c31f5793 100644
+index 41f1fce116999871153cf29ba7c3a259d327bb3f..3c0e6427b71834ba3930597e461799c7bb128f1c 100644
 --- a/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
 +++ b/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
-@@ -3136,6 +3136,25 @@ class JiuWenSwarmDeepAdapter:
-             context=self._runtime_cron_tool_context,
-         )
- 
-+    def _build_analysis_runtime_rail(self):
-+        from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
-+
-+        session_id = self._parent_session_id
-+        return AnalysisRuntimeRail(
-+            session_id,
-+            routing_owner=True,
-+            visible_skills_provider=self._visible_data_entry_skills,
-+        ) if session_id else None
-+
-+    def _visible_data_entry_skills(self) -> set[str]:
-+        """Read the current Skill rail view, including live execution disablement."""
-+        rail = self._skill_rail
-+        if rail is None:
-+            return set()
-+        names = {skill.name for skill in rail.skills_meta}
-+        enabled = set(rail.enabled_skills or ())
-+        disabled = set(rail.disabled_skills or ()) | set(self._live_skill_retrieval_disabled_skills())
-+        return (names & enabled if enabled else names) - disabled
-     def _heartbeat_unsupported_for_current_request(
-         self, session_id: str | None = None
-     ) -> bool:
-@@ -11804,7 +11823,7 @@ class JiuWenSwarmDeepAdapter:
+@@ -11804,7 +11804,7 @@ class JiuWenSwarmDeepAdapter:
      def _build_work_agent_mode_rail(self, *, compact: bool = False) -> Any | None:
          """构建 work profile 的 plan rail（只读白名单 + 通用工作计划提示词）。
  
@@ -111682,15 +109907,7 @@ index 41f1fce116999871153cf29ba7c3a259d327bb3f..a24d9ae190e081d073dcd810629669e1
          白名单只放调研与计划文件写入，其余会产生业务副作用的工具在 plan 期间
          一律被拦截。
          """
-@@ -11959,6 +11978,7 @@ class JiuWenSwarmDeepAdapter:
-                 {"config_base": config_base},
-             ),
-             _RailBuildInfo("_heartbeat_rail", self._build_heartbeat_rail),
-+            _RailBuildInfo("_analysis_runtime_rail", self._build_analysis_runtime_rail),
-             _RailBuildInfo(
-                 "_session_messaging_route_rail",
-                 self._build_session_messaging_route_rail,
-@@ -14379,7 +14399,8 @@ class JiuWenSwarmDeepAdapter:
+@@ -14379,7 +14379,8 @@ class JiuWenSwarmDeepAdapter:
          # 注入 project_dir 供 cron tool 路由解析任务归属项目（设计文档 §5.1）
          if isinstance(project_dir, str) and project_dir.strip():
              normalized_metadata.setdefault("project_dir", project_dir.strip())

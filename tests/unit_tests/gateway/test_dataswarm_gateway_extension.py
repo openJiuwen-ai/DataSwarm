@@ -40,7 +40,8 @@ def _bound_channel(monkeypatch: pytest.MonkeyPatch) -> FakeChannel:
 
 def test_binding_registers_dataswarm_methods(monkeypatch):
     channel = _bound_channel(monkeypatch)
-    assert {"config.validate_embedding", "path.select_file"} <= set(channel.methods)
+    assert "path.select_file" in channel.methods
+    assert "config.validate_embedding" not in channel.methods
 
 
 def test_extension_filter_is_normalised_and_deduplicated():
@@ -160,58 +161,6 @@ def test_select_file_reports_cancel_and_unavailable_picker(monkeypatch):
     asyncio.run(channel.methods["path.select_file"](object(), "r4", {}, "s"))
     assert channel.responses[-1]["ok"] is False
     assert channel.responses[-1]["code"] == "UNSUPPORTED"
-
-
-def test_validate_embedding_requires_all_three_settings(monkeypatch):
-    channel = _bound_channel(monkeypatch)
-    asyncio.run(channel.methods["config.validate_embedding"](object(), "e1", {"api_base": "http://x"}, "s"))
-    assert channel.responses[-1]["code"] == "BAD_REQUEST"
-
-
-def _fake_provider(monkeypatch: pytest.MonkeyPatch, result: Any) -> list[dict[str, Any]]:
-    created: list[dict[str, Any]] = []
-
-    class FakeProvider:
-        def __init__(self, **kwargs):
-            created.append(kwargs)
-
-        async def embed_documents(self, texts):
-            if isinstance(result, Exception):
-                raise result
-            return result
-
-    monkeypatch.setattr(
-        "jiuwenswarm.agents.harness.common.memory.embeddings.OpenAICompatibleEmbeddingProvider",
-        FakeProvider,
-    )
-    return created
-
-
-def test_validate_embedding_reports_vector_dimensions(monkeypatch):
-    channel = _bound_channel(monkeypatch)
-    created = _fake_provider(monkeypatch, [[0.1, 0.2, 0.3]])
-    params = {"api_base": "http://embed.local/v1/", "api_key": "k", "model": "bge-m3"}
-    asyncio.run(channel.methods["config.validate_embedding"](object(), "e2", params, "s"))
-    assert created == [{"api_key": "k", "model": "bge-m3", "base_url": "http://embed.local/v1"}]
-    assert channel.responses[-1] == {
-        "id": "e2",
-        "ok": True,
-        "payload": {"ok": True, "model": "bge-m3", "dims": 3},
-    }
-
-
-@pytest.mark.parametrize(
-    ("result", "error"),
-    [([], "Empty response from embedding model"), (OSError("401 Unauthorized"), "401 Unauthorized")],
-)
-def test_validate_embedding_reports_provider_failures(monkeypatch, result, error):
-    channel = _bound_channel(monkeypatch)
-    _fake_provider(monkeypatch, result)
-    params = {"api_base": "http://embed.local", "api_key": "k", "model": "m"}
-    asyncio.run(channel.methods["config.validate_embedding"](object(), "e3", params, "s"))
-    assert channel.responses[-1]["ok"] is False
-    assert channel.responses[-1]["code"] == "LLM_ERROR"
-    assert channel.responses[-1]["error"] == error
 
 
 def test_dialog_start_dir_falls_back_to_home(tmp_path):

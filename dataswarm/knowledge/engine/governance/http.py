@@ -42,7 +42,7 @@ class InspectionHandlerMixin:
     workspace_root = project_root / "agent"
     inspection_root = project_root / "artifact" / "inspection"
     # 训练用的示例数据库所在的目录（仓库里的产品资源）
-    inspection_data_root = (Path(__file__).resolve().parents[4] / "jiuwenswarm" / "resources" / "data").resolve()
+    inspection_data_root = (Path(__file__).resolve().parents[3] / "resources" / "data").resolve()
     inspection_processes: dict[str, subprocess.Popen] = {}
     inspection_lock = threading.Lock()
     # 按数据库文件名查找训练基线。目前没有配置任何基线。

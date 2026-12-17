@@ -5,9 +5,9 @@
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `dataswarm/knowledge/engine/analysis/worker_dialogue.py`、分析状态快照、provider 适配器、`.claude/rules/ai-coding-principles.md` |
-| 最近一次修订日期 | 2026-12-04 |
-| 关联 feature | （暂无） |
+| 关联模块 | `dataswarm/extension/analysis_worker/worker_context.py`、分析状态快照、provider 适配器、`.claude/rules/ai-coding-principles.md` |
+| 最近一次修订日期 | 2026-12-17 |
+| 关联 feature | [F_10](../features/F_10_analysis-worker-extension.md)、[F_11](../features/F_11_analysis-host-dialogue.md) |
 
 ## 范围 / 边界
 
@@ -25,24 +25,26 @@
 6. 基座通用压缩机制保持既有行为，独立于分析流程的追加约束；已有权限、用户条件和证据完整性检查继续生效。
 7. **验证真实请求**：涉及编排、提示或上下文压缩的改动，检查连续请求的稳定前缀、消息顺序及工具定义是否一致；检查**实际供应商请求**，不能仅确认缓存开关已开启。
 8. 缓存命中量、未命中输入、输出与预算预留分开解释，不把逻辑 token 总量当作费用。
-9. worker 对话持久化追加（`worker_dialogue.py`）：首次只发送一份去重后的任务材料，先放原问题、任务、语义、执行环境及完成契约，再放业务依据、计算说明与结果；剩余时间和资源置于**首包末尾**，`sql_examples` 缺省为空列表。
-10. 后续只追加 assistant 动作、user 动作反馈及材料差异；SQL 已在动作中出现则回执不重复；目录新增/变更/移除按 ID 追加；普通计数递减或倒计时不触发预算提醒；closing、验收修订及额度压力阈值等关键控制变化才追加当前资源。
+9. 取数插件在宿主组装请求（`worker_context.py`）：首次只发送一份去重后的任务材料，先放原问题、任务、语义、执行环境及完成契约，再放业务依据、计算说明与结果；剩余时间和资源置于**首包末尾**，`sql_examples` 缺省为空列表。
+10. 后续只追加工具调用、工具反馈及材料差异；SQL 已在动作中出现则回执不重复；目录新增/变更/移除按 ID 追加；普通计数递减或倒计时不触发预算提醒；closing、验收修订及额度压力阈值等关键控制变化才追加当前资源。
 11. 父 Agent 预算/阶段/任务进度通过持久 `UserMessage` 状态快照追加到历史，带 `analysis_id`、序号及观测时间；仅首次恢复、控制状态/缺口/证据/错误/报告修订变化、既有 `close_optional_exploration` 阈值变化和 closing 准入失败时追加。
 12. 旧快照不修改，不作为用户原问题来源；阶段不改 system 或工具 schema，实时权限和额度仍由服务账本检查。
 13. 分析 rail 不再用预先复制的全量消息覆盖基座最终窗口；基座压缩器及附件追加机制保持原样。
-14. worker 每个实际请求在其 attempt 结算输入/输出及供应商缓存计数，以 `model_request_usage` 事件进入只读追踪与归档；Anthropic 输入量包含缓存读取和写入，未知 usage 保留估算，缺缓存计数不冒充零命中；此信息只存审计，**不追加到模型稳定前缀或已发送历史**。
+14. 插件本地逐次预估并采集用量，随任务结果一次结算。缺少 usage 时保留估算。历史的 `model_request_usage` 记录仍可读，新插件批次使用 `worker_settled` 记录累计调用和 token。
 
 ## 接口契约
 
-- `analysis/worker_dialogue.py`：worker 持久化追加对话的组装与恢复（首包材料顺序、后续差异追加、控制变化触发）。
+启用分析取数插件时，子 Agent 使用固定的 `fetch_action` 工具。首包沿用取数契约与投影材料，后续工具结果只带动作反馈、材料变化和必要的收尾提示。模型调用前后的计数在 Rail 本地完成，预算分配和结算不作为模型工具。
+
+- 子 Agent 的原生历史由宿主持有。知识服务返回结构化材料、动作结果及增量，插件在 `worker_context.py` 中组装对话。
 - 父侧状态快照：持久 `UserMessage`（`analysis_id` + 序号 + 观测时间）。
-- 父侧适配运行于 `dataswarm/knowledge/client/analysis_rail.py`：从内部接口获取控制快照并追加历史；预算准入/结算在知识服务，稳定模型请求 ID 支持票据幂等，重放不重复扣额。跨进程迁移不得改变最终工具窗口和既有消息顺序。
+- 父侧适配运行于 `dataswarm/knowledge/client/analysis_rail.py`：从内部接口获取控制快照并追加历史；宿主基于消息、工具与系统提示估算输入量并计算 SHA-256。内部 `reserve-model` 只接收请求标识、输入摘要、输入估算、输出上限及收尾标志等控制字段，拒绝 `input_text`。服务校验请求标识及计量数据并预占、结算。收尾快照追加后重新估算，同一票据的重复请求不重复扣额。跨进程迁移不得改变最终工具窗口和既有消息顺序。
 - provider 适配器：OpenAI / Anthropic 消息转换；状态不得提升为顶部 system。
 - `model_request_usage` 事件：审计用量与缓存计数。
 
 ## 数据结构 / 状态机
 
-- worker 对话：首包（去重任务材料 + 首包末尾资源）→ 后续追加（assistant 动作 / user 反馈 / 材料差异 / 关键控制变化）→ 续跑恢复。
+- worker 对话：首包（去重任务材料 + 首包末尾资源）→ 后续追加（工具调用 / 工具反馈 / 材料差异 / 关键控制变化）→ 中断后根据已确认任务状态重新构造首包。
 - 父侧快照：`{analysis_id, seq, observed_at, phase, budget, tasks, gaps, ...}`，只追加不改写。
 - 请求形态：稳定 system + 稳定工具定义 + 有序历史 + 末尾动态材料。
 

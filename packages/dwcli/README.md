@@ -6,19 +6,17 @@
 ```bash
 pip install ./packages/dwcli
 dwcli --version
-dwcli --base http://127.0.0.1:16173 datasource current --workspace-id <workspace>
-dwcli --base http://127.0.0.1:16173 databases tables --workspace-id <workspace> --source-id <source>
+dwcli --base http://127.0.0.1:30003 datasource current --workspace-id <workspace>
+dwcli --base http://127.0.0.1:30003 databases tables --workspace-id <workspace> --source-id <source>
 ```
 
-`DWAGENT_BASE` 可替代 `--base`；本机知识引擎地址也可直接指定。省略地址时兼容产品
-已有的端口环境变量与发现顺序，正式环境默认端口为 16173。`--help` 不探测服务。
+`DWAGENT_BASE` 可替代 `--base`；本机知识引擎地址也可直接指定。省略地址时兼容`DATASWARM_ENGINE_URL`、`DATASWARM_ENGINE_PORT` 和旧 API 端口变量，默认连接本机知识服务 30003。`--help` 不探测服务。
 `--workspace-id` 优先于会话环境变量 `JIUWENSWARM_WORKSPACE_ID`。
 
 Skill 默认从 PATH 定位 `dwcli`，再尝试当前 Python 的 `python -m dwcli`；
 `DWCLI_BIN` 可指定独立环境中可执行文件的完整路径（单一路径，不附带参数）。
 
-也可运行 `python -m dwcli`。产品整包安装包含同一客户端，旧
-`python -m jiuwenswarm.cli.dwcli` 保留为兼容入口。客户端在本仓库的唯一源码为 `src/dwcli/`。
+产品整包安装包含同一客户端。客户端在本仓库的唯一源码为 `src/dwcli/`。
 
 结构化请求通过 `--json-file <file>` 或 `--json-file -`（UTF-8 stdin）传入；查询文本可用
 `--sql-file <file>`。stdout 始终输出 UTF-8 JSON，参数帮助和参数解析错误遵循 argparse。

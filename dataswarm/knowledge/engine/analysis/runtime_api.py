@@ -6,7 +6,14 @@ from . import fetch_service, task_store, trace_view
 from . import lifecycle
 
 
-def handle(action: str, body: dict, *, prepare_report: bool = True) -> dict:
+def worker_unavailable() -> dict:
+    """An unavailable host cannot delegate model execution to the data service."""
+    return {"ok": False, "reason": "analysis_worker_unavailable", "status": "blocked",
+            "next_action": "取数需要宿主的分析取数插件。保留现有计划和证据，恢复插件后用dispatch派发计划或fetch-run续跑。"}
+
+
+def handle(action: str, body: dict, *, prepare_report: bool = True, plugin: bool = False,
+           plugin_jobs: list[dict] | None = None) -> dict:
     """Dispatch an action; a trusted session rail may supply a prepared report.
 
     prepare_report is internal and is never accepted in the HTTP/tool payload.
@@ -76,9 +83,9 @@ def handle(action: str, body: dict, *, prepare_report: bool = True) -> dict:
     if action == "status":
         return trace_view.detail(task_store.get(body["analysis_id"]))
     if action == "review-core":
-        from .planning_stage import review
+        from .planning_stage import review as review_core
 
-        return review(body)
+        return review_core(body)
     if action == "compute-results":
         from .parent_compute import execute
 
@@ -88,11 +95,13 @@ def handle(action: str, body: dict, *, prepare_report: bool = True) -> dict:
 
         return execute(body)
     if action == "fetch-run":
-        from .worker import run
+        if plugin_jobs is None:
+            return worker_unavailable()
+        from .worker_grants import resume
 
-        return run(body)
+        return resume(body, plugin_jobs)
     if action == "dispatch":
-        return fetch_service.dispatch(body, include_optional=body.get("include_optional", False))
+        return fetch_service.dispatch(body, include_optional=body.get("include_optional", False), plugin=plugin)
     if action not in actions:
         raise ValueError("unknown analysis action")
     if action == "finish" and body.get("report_spec") and prepare_report:

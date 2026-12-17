@@ -1,12 +1,11 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""Service-owned chat analysis: orchestration, worker batches and persisted budgets."""
+"""Service-owned chat analysis: orchestration, task grants and persisted budgets."""
 from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
 import json
 import logging
-import time
 import threading
 from pathlib import Path
 from typing import Callable
@@ -25,8 +24,6 @@ class AnalysisSession:
     """An analysis execution owner independent of the chat rail's lifetime."""
 
     def __init__(self, session_id: str, workspace_id: str = "", analysis_effort: str = "standard"):
-        from .worker_batch import WorkerBatch
-
         self.session_id = session_id
         self.workspace_id = workspace_id
         self.analysis_effort = analysis_effort
@@ -36,7 +33,6 @@ class AnalysisSession:
         self._analysis_skill_loaded = False
         self._visible_skills_provider: Callable[[], set[str]] | None = None
         self._entry_source_text = ""
-        self._fetch_batch = WorkerBatch()
 
     @contextmanager
     def _data_workspace_scope(self):
@@ -49,7 +45,8 @@ class AnalysisSession:
     def _visible_skills(self) -> set[str]:
         return set(self._visible_skills_provider()) if self._visible_skills_provider else set()
 
-    async def invoke(self, action: str, payload: dict, task_id: str | None = None) -> dict:
+    async def invoke(self, action: str, payload: dict, task_id: str | None = None, *,
+                     plugin_jobs: list | None = None) -> dict:
         # Admission must happen before workspace resolution or any lifecycle write.
         if task_id:
             if action not in {"fetch-prepare", "fetch-step", "fetch-run"} or payload.get("task_id", task_id) != task_id:
@@ -74,6 +71,8 @@ class AnalysisSession:
         def run():
             with self._data_workspace_scope():
                 body = dict(payload)
+                if {"plugin", "plugin_jobs", "grant_id"} & body.keys():
+                    raise ValueError("worker delegation is controlled by the host")
                 # Tool schema unions may populate unused optional properties with null.
                 body = {key: value for key, value in body.items() if value is not None}
                 body = {key: value for key, value in body.items() if value not in ("", {}, [])}
@@ -89,16 +88,9 @@ class AnalysisSession:
                     if not self.analysis_id or body.get("analysis_id", self.analysis_id) != self.analysis_id:
                         raise PermissionError("分析不属于当前运行会话")
                     body["analysis_id"] = self.analysis_id
-                if action in {"read-results", "compute-results"} and self._fetch_batch.contains(self.analysis_id):
-                    from dataswarm.knowledge.engine.analysis import lifecycle
-
-                    if lifecycle.refresh(self.analysis_id).get("phase") == "closing":
-                        collected = self._collect_workers(wait_all=True)
-                        return {**collected, "status": "worker_results_collected", "deferred_action": action,
-                                "next_action": "子任务收尾结果已收齐，先综合返回结论；仍需数据时再读取已有结果。"}
+                if action == "dispatch" and plugin_jobs is None:
+                    return runtime_api.worker_unavailable()
                 if action in {"fetch-prepare", "fetch-step", "fetch-run"}:
-                    if action == "fetch-run" and self._fetch_batch.contains(self.analysis_id, body.get("task_id", "")):
-                        return self._collect_workers()
                     # The rail already owns this session and analysis. Resolve
                     # its current lease server-side; model echoes are optional,
                     # while an explicitly supplied wrong lease stays rejected.
@@ -174,16 +166,6 @@ class AnalysisSession:
                         logger.warning("[AnalysisSession] moved misplaced report fields into report_spec: %s", stray)
                         for key in stray:
                             report_spec[key] = body.pop(key)
-                if action == "finish":
-                    if self._fetch_batch.contains(self.analysis_id):
-                        from dataswarm.knowledge.engine.analysis import lifecycle
-
-                        with task_store.mutate(self.analysis_id) as current:
-                            lifecycle.transition(current, "answer_ready")
-                        settled = self._collect_workers(wait_all=True)
-                        if settled["pending_task_ids"]:
-                            return {**settled, "status": "closing",
-                                    "next_action": "正在收集在途任务成果；fetch-run等待整理完成，再finish交付，不能新增探索。"}
                 if action == "finish" and report_spec is not None:
                     from dataswarm.knowledge.engine.analysis.evidence import refresh
                     from dataswarm.knowledge.engine.analysis.report_recovery import prepare
@@ -195,8 +177,14 @@ class AnalysisSession:
                     report_spec, gate = prepared["spec"], prepared["gate"]
                     report_spec["status"] = gate["status"]
                     body["report_spec"] = report_spec
-                result = (runtime_api.handle(action, body, prepare_report=False)
-                          if action == "finish" and report_spec is not None else runtime_api.handle(action, body))
+                if action == "finish" and report_spec is not None:
+                    result = runtime_api.handle(action, body, prepare_report=False)
+                elif action == "fetch-run" and plugin_jobs is not None:
+                    return runtime_api.handle(action, body, plugin_jobs=plugin_jobs)
+                elif action == "dispatch" and plugin_jobs is not None:
+                    result = runtime_api.handle(action, body, plugin=True)
+                else:
+                    result = runtime_api.handle(action, body)
                 if result.get("phase") == "closing":
                     return result
                 if action == "submit-plan":
@@ -250,13 +238,14 @@ class AnalysisSession:
 
                         result["question_anchor"] = question_anchor(task_store.get(self.analysis_id))
                 elif action in {"submit-plan", "dispatch"} or (
-                        action in {"fetch-step", "fetch-run"} and result.get("status") in {"completed", "failed"}):
-                    from dataswarm.knowledge.engine.analysis import worker as fetch_worker
-
-                    ready = result if action == "dispatch" else fetch_service.dispatch({"analysis_id": self.analysis_id})
-                    concurrency = task_store.get(self.analysis_id)["limits"]["max_concurrent"]
-                    self._fetch_batch.submit(self.analysis_id, ready.get("tasks", []), concurrency, fetch_worker.run)
-                    result.update(self._collect_workers())
+                        action == "fetch-step" and plugin_jobs is not None and result.get("status") == "completed"):
+                    if plugin_jobs is None:
+                        return {**result, **runtime_api.worker_unavailable(), "plan_saved": True}
+                    ready = result if action == "dispatch" else fetch_service.dispatch(
+                        {"analysis_id": self.analysis_id}, plugin=True)
+                    plugin_jobs.extend(item["grant"] for item in ready.get("tasks", []))
+                    if action == "dispatch":
+                        result["tasks"] = [item["task"] for item in ready["tasks"]]
                     result["goal_coverage"] = {f"g{i+1}": {"goal": g, "task_ids": [k for k,t in
                         task_store.get(self.analysis_id)["tasks"].items() if f"g{i+1}" in t["spec"]["goal_ids"]]}
                         for i,g in enumerate(task_store.get(self.analysis_id)["intent"]["goals"])}
@@ -297,43 +286,13 @@ class AnalysisSession:
                     "next_action": "根据detail修正当前动作的具体参数；保留已成功任务和证据，不能猜造对象或重新开始分析。"}
 
 
-    def _collect_workers(self, *, wait_all: bool = False) -> dict:
-        """Return early while exploring; drain in-flight results before closing synthesis."""
-        from dataswarm.knowledge.engine.analysis.effort import resources
-        from dataswarm.knowledge.engine.analysis.evidence import results as task_results
-        from dataswarm.knowledge.engine.analysis.handoff import parent_task_feedback
+    @staticmethod
+    def worker_feedback(state: dict, result: dict) -> dict:
+        """Publish the bounded parent receipt for returned workers."""
+        from .effort import resources
+        from .evidence import results as task_results
+        from .handoff import parent_task_feedback
 
-        initial = task_store.get(self.analysis_id)
-        deadline = initial["deadline"]
-        result = self._fetch_batch.collect(self.analysis_id, timeout=min(60, max(0, deadline - time.time())))
-        # Empty waits and closing settlement are executor work, not model turns.
-        # Keep earlier completed receipts when collecting another group.
-        from dataswarm.knowledge.engine.analysis import lifecycle
-
-        while result["pending_task_ids"]:
-            current = lifecycle.refresh(self.analysis_id)
-            if result["fetch_results"] and not wait_all and current.get("phase") != "closing":
-                break
-            more = self._fetch_batch.collect(self.analysis_id, timeout=60)
-            result["fetch_results"].extend(more["fetch_results"])
-            result["pending_task_ids"] = more["pending_task_ids"]
-        state = task_store.get(self.analysis_id)
-        waiting = any(task["status"] == "planned" or (task["status"] == "cancelled"
-                      and (task.get("last_error") or {}).get("reason") == "dependency_failed")
-                      for task in state["tasks"].values())
-        returned = result["fetch_results"]
-        if (returned and all(entry.get("status") == "completed" for entry in returned)
-                and waiting and state.get("phase") == "exploring"):
-            # A declared dependency is already authorized by the submitted plan.
-            # Start ready work in the released slots without another parent turn.
-            from dataswarm.knowledge.engine.analysis import worker as fetch_worker
-
-            ready = fetch_service.dispatch({"analysis_id": self.analysis_id})
-            self._fetch_batch.submit(self.analysis_id, ready.get("tasks", []),
-                                     state["limits"]["max_concurrent"], fetch_worker.run)
-            result["pending_task_ids"] = sorted(set(result["pending_task_ids"]) | {
-                entry["task"]["task_id"] for entry in ready.get("tasks", [])})
-            state = task_store.get(self.analysis_id)
         for entry in result["fetch_results"]:
             if not entry.get("results"):
                 saved = task_results(state["tasks"][entry["task_id"]])

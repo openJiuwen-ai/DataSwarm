@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from ..engine.analysis import budget_service as budget, fetch_service, lifecycle, task_store
-from ..engine.analysis import behavior_policy, evidence
+from ..engine.analysis import behavior_policy, evidence, worker_grants
 from ..engine.analysis.handoff import runtime_status, task_summary
 from ..engine.analysis.session_runtime import AnalysisSession
 from ..engine.common import workspace_context
@@ -68,10 +68,49 @@ def handle(body: dict) -> dict:
     token = workspace_context.set_current(context.workspace_id or None)
     try:
         owner = _session(session_id, context.workspace_id)
+        if operation == "worker-step":
+            # Long business queries must not serialize unrelated workers behind the parent lock.
+            from ..engine.analysis.plugin_worker import step
+
+            aid = str(body["analysis_id"])
+            _owned(aid, session_id)
+            return step(aid, body["grant_id"], body["proposal"])
         with owner.operation_lock:
             return _handle(owner, operation, body)
     finally:
         workspace_context.reset(token)
+
+
+def _jobs(aid: str, grants: list[dict]) -> list[dict]:
+    from ..engine.analysis.plugin_worker import prepare
+
+    jobs = []
+    for grant in grants:
+        try:
+            jobs.append(prepare(aid, grant))
+        except (ValueError, RuntimeError, OSError) as exc:
+            with task_store.mutate(aid) as state:
+                budget.event(state, "fetch", "prepare_failed", grant["task_id"], error=type(exc).__name__)
+            jobs.append({"id": grant["id"], "task_id": grant["task_id"], "done": True})
+    return jobs
+
+
+def _collect(owner: AnalysisSession, receipts: list[dict], *, cancelled: bool) -> dict:
+    aid = owner.analysis_id
+    with task_store.mutate(aid) as state:
+        fresh = any("settled" not in state.get("worker_grants", {}).get(r["id"], {}) for r in receipts)
+        completed = [worker_grants.settle(state, item) for item in receipts]
+    state = lifecycle.refresh(aid)
+    jobs = []
+    if (fresh and not cancelled and state["phase"] == "exploring"
+            and all(r["status"] == "completed" for r in completed)
+            and any(t["status"] == "planned" or (t["status"] == "cancelled" and
+                    (t.get("last_error") or {}).get("reason") == "dependency_failed") for t in state["tasks"].values())):
+        ready = fetch_service.dispatch({"analysis_id": aid}, plugin=True)
+        jobs = _jobs(aid, [item["grant"] for item in ready["tasks"]])
+        state = task_store.get(aid)
+    result = owner.worker_feedback(state, {"fetch_results": completed, "pending_task_ids": worker_grants.pending(state)})
+    return {"jobs": jobs, "receipt": result, "closing": state["phase"] == "closing"}
 
 
 def _handle(owner: AnalysisSession, operation: str, body: dict) -> dict:
@@ -80,7 +119,7 @@ def _handle(owner: AnalysisSession, operation: str, body: dict) -> dict:
         _owned(aid, owner.session_id)
         if owner.analysis_id and owner.analysis_id != aid:
             current = task_store.get(owner.analysis_id)
-            if current["status"] == "running" or owner._fetch_batch.contains(owner.analysis_id):
+            if current["status"] == "running" or worker_grants.pending(current):
                 raise PermissionError("another analysis is active in this session")
         owner.analysis_id = aid
     if operation == "begin":
@@ -111,16 +150,38 @@ def _handle(owner: AnalysisSession, operation: str, body: dict) -> dict:
         payload = body.get("payload")
         if not isinstance(payload, dict):
             raise ValueError("payload must be an object")
-        receipt = asyncio.run(owner.invoke(str(body.get("action") or ""), payload))
+        action = str(body.get("action") or "")
+        if owner.analysis_id and action in {"finish", "fetch-run", "fetch-prepare", "fetch-step"}:
+            from ..engine.analysis.recovery import reclaim_expired
+
+            with task_store.mutate(owner.analysis_id) as current:
+                reclaim_expired(current)
+            if worker_grants.pending(current):
+                if action == "finish":
+                    with task_store.mutate(owner.analysis_id) as current:
+                        lifecycle.transition(current, "answer_ready")
+                return {"receipt": {"pending_task_ids": worker_grants.pending(current), "status": "in_progress",
+                                    "next_action": "用fetch-run收取在途任务结果。"}}
+        if body.get("plugin") is True and action in {"submit-plan", "dispatch", "fetch-run", "fetch-step"}:
+            grants: list[dict] = []
+            receipt = asyncio.run(owner.invoke(action, payload, plugin_jobs=grants))
+            return {"analysis_id": owner.analysis_id, "receipt": receipt, "jobs": _jobs(owner.analysis_id, grants)}
+        receipt = asyncio.run(owner.invoke(action, payload))
         return {"analysis_id": owner.analysis_id, "receipt": receipt, "executor_pid": os.getpid()}
     if not owner.analysis_id:
         raise ValueError("no analysis belongs to this session")
     aid = owner.analysis_id
     state = _owned(aid, owner.session_id)
+    if operation == "worker-closing":
+        with task_store.mutate(aid) as current:
+            lifecycle.transition(current, "answer_ready")
+        return {"analysis_id": aid}
+    if operation == "worker-results":
+        return _collect(owner, body["receipts"], cancelled=body.get("cancelled") is True)
     if operation == "view":
         state = lifecycle.refresh(aid)
         return {"analysis_id": aid, "state": _state_view(state),
-                "snapshot": runtime_status(state, pending=owner._fetch_batch.contains(aid)),
+                "snapshot": runtime_status(state, pending=bool(worker_grants.pending(state))),
                 "recovery": {key: task_summary(task) for key, task in state["tasks"].items()},
                 "behavior_policy": behavior_policy.receipt(state) if state.get("behavior_policy_version") else {}}
     if operation == "reserve-model":
@@ -135,10 +196,11 @@ def _handle(owner: AnalysisSession, operation: str, body: dict) -> dict:
             or bool(state["tasks"]) and all(t["status"] in {"succeeded", "qualified", "failed", "cancelled"}
                                            for t in state["tasks"].values()))
         try:
-            request_id = str(body.get("request_id") or "")
-            ticket = budget.model_ticket(aid, str(body.get("input_text") or ""),
-                max_output_tokens=int(body["max_output_tokens"]), delivery=delivery,
-                **({"ticket_id": "model-" + request_id} if request_id else {}))
+            if "input_text" in body:
+                raise ValueError("reserve-model requires a host estimate, not input_text")
+            ticket = budget.model_ticket(aid, request_id=body.get("request_id", ""),
+                input_digest=body.get("input_digest", ""), input_tokens=body.get("input_tokens", 0),
+                max_output_tokens=body.get("max_output_tokens", 0), delivery=delivery)
         except budget.BudgetExceeded as exc:
             with task_store.mutate(aid) as current:
                 lifecycle.transition(current, str(exc))

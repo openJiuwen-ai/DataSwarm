@@ -15,6 +15,13 @@ from dataswarm.knowledge.engine.common import workspace_context
 
 
 
+def _model_ticket(aid, text, cap):
+    import uuid
+    from dataswarm.knowledge.client.analysis_rail import model_reservation
+
+    return budget.model_ticket(aid, **model_reservation(text, cap, uuid.uuid4().hex), delivery=True)
+
+
 class _WorkerProviderStub:
     """Adapt existing scripted test replies to the worker's messages interface."""
 
@@ -22,7 +29,7 @@ class _WorkerProviderStub:
         from copy import deepcopy
         history = deepcopy(messages)
         # Scripted legacy assertions inspect readable first-task materials.
-        prompt = "\n".join(item["content"] for item in history) + "\n?????\n[]"
+        prompt = "\n".join(item["content"] for item in history) + "\n最近反馈：\n[]"
         value = self.generate_typed(prompt, schema, **kwargs)
         history.append({"role": "assistant", "content": value.model_dump_json()})
         on_messages(history)
@@ -32,7 +39,7 @@ class _WorkerProviderStub:
 def _worker_wire_provider(monkeypatch, actions, protocol="openai", *, completion_tokens=20):
     """Capture real SDK parameters while using the real provider and worker loop."""
     from copy import deepcopy
-    from dataswarm.knowledge.engine.analysis import worker
+    from tests.unit_tests.dataagent import scripted_worker as worker
     from dataswarm.knowledge.engine.knowledge.extraction_llm import ExtractionLLMProvider
 
     wires = []
@@ -69,7 +76,8 @@ def _worker_wire_provider(monkeypatch, actions, protocol="openai", *, completion
 @pytest.mark.parametrize("protocol", ["openai", "anthropic"])
 def test_worker_append_history_keeps_sql_preview_and_frontend_evidence(runtime, monkeypatch, protocol):
     import json
-    from dataswarm.knowledge.engine.analysis import worker, trace_view
+    from dataswarm.knowledge.engine.analysis import trace_view
+    from tests.unit_tests.dataagent import scripted_worker as worker
 
     aid = _start()
     body = _plan(aid, required_outputs=[{"output_id": "amount", "description": "地区金额"}])
@@ -89,7 +97,10 @@ def test_worker_append_history_keeps_sql_preview_and_frontend_evidence(runtime, 
     for previous, current in zip(wires, wires[1:]):
         assert current["messages"][:len(previous["messages"])] == previous["messages"]
         assert current.get("system") == previous.get("system")
-    history = task_store.get(aid)["tasks"]["t1"]["worker_dialogue"]["messages"]
+    assert "worker_dialogue" not in task_store.get(aid)["tasks"]["t1"]
+    history = list(wires[-1]["messages"])
+    if protocol == "anthropic":
+        history.insert(0, {"role": "system", "content": wires[-1]["system"]})
     first = json.loads(history[1]["content"].split("任务与材料：\n", 1)[1])
     assert "required_outputs" not in first["task"] and first["required_outputs"]
     assert "required" not in first["completion_contract"]
@@ -108,78 +119,64 @@ def test_worker_append_history_keeps_sql_preview_and_frontend_evidence(runtime, 
 
 
 def test_worker_recovers_committed_query_after_feedback_write_interruption(runtime, monkeypatch):
-    from dataswarm.knowledge.engine.analysis import worker
-    from dataswarm.knowledge.engine.analysis.worker_dialogue import WorkerDialogue
+    from tests.unit_tests.dataagent import scripted_worker as worker
+    from dataswarm.knowledge.engine.analysis import plugin_worker, worker_grants, worker_materials, recovery
 
     aid = _start()
     body = _plan(aid)
     _query_runtime(monkeypatch)
-    wires = _worker_wire_provider(monkeypatch, [FetchAction(action="propose_query", sql="SELECT 1"),
-        lambda: FetchAction(action="complete_task", reason="已取得结果", evidence_refs=[
-            task_store.get(aid)["tasks"]["t1"]["results"][0]["evidence_id"]])])
-    original = WorkerDialogue.feedback
-    fail = [True]
+    grants = []
+    worker_grants.resume(body, grants)
+    grant, = grants
+    plugin_worker.prepare(aid, grant)
 
-    def feedback(self, response):
-        if fail.pop() if fail else False:
-            raise RuntimeError("simulated process interruption after committed query")
-        return original(self, response)
+    def interrupt(*_args):
+        raise RuntimeError("simulated process interruption after committed query")
 
-    monkeypatch.setattr(WorkerDialogue, "feedback", feedback)
+    monkeypatch.setattr(worker_materials, "action_result", interrupt)
     with pytest.raises(RuntimeError, match="simulated process"):
-        worker.run(body)
+        plugin_worker.step(aid, grant["id"], {"action": "propose_query", "sql": "SELECT 1"})
     before = task_store.get(aid)
-    pending = before["tasks"]["t1"]["worker_dialogue"]["pending"]
+    pending = before["tasks"]["t1"]["pending_action"]
     assert before["attempts"][pending["attempt_id"]]["response"]["status"] == "query_succeeded"
+    with task_store.mutate(aid) as state:
+        recovery.reclaim_expired(state, now=state["deadline"] + 1)
+    with pytest.raises(PermissionError):
+        plugin_worker.step(aid, grant["id"], {"action": "propose_query", "sql": "SELECT 1"})
+    body["lease"] = task_store.get(aid)["tasks"]["t1"]["lease"]
+    _worker_wire_provider(monkeypatch, [FetchAction(action="complete_task", reason="已取得结果", evidence_refs=[
+        before["tasks"]["t1"]["results"][0]["evidence_id"]])])
     assert worker.run(body)["status"] == "completed"
     after = task_store.get(aid)
     assert after["usage"]["query_attempts"] == before["usage"]["query_attempts"] == 1
     assert len(after["tasks"]["t1"]["results"]) == 1
-    assert not after["tasks"]["t1"]["worker_dialogue"].get("pending")
-    assert wires[1]["messages"][:len(wires[0]["messages"])] == wires[0]["messages"]
+    assert not after["tasks"]["t1"].get("pending_action")
 
 
-def test_worker_dialogue_deltas_budget_catalog_and_stale_owner(runtime):
-    from copy import deepcopy
-    import json
-    from dataswarm.knowledge.engine.analysis.worker_dialogue import WorkerDialogue
+def test_worker_material_deltas_exclude_clocks_and_unchanged_data():
+    from dataswarm.knowledge.engine.analysis.worker_materials import project
 
-    aid = _start()
-    body = _plan(aid)
-    dialogue = WorkerDialogue(body)
-    materials = {"request": {"question_raw": "question"}, "task": {"required_outputs": []},
-        "query_results": [], "computation_docs": [], "result_catalog": [{"evidence_id": "old", "quality": "usable"}],
+    cursor = {}
+    materials = {"result_catalog": [{"evidence_id": "old", "quality": "usable"}],
         "analysis_resources": {"phase": "exploring", "remaining_model_calls": 40}, "remaining_seconds_for_fetch": 300}
-    dialogue.sync("JSON system", materials)
-    first = dialogue.messages
+    first = project(cursor, materials)
     materials["remaining_seconds_for_fetch"] = 200
     materials["analysis_resources"]["remaining_model_calls"] = 39
-    dialogue.sync("JSON system", materials)
-    assert dialogue.messages == first
+    assert not project(cursor, materials)
     materials["result_catalog"].append({"evidence_id": "new", "quality": "usable"})
-    dialogue.sync("JSON system", materials)
-    change = json.loads(dialogue.messages[-1]["content"])["material_changes"]
-    assert change == {"result_catalog": [{"evidence_id": "new", "quality": "usable"}]}
+    assert project(cursor, materials) == {"result_catalog": [{"evidence_id": "new", "quality": "usable"}]}
     materials["result_catalog"] = materials["result_catalog"][1:]
     materials["analysis_resources"].update(phase="closing", remaining_model_calls=38)
-    dialogue.sync("JSON system", materials)
-    change = json.loads(dialogue.messages[-1]["content"])["material_changes"]
+    change = project(cursor, materials)
     assert change["result_catalog_removed"] == ["old"]
     assert change["analysis_resources"]["remaining_model_calls"] == 38
-    assert dialogue.messages[:len(first)] == first
-    bad = deepcopy(dialogue.messages)
-    bad[1]["content"] = "rewritten"
-    with pytest.raises(ValueError, match="cannot be rewritten"):
-        dialogue.save_messages(bad)
-    with task_store.mutate(aid) as state:
-        state["tasks"]["t1"]["worker_execution"] = {"id": "new-owner", "expires_at": 9999999999}
-    with pytest.raises(budget.BudgetExceeded, match="worker_execution_expired"):
-        dialogue.sync("JSON system", materials)
+    assert first["analysis_resources"]["remaining_model_calls"] == 40
+    assert "messages" not in cursor
 
 
 def test_worker_initial_projection_deduplicates_dependency_results_without_mutating_source():
     from copy import deepcopy
-    from dataswarm.knowledge.engine.analysis.worker_dialogue import model_materials
+    from dataswarm.knowledge.engine.analysis.worker_materials import model_materials
 
     record = {"evidence_id": "e1", "sql": "SELECT 1", "preview_rows": [[1]], "row_count": 1}
     source = {"request": {"question_raw": "用户问题", "conditions": {"period": "May"}},
@@ -202,43 +199,37 @@ def test_worker_initial_projection_deduplicates_dependency_results_without_mutat
 
 
 def test_worker_feedback_retains_rewritten_sql_and_never_echoes_it_again(runtime):
-    import json
-    from dataswarm.knowledge.engine.analysis.worker_dialogue import WorkerDialogue
+    from dataswarm.knowledge.engine.analysis.worker_materials import action_result
 
-    aid = _start()
-    dialogue = WorkerDialogue(_plan(aid))
-    dialogue.sync("JSON system", {"analysis_resources": {}, "remaining_seconds_for_fetch": 100})
-    dialogue.save_messages(dialogue.messages + [{"role": "assistant", "content":
-        FetchAction(action="propose_query", sql="SELECT 1").model_dump_json()}])
-    dialogue.feedback({"status": "query_succeeded", "result": {"evidence_id": "changed", "sql": "SELECT 1 LIMIT 20"}})
-    assert json.loads(dialogue.messages[-1]["content"])["action_feedback"]["result"]["sql"] == "SELECT 1 LIMIT 20"
-    dialogue.save_messages(dialogue.messages + [{"role": "assistant", "content":
-        FetchAction(action="inspect_result", evidence_refs=["changed"]).model_dump_json()}])
-    dialogue.feedback({"status": "result_inspected", "inputs": [{"evidence_id": "changed", "sql": "SELECT 1 LIMIT 20",
-                                                                   "rows": [[1]]}]})
-    item = json.loads(dialogue.messages[-1]["content"])["action_feedback"]["inputs"][0]
+    cursor = {"hashes": {}}
+    result = action_result(cursor, {}, {"sql": "SELECT 1"}, {
+        "status": "query_succeeded", "result": {"evidence_id": "changed", "sql": "SELECT 1 LIMIT 20"}})
+    assert result["result"]["sql"] == "SELECT 1 LIMIT 20"
+    item = action_result(cursor, {}, {}, {"status": "result_inspected", "inputs": [
+        {"evidence_id": "changed", "sql": "SELECT 1 LIMIT 20", "rows": [[1]]}]})["inputs"][0]
     assert "sql" not in item and item["rows"] == [[1]]
 
 
 @pytest.mark.parametrize("attempt_status", [None, "running", "interrupted"])
 def test_worker_never_replays_unknown_pending_action(runtime, monkeypatch, attempt_status):
-    from dataswarm.knowledge.engine.analysis.worker_dialogue import WorkerDialogue
+    from dataswarm.knowledge.engine.analysis import worker_grants
 
     aid = _start()
     body = _plan(aid)
-    dialogue = WorkerDialogue(body)
-    dialogue.sync("JSON", {"analysis_resources": {}, "remaining_seconds_for_fetch": 100})
-    dialogue.save_messages(dialogue.messages + [{"role": "assistant", "content":
-        FetchAction(action="propose_query", sql="SELECT 1").model_dump_json()}])
-    pending = dialogue.pending()
+    pending = {"attempt_id": "unknown", "proposal": {"action": "propose_query", "sql": "SELECT 1"}}
     with task_store.mutate(aid) as state:
-        state["tasks"]["t1"]["worker_dialogue"]["pending"]["state"] = "executing"
+        state["tasks"]["t1"]["pending_action"] = pending
         if attempt_status:
-            state["attempts"][pending["attempt_id"]] = {"status": "running" if attempt_status == "running" else "completed",
+            state["attempts"]["unknown"] = {"task_id": "t1", "status": "running" if attempt_status == "running" else "completed",
                 "response": {"reason": "worker_interrupted"} if attempt_status == "interrupted" else None}
     monkeypatch.setattr(fetch, "step", lambda *_a: pytest.fail("unknown action must not be replayed"))
-    assert dialogue.execute_pending()["reason"] == "worker_action_indeterminate"
-    assert dialogue.pending() == {**pending, "state": "executing"}
+    jobs = []
+    result = worker_grants.resume(body, jobs)
+    if attempt_status == "running":
+        assert result["status"] == "in_progress"
+    else:
+        assert result["reason"] == "worker_action_indeterminate"
+    assert not jobs and task_store.get(aid)["tasks"]["t1"]["pending_action"] == pending
 
 
 def _historical_start(body):
@@ -328,15 +319,19 @@ def test_parent_waits_without_empty_model_round_and_repeated_collection_is_termi
                                                    "evidence_refs": [], "remaining_questions": []})
     rail = module.AnalysisRuntimeRail("owner")
     rail.analysis_id = aid
+    from dataswarm.extension.analysis_worker.batch import SubagentBatch
+    import asyncio
+
     calls = []
 
-    def collect(*_args, **_kwargs):
-        calls.append(True)
-        return {"fetch_results": [], "pending_task_ids": ["t1"]} if len(calls) == 1 else {
-            "fetch_results": [{"task_id": "t1", "status": "completed"}], "pending_task_ids": []}
+    async def wait_for_worker(name, args):
+        calls.append(name)
+        return SimpleNamespace(result=SimpleNamespace(success=True, data={"timed_out": len(calls) == 1}))
 
-    monkeypatch.setattr(rail._fetch_batch, "collect", collect)
-    assert rail._collect_workers()["pending_task_ids"] == [] and len(calls) == 2
+    child = SimpleNamespace(child="t1", job={"id": "job"})
+    ops = SimpleNamespace(tool=SimpleNamespace(call=wait_for_worker))
+    assert asyncio.run(SubagentBatch._wait(ops, child)) == "job"
+    assert calls == ["subagent_wait", "subagent_wait"]
     from dataswarm.knowledge.engine.analysis.handoff import parent_feedback
 
     feedback = parent_feedback(task_store.get(aid))
@@ -442,10 +437,11 @@ def test_start_rejects_missing_policy_before_persisting_analysis(runtime, monkey
 
 
 @pytest.mark.parametrize("protocol", ["openai", "anthropic"])
-def test_worker_wire_prefix_is_shared_across_efforts_rounds_and_resumption(runtime, monkeypatch, protocol):
+def test_host_wire_prefix_is_shared_across_efforts_and_rounds(runtime, monkeypatch, protocol):
     import json
     from itertools import repeat
-    from dataswarm.knowledge.engine.analysis import worker, behavior_policy
+    from dataswarm.knowledge.engine.analysis import behavior_policy
+    from tests.unit_tests.dataagent import scripted_worker as worker
 
     current = {}
 
@@ -478,7 +474,6 @@ def test_worker_wire_prefix_is_shared_across_efforts_rounds_and_resumption(runti
         })["analysis_id"]
         body = _plan(aid)
         current["round"] = 0
-        assert worker.run(body)["status"] == "interrupted"
         assert worker.run(body)["status"] == "failed"
         assert wires[-1]["messages"][:len(wires[-2]["messages"])] == wires[-2]["messages"]
         for wire in wires[-2:]:
@@ -828,7 +823,7 @@ def test_declared_output_properties_are_checked_on_verified_complete_files(runti
         assert failed["observed"]["target_sum"] == "60"
         assert failed["observed"]["tolerance"] == 0.01
         assert "target_sum" in str(response["completion"]["remaining_questions"])
-        from dataswarm.knowledge.engine.analysis import worker
+        from tests.unit_tests.dataagent import scripted_worker as worker
         monkeypatch.setattr(worker, "build_default_provider", lambda: pytest.fail("failed acceptance must return to parent"))
         with pytest.raises(budget.BudgetExceeded):
             worker.run(body)
@@ -855,7 +850,7 @@ def test_missing_required_output_returns_partial_instead_of_query_repair(runtime
 
 
 def test_worker_returns_failed_acceptance_to_parent_without_another_model_round(runtime, monkeypatch):
-    from dataswarm.knowledge.engine.analysis import worker
+    from tests.unit_tests.dataagent import scripted_worker as worker
     from dataswarm.knowledge.engine.analysis.contracts import TaskSpec
 
     aid = _start()
@@ -971,7 +966,8 @@ def test_global_closing_blocks_parent_replanning_dispatch_and_child_queries(runt
 
 @pytest.mark.parametrize("completion_status", ["completed", "partial"])
 def test_closing_worker_computes_existing_evidence_then_summarizes(runtime, monkeypatch, completion_status):
-    from dataswarm.knowledge.engine.analysis import worker, lifecycle
+    from dataswarm.knowledge.engine.analysis import lifecycle
+    from tests.unit_tests.dataagent import scripted_worker as worker
 
     aid = _start()
     body = _plan(aid, acceptance=["给出地区金额及已有数据支持的比较，不要求季节性归因"])
@@ -1028,7 +1024,7 @@ def test_exploration_limit_transitions_without_discarding_inflight_results(runti
 
 
 def test_parent_closing_tool_window_has_no_replanning_or_dispatch():
-    from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
+    from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
 
     class Abilities:
         def add_ability(self, *_args):
@@ -1123,7 +1119,7 @@ async def test_current_answer_streams_once_with_valid_evidence(runtime, monkeypa
 
 
 def test_delivery_summary_discloses_exploratory_evidence_without_another_model_call():
-    from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
+    from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
 
     report = {"answer_summary": "复购率为12%", "evidence": [{"authoritative": False}]}
     assert "探索口径" in AnalysisRuntimeRail._delivery_text(report)
@@ -1377,7 +1373,7 @@ def test_prepare_merges_adopted_context_into_single_materials(runtime):
 
 
 def test_worker_prompt_carries_merged_caliber_contract(runtime, monkeypatch):
-    from dataswarm.knowledge.engine.analysis import worker
+    from tests.unit_tests.dataagent import scripted_worker as worker
 
     aid = _start()
     fetch.context({"analysis_id": aid, "attempt_id": "public"})
@@ -1415,7 +1411,7 @@ def test_worker_prompt_carries_merged_caliber_contract(runtime, monkeypatch):
 def test_worker_inherits_same_source_candidates_when_task_recall_misses(runtime, monkeypatch):
     import json
 
-    from dataswarm.knowledge.engine.analysis import worker
+    from tests.unit_tests.dataagent import scripted_worker as worker
 
     aid = _start()
     fetch.context({"analysis_id": aid, "attempt_id": "public"})
@@ -1797,10 +1793,11 @@ def test_compute_contract_is_available_during_closing_without_reopening_explorat
 
 
 @pytest.mark.parametrize("protocol", ["openai", "anthropic"])
-def test_worker_loads_computation_docs_at_tail_and_keeps_them_after_resume(runtime, monkeypatch, protocol):
+def test_host_loads_computation_docs_once_at_tail(runtime, monkeypatch, protocol):
     import json
     from copy import deepcopy
-    from dataswarm.knowledge.engine.analysis import worker, algorithm_tools
+    from dataswarm.knowledge.engine.analysis import algorithm_tools
+    from tests.unit_tests.dataagent import scripted_worker as worker
     from dataswarm.knowledge.engine.knowledge.extraction_llm import ExtractionLLMProvider
 
     monkeypatch.setattr(algorithm_tools, "directory", lambda: Path(__file__).resolve().parents[3]
@@ -1835,7 +1832,6 @@ def test_worker_loads_computation_docs_at_tail_and_keeps_them_after_resume(runti
         return original_step(request)
 
     monkeypatch.setattr(fetch, "step", step)
-    assert worker.run(body)["status"] == "interrupted"
     assert worker.run(body)["status"] == "failed"
     prefixes = [wire["system"] if protocol == "anthropic" else wire["messages"][0]["content"] for wire in wires]
     assert len(wires) == 3 and len(set(prefixes)) == 1
@@ -2169,7 +2165,7 @@ def test_public_structure_is_not_lost_after_task_recall_miss():
 
 def test_report_time_reserve_stops_fetch_but_allows_parent_synthesis(runtime, monkeypatch):
     import time
-    from dataswarm.knowledge.engine.analysis import worker
+    from tests.unit_tests.dataagent import scripted_worker as worker
 
     aid = _start()
     body = _plan(aid)
@@ -2178,7 +2174,7 @@ def test_report_time_reserve_stops_fetch_but_allows_parent_synthesis(runtime, mo
     monkeypatch.setattr(worker, "build_default_provider", lambda: pytest.fail("fetch checkpoint must not call model"))
     assert worker.run(body)["reason"] == "delivery_checkpoint"
     assert task_store.get(aid)["tasks"]["t1"]["status"] == "interrupted"
-    ticket = budget.model_ticket(aid, "write explanation", 100, delivery=True)
+    ticket = _model_ticket(aid, "write explanation", 100)
     budget.settle(aid, ticket, {"status": "completed"}, 100)
 
 
@@ -2329,7 +2325,8 @@ output = {
 
 
 def test_worker_reuses_sibling_evidence_without_declared_dependency(runtime, monkeypatch):
-    from dataswarm.knowledge.engine.analysis import worker, evidence
+    from dataswarm.knowledge.engine.analysis import evidence
+    from tests.unit_tests.dataagent import scripted_worker as worker
 
     aid = _start()
     body = _plan(aid)
@@ -2407,7 +2404,7 @@ def test_computation_rejects_tampered_or_foreign_inputs_and_invalid_outputs(runt
 
 
 def test_model_failure_preserves_evidence_without_sql_repair(runtime, monkeypatch):
-    from dataswarm.knowledge.engine.analysis import worker
+    from dataswarm.knowledge.engine.analysis import worker_grants
 
     aid = _start()
     body = _plan(aid)
@@ -2416,16 +2413,10 @@ def test_model_failure_preserves_evidence_without_sql_repair(runtime, monkeypatc
     fetch.step({**body, "attempt_id": "query", "proposal": {"action": "propose_query", "sql": "SELECT COUNT(*) FROM orders"}})
     before = task_store.get(aid)["tasks"]["t1"]
 
-    class Provider(_WorkerProviderStub):
-        output_budget = 8192
-        timeout_s = 60
-
-        def generate_typed(self, prompt, *_args, **_kwargs):
-            self.before_request(prompt)
-            raise RuntimeError("model response interrupted")
-
-    monkeypatch.setattr(worker, "build_default_provider", Provider)
-    response = worker.run(body)
+    jobs = []
+    worker_grants.resume(body, jobs)
+    with task_store.mutate(aid) as state:
+        response = worker_grants.settle(state, {"id": jobs[0]["id"], "calls": 1, "tokens": 100})
     after = task_store.get(aid)["tasks"]["t1"]
     assert response["status"] == "resume_task" and response["reason"] == "model_error"
     assert after["status"] == "interrupted" and "worker_execution" not in after
@@ -2433,20 +2424,26 @@ def test_model_failure_preserves_evidence_without_sql_repair(runtime, monkeypatc
 
 
 def test_interrupted_worker_releases_slot_and_resumes_original_task(runtime, monkeypatch):
-    from dataswarm.knowledge.engine.analysis import worker
+    from dataswarm.knowledge.engine.analysis import worker_grants
 
     aid = _start()
     body = _plan(aid)
     spec = task_store.get(aid)["tasks"]["t1"]["spec"]
-    monkeypatch.setattr(worker, "_run", lambda _: {"status": "resume_task"})
-    worker.run(body)
+
+    def interrupt(request):
+        jobs = []
+        worker_grants.resume(request, jobs)
+        with task_store.mutate(aid) as state:
+            return worker_grants.settle(state, {"id": jobs[0]["id"], "calls": 0, "tokens": 0})
+
+    interrupt(body)
     before = task_store.get(aid)["tasks"]["t1"]
     fetch.submit_plan({"analysis_id": aid, "tasks": [{**spec, "task_id": "t2", "query_text": "其他独立问题"}]})
     second = fetch.dispatch({"analysis_id": aid})["tasks"][0]
     assert second["task"]["task_id"] == "t2"
-    assert worker.run(body)["status"] == "resume_task"
-    worker.run({"analysis_id": aid, "task_id": "t2", "lease": second["lease"]})
-    worker.run(body)
+    assert worker_grants.resume(body, []) == {"status": "in_progress", "reason": "concurrency_limit"}
+    interrupt({"analysis_id": aid, "task_id": "t2", "lease": second["lease"]})
+    interrupt(body)
     after = task_store.get(aid)["tasks"]["t1"]
     assert after["lease"] == before["lease"] and after["rounds"] == before["rounds"]
 
@@ -2472,7 +2469,7 @@ def test_expired_worker_is_reclaimed_and_late_execution_is_fenced(runtime):
 
 
 def test_worker_recovers_one_invalid_model_reply_without_repeating_successful_queries(runtime, monkeypatch):
-    from dataswarm.knowledge.engine.analysis import worker
+    from tests.unit_tests.dataagent import scripted_worker as worker
     from dataswarm.knowledge.engine.knowledge.extraction_llm import ExtractionLLMProvider
 
     aid = _start()
@@ -2502,11 +2499,9 @@ def test_worker_recovers_one_invalid_model_reply_without_repeating_successful_qu
     state = task_store.get(aid)
     assert state["usage"]["model_calls"] == 2 and len(state["tasks"]["t1"]["results"]) == 1
     assert state["usage"]["model_tokens"] == 30
-    usage = [a["response"]["model_usage"] for a in state["attempts"].values()
-             if a.get("response", {}).get("model_usage")]
-    assert len(usage) == 2 and all(u["input_tokens"] == 10 and u["actual"] for u in usage)
-    observed = [e for e in state["events"] if e["kind"] == "model_request_usage"]
-    assert len(observed) == 2 and all(e["facts"]["output_tokens"] == 5 for e in observed)
+    grants = list(state["worker_grants"].values())
+    assert len(grants) == 1 and grants[0]["settled"] == {"model_calls": 2, "model_tokens": 30}
+    assert len([e for e in state["events"] if e["kind"] == "worker_settled"]) == 1
 
 
 def test_business_handoff_separates_coordinator_guess_from_user_and_published_definition():
@@ -2596,9 +2591,9 @@ def test_parent_worker_receipt_keeps_conclusions_and_indexes_all_results(
     before = task_store.get(aid)
     rail = module.AnalysisRuntimeRail("owner")
     rail.analysis_id = aid
-    monkeypatch.setattr(rail._fetch_batch, "collect", lambda *_args, **_kwargs: {
+    worker_result = rail._service_owner().worker_feedback(before, {
         "fetch_results": [deepcopy(entry)], "pending_task_ids": []})
-    receipt = model_feedback(rail._collect_workers())["fetch_results"][0]
+    receipt = model_feedback(worker_result)["fetch_results"][0]
     assert [record["evidence_id"] for record in receipt["results"]] == [f"e{i}" for i in range(7)]
     assert receipt["result"] == {"evidence_id": "e6"}
     assert receipt["completion"] == completion and receipt["acceptance_result"] == acceptance
@@ -2796,7 +2791,7 @@ def test_computation_never_registers_malformed_or_silently_truncated_tables(tabl
 
 
 def test_worker_collects_multiple_queries_and_resumes_before_explicit_completion(runtime, monkeypatch):
-    from dataswarm.knowledge.engine.analysis import worker
+    from tests.unit_tests.dataagent import scripted_worker as worker
 
     aid = _start()
     body = _plan(aid, constraints=["排除取消订单"])
@@ -3263,7 +3258,7 @@ def test_worker_results_tell_the_agent_to_finish_the_analysis_when_the_data_map_
         state["tasks"]["t1"].update(status="failed", last_error=dict(SNAPSHOT_CHANGED_ERROR))
     owner = AnalysisSession("session", "ws")
     owner.analysis_id = aid
-    collected = owner._collect_workers()
+    collected = owner.worker_feedback(task_store.get(aid), {"fetch_results": [], "pending_task_ids": []})
     assert collected["next_action"] == SNAPSHOT_CHANGED_NEXT_ACTION
     assert collected["fetch_results"] == []
 
@@ -3480,7 +3475,7 @@ def test_llm_sql_cross_table_never_invokes_metric_compiler(runtime, monkeypatch,
     monkeypatch.setattr(DuckDBConnector, "query", lambda self, sql, params=None, limit=100: query_source("src", sql))
     sql = "SELECT c.region,SUM(o.amount) AS total FROM orders o JOIN customers c ON o.customer_id=c.id GROUP BY c.region"
     if execution_hint == "delegate":
-        from dataswarm.knowledge.engine.analysis import worker
+        from tests.unit_tests.dataagent import scripted_worker as worker
 
         class Provider(_WorkerProviderStub):
             output_budget = 8192
@@ -3674,7 +3669,7 @@ def test_mixed_fetch_actions_share_rounds_and_last_round_can_complete(runtime, m
 
 
 def test_worker_resumption_does_not_reset_rounds_or_call_model_after_limit(runtime, monkeypatch):
-    from dataswarm.knowledge.engine.analysis import worker
+    from tests.unit_tests.dataagent import scripted_worker as worker
 
     aid = _start({"max_task_rounds": 1})
     body = _plan(aid, execution_hint="delegate")
@@ -3695,27 +3690,16 @@ def test_worker_resumption_does_not_reset_rounds_or_call_model_after_limit(runti
     assert task_store.get(aid)["usage"]["model_calls"] == 0
 
 
-def test_worker_uses_default_conversation_output_configuration(tmp_path, monkeypatch):
-    import json
-    from dataswarm.knowledge.engine.analysis import worker
-    from dataswarm.knowledge.engine.metrics import llm
-    from jiuwenswarm.common import config as common_config
+def test_host_uses_conversation_output_configuration_without_a_service_provider():
+    from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
+    from dataswarm.knowledge.engine.analysis import worker as engine_worker
 
-    path = tmp_path / "models.yaml"
-    path.write_text(json.dumps({"models": {"defaults": [
-        {"model_client_config": {"model_name": "other"}, "model_config_obj": {"max_tokens": 1000}},
-        {"is_default": True, "model_client_config": {"model_name": "chosen", "api_key": "test-key",
-             "api_base": "http://test", "client_provider": "Anthropic"},
-         "model_config_obj": {"max_tokens": 32768, "context_window": 123456}}]}}), encoding="utf-8")
-    config = llm.load_llm_config(str(path))
-    monkeypatch.setattr(llm, "load_llm_config", lambda: config)
-    monkeypatch.setattr(common_config, "get_config", lambda: {})
-    provider = worker.build_default_provider()
-    assert provider.model == "chosen"
-    assert provider.protocol == "anthropic"
-    assert provider.output_budget == 32768
-    assert provider.context_window_tokens == 123456
-    assert provider.disable_thinking is False
+    rail = AnalysisRuntimeRail("owner")
+    model_config = SimpleNamespace(max_tokens=32768)
+    rail._agent = SimpleNamespace(deep_config=SimpleNamespace(model=SimpleNamespace(model_config=model_config)))
+    assert rail._model_output_budget() == 32768
+    assert not hasattr(engine_worker, "build_default_provider")
+    assert not hasattr(engine_worker, "run")
 
 
 def test_overview_accepts_relevant_view_without_count_threshold(runtime):
@@ -3735,9 +3719,8 @@ def test_overview_accepts_relevant_view_without_count_threshold(runtime):
 
 
 @pytest.mark.asyncio
-async def test_completed_fetch_runs_next_ready_task_in_isolated_worker(runtime, monkeypatch, tmp_path):
+async def test_completed_fetch_runs_next_ready_task_in_isolated_worker(runtime, monkeypatch, tmp_path, native_workers):
     from dataswarm.knowledge.client import analysis_rail as module
-    from dataswarm.knowledge.engine.analysis import worker as worker_module
 
     aid = _start()
     _plan(aid)
@@ -3762,9 +3745,11 @@ async def test_completed_fetch_runs_next_ready_task_in_isolated_worker(runtime, 
 
     def isolated_run(body):
         executed.append(body)
+        with task_store.mutate(aid) as state:
+            state["tasks"][body["task_id"]]["status"] = "succeeded"
         return {"status": "completed", "result": {"evidence_id": "e2", "quality": "usable"}}
 
-    monkeypatch.setattr(worker_module, "run", isolated_run)
+    native_workers(rail, isolated_run)
     result = await rail.invoke("fetch-step", {"attempt_id": "fetch1", "proposal": {"action": "propose_query", "sql": "SELECT 1"}})
     # 编排方只拿到终态结果，材料与 SQL 轮次留在隔离上下文
     assert result["fetch_results"] == [{"task_id": "t2", "status": "completed",
@@ -3774,9 +3759,8 @@ async def test_completed_fetch_runs_next_ready_task_in_isolated_worker(runtime, 
 
 
 @pytest.mark.asyncio
-async def test_provider_rate_limit_stops_auto_dispatch_without_spreading_failures_to_other_tasks(runtime, monkeypatch):
+async def test_provider_rate_limit_stops_auto_dispatch_without_spreading_failures_to_other_tasks(runtime, monkeypatch, native_workers):
     from dataswarm.knowledge.client import analysis_rail as module
-    from dataswarm.knowledge.engine.analysis import worker as worker_module
 
     aid = _start({"max_concurrent": 1})
     _plan(aid)
@@ -3795,7 +3779,7 @@ async def test_provider_rate_limit_stops_auto_dispatch_without_spreading_failure
         called.append(request["task_id"])
         return fetch._reject(request, "model_error", {"category": "rate_limited", "retryable": False})
 
-    monkeypatch.setattr(worker_module, "run", unavailable)
+    native_workers(rail, unavailable)
     result = await rail.invoke("dispatch", {})
     assert called == ["t1"] and result["fetch_results"][0]["reason"] == "model_error"
     assert task_store.get(aid)["tasks"]["t2"]["status"] == "planned"
@@ -3804,14 +3788,15 @@ async def test_provider_rate_limit_stops_auto_dispatch_without_spreading_failure
 
 def test_worker_duplicate_invocation_returns_in_progress_without_model_call(runtime, monkeypatch):
     import time
-    from dataswarm.knowledge.engine.analysis import worker
+    from dataswarm.knowledge.engine.analysis import worker_grants
 
     aid = _start()
     body = _plan(aid)
     with task_store.mutate(aid) as state:
         state["tasks"]["t1"]["worker_execution"] = {"id": "live", "expires_at": time.time() + 300}
-    monkeypatch.setattr(worker, "_run", lambda _: pytest.fail("duplicate must not start execution"))
-    assert worker.run(body)["status"] == "in_progress"
+    grants = []
+    assert worker_grants.resume(body, grants)["status"] == "in_progress"
+    assert not grants
 
 
 @pytest.mark.parametrize("status,category", [(401, "authentication"), (403, "authentication"), (429, "rate_limited")])
@@ -3927,16 +3912,21 @@ async def test_budget_input_includes_system_instructions(runtime, monkeypatch):
         deep_config=SimpleNamespace(model=SimpleNamespace(model_config=config)),
         _react_agent=SimpleNamespace(_config=SimpleNamespace(model_config_obj=react_config)))
     inputs = []
-    monkeypatch.setattr(budget, "model_ticket", lambda _aid, text, **kw: inputs.append(text) or "ticket")
+    monkeypatch.setattr(budget, "model_ticket", lambda _aid, **kw: inputs.append(kw) or "ticket")
     ctx = SimpleNamespace(inputs=SimpleNamespace(messages=[], tools=[]), extra={})
     await rail.before_model_call(ctx)
-    assert "required-system-boundary" in inputs[0]
+    import json
+    text = json.dumps({"messages": ctx.inputs.messages, "tools": ctx.inputs.tools}, ensure_ascii=False,
+                      default=lambda o: o.model_dump()) + "\nrequired-system-boundary"
+    assert "input_text" not in inputs[0]
+    assert inputs[0] == {**rail_module.model_reservation(text, 8192, ctx.extra["analysis_model_request_id"]),
+                         "delivery": False}
     assert config.reasoning == react_config.reasoning == {"mode": "enabled"}
 
 
 @pytest.mark.asyncio
 async def test_main_agent_can_compute_existing_csv_in_local_duckdb():
-    from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
+    from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
 
     rail = AnalysisRuntimeRail("owner")
     rail.analysis_id = "analysis"
@@ -4024,7 +4014,7 @@ async def test_text_response_cannot_finish_running_analysis_and_continuation_is_
     continued, finished = [], []
     for _ in range(3):
         ctx = SimpleNamespace(inputs=SimpleNamespace(response=SimpleNamespace(content="稍后完成", tool_calls=[], usage_metadata={"total_tokens": 10})),
-            extra={"analysis_model_ticket": budget.model_ticket(aid, "test request", 10, delivery=True)}, request_model_continue=lambda: continued.append(True),
+            extra={"analysis_model_ticket": _model_ticket(aid, "test request", 10)}, request_model_continue=lambda: continued.append(True),
             request_force_finish=finished.append)
         await rail.after_model_call(ctx)
     assert len(continued) == 2 and len(finished) == 1
@@ -4054,7 +4044,7 @@ async def test_summary_only_finish_resumes_same_analysis_to_render_and_send(runt
     before = task_store.get(aid)
     continued, finished, sent = [], [], []
     ctx = SimpleNamespace(inputs=SimpleNamespace(response=SimpleNamespace(tool_calls=[], usage_metadata={"total_tokens": 10})),
-        extra={"analysis_model_ticket": budget.model_ticket(aid, "test request", 10, delivery=True)}, request_model_continue=lambda: continued.append(True),
+        extra={"analysis_model_ticket": _model_ticket(aid, "test request", 10)}, request_model_continue=lambda: continued.append(True),
         request_force_finish=finished.append)
     monkeypatch.setattr(budget, "settle", lambda *args: None)
     await rail.after_model_call(ctx)
@@ -4126,7 +4116,7 @@ async def test_terminal_report_continuation_is_bounded_and_skips_finished_delive
     continued, finished = [], []
     for _ in range(4):
         ctx = SimpleNamespace(inputs=SimpleNamespace(response=SimpleNamespace(tool_calls=[], usage_metadata={"total_tokens": 10})),
-            extra={"analysis_model_ticket": budget.model_ticket(aid, "test request", 10, delivery=True)}, request_model_continue=lambda: continued.append(True),
+            extra={"analysis_model_ticket": _model_ticket(aid, "test request", 10)}, request_model_continue=lambda: continued.append(True),
             request_force_finish=finished.append)
         await rail.after_model_call(ctx)
     if report_state == "missing":
@@ -4170,7 +4160,7 @@ async def test_analysis_delivery_requires_validated_report_and_exact_paths(runti
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wrapped", [False, True])
 async def test_active_analysis_blocks_specialist_metric_query_bypass(runtime, wrapped):
-    from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
+    from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
 
     rail = AnalysisRuntimeRail("owner")
     rail.analysis_id = "analysis"
@@ -4184,7 +4174,7 @@ async def test_active_analysis_blocks_specialist_metric_query_bypass(runtime, wr
 
 @pytest.mark.asyncio
 async def test_reading_analysis_keeps_specialist_tools_before_start():
-    from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
+    from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
 
     rail = AnalysisRuntimeRail("owner")
     config = SimpleNamespace(max_tokens=32768, reasoning=None)
@@ -4203,7 +4193,7 @@ async def test_reading_analysis_keeps_specialist_tools_before_start():
 
 
 def test_planning_tool_exposes_only_planning_fields():
-    from jiuwenswarm.agents.harness.common.rails.analysis_runtime_rail import AnalysisRuntimeRail
+    from dataswarm.knowledge.client.analysis_rail import AnalysisRuntimeRail
 
     class Abilities:
         def add_ability(self, card, tool):
@@ -4578,8 +4568,8 @@ async def test_parent_budget_rejection_appends_closing_snapshot_and_accounts_upd
     monkeypatch.setattr(workspace_context, "reset", lambda _: None)
     requests = []
 
-    def ticket(_aid, text, **kwargs):
-        requests.append((text, kwargs))
+    def ticket(_aid, **kwargs):
+        requests.append(kwargs)
         if len(requests) == 1:
             raise budget.BudgetExceeded("model_tokens_exhausted")
         return "closing-ticket"
@@ -4593,9 +4583,10 @@ async def test_parent_budget_rejection_appends_closing_snapshot_and_accounts_upd
     values = [json.loads(m.content.split("：", 1)[1]) for m in snapshots]
     assert [v["phase"] for v in values] == ["exploring", "closing"]
     assert values[-1]["closing_reason"] == "model_tokens_exhausted"
-    assert requests[-1][1]["delivery"] is True
-    assert "model_tokens_exhausted" in requests[-1][0]
-    assert requests[0][0] != requests[-1][0]
+    assert requests[-1]["delivery"] is True
+    assert requests[0]["input_digest"] != requests[-1]["input_digest"]
+    assert requests[0]["request_id"] == requests[-1]["request_id"]
+    assert requests[0]["input_tokens"] < requests[-1]["input_tokens"]
     assert ctx.extra["analysis_model_ticket"] == "closing-ticket"
     await rail.before_model_call(ctx)
     assert context.get_messages() == history
@@ -4971,7 +4962,7 @@ def test_sql_examples_require_same_source_definition_and_structure():
 
 
 def test_delegated_task_gets_lease_and_isolated_context(runtime, monkeypatch):
-    from dataswarm.knowledge.engine.analysis import worker
+    from tests.unit_tests.dataagent import scripted_worker as worker
     from dataswarm.knowledge.engine.analysis.contracts import FetchAction
 
     aid = _start()

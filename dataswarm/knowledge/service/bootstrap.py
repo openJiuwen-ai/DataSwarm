@@ -69,6 +69,12 @@ def start() -> None:
 
     def _init_and_start() -> None:
         _load_engine_config()
+        from ..engine.semantic import graph_config
+
+        try:
+            graph_config.migrate()
+        except OSError:
+            logger.error("[bootstrap] 无法保存旧图谱配置，将在下次启动重试")
         # 1) 启动校验：解析 workspaces 配置，元数据库引用重复时直接失败。
         try:
             workspaces = workspace_context.list_workspaces()

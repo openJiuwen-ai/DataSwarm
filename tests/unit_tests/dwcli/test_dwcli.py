@@ -578,10 +578,25 @@ def test_stdout_is_utf8_in_pipe_mode():
     env = {k: v for k, v in os.environ.items()
            if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
     proc = subprocess.run(  # noqa: S603
-        [sys.executable, "-m", "jiuwenswarm.cli.dwcli"],
+        [sys.executable, "-m", "dwcli"],
         capture_output=True, timeout=120, env=env,
     )
     # 无参 → print_help + exit 2；help 文本含中文（argparse help 描述）
     text = proc.stdout.decode("utf-8")  # 严格模式：GBK 字节在此抛 UnicodeDecodeError
     assert "\ufffd" not in text
     assert "usage" in text or "用法" in text
+
+
+
+def test_knowledge_engine_endpoint_precedes_legacy_port(monkeypatch):
+    for name in ("DWAGENT_BASE", "DATASWARM_ENGINE_URL", "DATASWARM_ENGINE_PORT", "API_PORT",
+                 "WEB_API_PORT", "JIUWENSWARM_WEB_API_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    assert dwcli._resolve_default_base() == "http://127.0.0.1:30003"
+    monkeypatch.setenv("WEB_API_PORT", "18080")
+    monkeypatch.setenv("DATASWARM_ENGINE_PORT", "31111")
+    assert dwcli._resolve_default_base() == "http://127.0.0.1:31111"
+    monkeypatch.setenv("DATASWARM_ENGINE_URL", "https://example.invalid/engine/")
+    assert dwcli._resolve_default_base() == "https://example.invalid/engine"
+    monkeypatch.setenv("DWAGENT_BASE", "http://127.0.0.1:32222")
+    assert dwcli._resolve_default_base() == "http://127.0.0.1:32222"

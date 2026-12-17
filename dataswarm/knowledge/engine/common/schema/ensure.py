@@ -10,6 +10,8 @@
                                                经 get_user_workspace_dir 解析，JIUWENSWARM_DATA_DIR 优先）
     3. <repo>/deploy/schema/                  （沿本文件 __file__ 上溯，开发模式零配置）
 
+    4. <dataswarm>/resources/deploy-schema/（独立产品包兜底）
+
 语义约束：
     - 只执行「建缺失表」，不是迁移机制（结构演进规则见 deploy/schema/README.md A3）。
     - 目录不存在或方言不匹配 → 明确报错，绝不静默 fallback 到硬编码 DDL。
@@ -41,9 +43,9 @@ def _runtime_deploy_schema_dir() -> Path:
     """
     return get_user_workspace_dir() / "deploy-schema"
 # 包内兜底（whl 安装形态）：构建时 build_dataswarm_dist.py 把真相源 deploy/schema
-# 注入 jiuwenswarm/resources/deploy-schema —— whl 目标机无仓根、runtime 目录也无
+# 注入 dataswarm/resources/deploy-schema —— whl 目标机无仓根、runtime 目录也无
 # （sync_schema.py 不随包分发），缺此候选 ensure_system_schema 必抛「schema 目录未找到」
-_PACKAGE_DEPLOY_SCHEMA = Path(__file__).resolve().parents[5] / "jiuwenswarm/resources" / "deploy-schema"
+_PACKAGE_DEPLOY_SCHEMA = Path(__file__).resolve().parents[4] / "resources" / "deploy-schema"
 
 # 支持的方言 → 文件后缀。元数据库 Doris 已弃用（2026-10-08）：新表写
 # sqlite + mysql 双方言；doris 文件保留服务存量部署，过渡期一表最多三份。

@@ -15,7 +15,7 @@ DataSwarm是基于JiuwenSwarm的数据Agent产品。先读本页，再按任务�
 
 ## 代码地图
 
-DataSwarm 自研主要落在 `dataswarm/knowledge/`（数据接入/分析/语义/指标/知识/工作空间/治理，以及引擎进程）与 `jiuwenswarm/agents/harness/common/rails/`（会话 rail）；基座 `jiuwenswarm/{server,gateway,channels,agents/swarm,common,observability,...}` 随基线还原。
+DataSwarm 自研主要落在 `dataswarm/knowledge/`（数据接入/分析/语义/指标/知识/工作空间/治理，以及引擎进程）与 `dataswarm/extension/`（主管装配、取数及设置插件）；基座 `jiuwenswarm/{server,gateway,channels,agents/swarm,common,observability,...}` 随基线还原。
 
 `dataswarm/` 包的启动引导、依赖补丁与知识引擎导航见 [dataswarm/AGENTS.md](dataswarm/AGENTS.md)。
 
@@ -27,7 +27,7 @@ DataSwarm 自研主要落在 `dataswarm/knowledge/`（数据接入/分析/语义
 | `dataswarm/knowledge/engine/{workspace,datasource,sql}/`、`engine/access/connectors/` | 工作空间、数据源、SQL、连接器 | S03 / S08 |
 | `dataswarm/knowledge/engine/common/`、`engine/access/`、`engine/jobs.py` | 元库访问层、建表脚本；接入模块（连接、方言、SQL 读写）；后台定时循环 | S11 |
 | `dataswarm/knowledge/service/` | 数据知识引擎的进程：入口、请求分发、启动流程 | S08 |
-| `jiuwenswarm/agents/harness/common/{rails,prompt}/` | 会话 rail、入口能力选择 | S01 / S02 / S13 |
+| `dataswarm/extension/`、`dataswarm/knowledge/client/` | V2 主管与取数插件、会话适配、图谱及向量设置入口 | S01 / S02 / S07 / S08 / S13 |
 | `dataswarm/skills/`、`dataswarm/skill_runtime.py` | 产品技能及启动自动部署 | S12 |
 | `jiuwenswarm/channels/web/frontend/` | 前端特性/store/service | S14 |
 | `deploy/schema/ddl/` | 双方言 DDL | S11 |

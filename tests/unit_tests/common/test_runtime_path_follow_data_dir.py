@@ -80,12 +80,12 @@ def test_personal_context_home_follows_data_dir(monkeypatch, tmp_path, layout, r
     _reset_workspace_cache(monkeypatch)
     monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JIUWENSWARM_DATA_LAYOUT", layout)
-    from jiuwenswarm.server import personal_context
-    assert personal_context.get_personal_context_home() == tmp_path / relative
+    from jiuwenswarm.common import paths
+    assert paths.get_personal_context_dir() == tmp_path / relative
 
 
 def test_personal_context_home_falls_back_without_env(monkeypatch):
     _reset_workspace_cache(monkeypatch)
     monkeypatch.delenv("JIUWENSWARM_DATA_DIR", raising=False)
-    from jiuwenswarm.server import personal_context
-    assert Path.home() / ".jiuwenswarm" in personal_context.get_personal_context_home().parents
+    from jiuwenswarm.common import paths
+    assert Path.home() / ".jiuwenswarm" in paths.get_personal_context_dir().parents

@@ -2,7 +2,7 @@
 """web 层指标模块（新语义通路）单测共享 fixture。
 
 不连真实库、不读真实 config：数据源解析与图存储都用注入或临时目录。
-样例取自随包分发的 ``jiuwenswarm/resources/ossie/commerce-metrics.example.yaml``，
+样例取自随包分发的 ``dataswarm/resources/ossie/commerce-metrics.example.yaml``，
 即方案 ``examples/commerce-metrics.ossie.yaml``（GMV / 支付订单数 / 支付客单价）。
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ WORKSPACE = "demo"
 RELEASE_ID = "release-001"
 OSSIE_EXAMPLE = (
     Path(__file__).resolve().parents[3]
-    / "jiuwenswarm" / "resources" / "ossie" / "commerce-metrics.example.yaml"
+    / "dataswarm" / "resources" / "ossie" / "commerce-metrics.example.yaml"
 )
 
 

@@ -218,7 +218,7 @@ def test_registry_failure_is_an_error_without_secret_detail(standalone_install, 
     assert "sources" not in payload and "private-" not in result.stdout.decode()
 
 
-def test_legacy_entrypoint_calls_same_http_client(standalone_install, api):
+def test_console_entrypoint_calls_same_http_client(standalone_install, api):
     base, _ = api
     result, payload = _run(
         standalone_install,
@@ -228,8 +228,7 @@ def test_legacy_entrypoint_calls_same_http_client(standalone_install, api):
         "current",
         "--workspace-id",
         "sales",
-        executable=[sys.executable, "-m", "jiuwenswarm.cli.dwcli"],
-        env={"PYTHONPATH": str(REPO)},
+        executable=[str(standalone_install[2])],
     )
     assert result.returncode == 0 and payload["workspace_id"] == "sales", result.stderr
 

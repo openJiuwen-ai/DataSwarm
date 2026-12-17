@@ -78,7 +78,18 @@ WHL_MUST_EXIST = [
     "jiuwenswarm/start_services.py",  # 服务编排（dataswarm-start）
     "jiuwenswarm/init_workspace.py",  # 运行时初始化（dataswarm-init）
     # 系统表 DDL（ensure 包内兜底；与 resolve_schema_dir 的 sentinel 同文件）
-    "jiuwenswarm/resources/deploy-schema/ddl/dw_datasources.ddl.sqlite.sql",
+    "dataswarm/resources/deploy-schema/ddl/dw_datasources.ddl.sqlite.sql",
+    "dataswarm/resources/deploy-schema/ddl/dw_datasources.ddl.mysql.sql",
+    "dataswarm/resources/ossie/ossie-schema.json",
+    "dataswarm/resources/ossie/commerce-metrics.example.yaml",
+    "dataswarm/resources/metric_ontology/metric-ontology.json",
+    "dataswarm/resources/metric_ontology/metric-ontology.ttl",
+    "dwcli/__main__.py",
+    "dataswarm/extension/analysis_runtime/manifest.json",
+    "dataswarm/extension/analysis_runtime/prompts.py",
+    "dataswarm/extension/analysis_worker/fetch_action.json",
+    "dataswarm/extension/embedding_settings/settings.js",
+    "dataswarm/extension/graph_settings/settings.js",
 ]
 WHL_MUST_ENTRY_POINTS = ["dataswarm-start", "dataswarm-init", "jiuwenbox", "jiuwenbox-server"]
 
@@ -206,7 +217,7 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
         schema_src = export / "deploy" / "schema"
         if not (schema_src / "ddl").is_dir():
             raise OverlayError(f"导出树缺系统 schema 真相源: {schema_src}")
-        shutil.copytree(schema_src, export / "jiuwenswarm" / "resources" / "deploy-schema", dirs_exist_ok=True)
+        shutil.copytree(schema_src, export / "dataswarm" / "resources" / "deploy-schema", dirs_exist_ok=True)
         py = export / "pyproject.toml"
         text = re.sub(
             r'^version\s*=\s*"[^"]*"', f'version = "{version}"', py.read_text(encoding="utf-8"), count=1, flags=re.M
@@ -218,6 +229,7 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
         # 新版本 → UNKNOWN-0.0.0 空包。构建子进程清掉 PYTHONPATH，并打印实际来源。
         env_py = sys.executable
         build_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        build_env["PYTHONIOENCODING"] = "utf-8"
         probe = subprocess.run(
             [
                 env_py,
@@ -228,6 +240,8 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             env=build_env,
         )
         if probe.returncode != 0:
@@ -241,6 +255,8 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
             cwd=export,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             env=build_env,
         )
         if proc.stdout.strip():
@@ -296,6 +312,10 @@ def _verify_whl(whl_path: Path, export: Path | None = None) -> None:
                     f"jiuwenbox/src 存在: {(export / 'jiuwenbox/src').is_dir()}"
                 )
             raise OverlayError(f"自检失败，whl 缺失关键文件: {missing}\n  诊断: " + "\n  诊断: ".join(diag))
+        legacy = ("jiuwenswarm/resources/deploy-schema/", "jiuwenswarm/resources/ossie/",
+                  "jiuwenswarm/resources/metric_ontology/", "jiuwenswarm/cli/dwcli.py")
+        if any(name.startswith(legacy) for name in names):
+            raise OverlayError("自检失败: 产品资源或 dwcli 仍残留在基座包")
         if any("node_modules" in n for n in names):
             raise OverlayError("自检失败: whl 混入 node_modules")
         product_names = {

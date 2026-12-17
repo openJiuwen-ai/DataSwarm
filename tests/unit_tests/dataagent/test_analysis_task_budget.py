@@ -5,7 +5,8 @@ from copy import deepcopy
 
 import pytest
 
-from dataswarm.knowledge.engine.analysis import budget_service as budget, effort, fetch_service as fetch, lifecycle, task_store, worker
+from dataswarm.knowledge.engine.analysis import budget_service as budget, effort, fetch_service as fetch, lifecycle, task_store
+from tests.unit_tests.dataagent import scripted_worker as worker
 from dataswarm.knowledge.engine.analysis.contracts import FetchAction
 from tests.unit_tests.dataagent.test_analysis_task_execution import (  # noqa: F401
     runtime, _start, _plan, _query_runtime, _worker_wire_provider,

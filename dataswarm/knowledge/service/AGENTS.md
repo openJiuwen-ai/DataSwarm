@@ -12,6 +12,8 @@
 
 - 默认监听本机地址 `127.0.0.1`，端口默认 30003（环境变量 `DATASWARM_ENGINE_PORT` 可以改）。要让其他机器上的浏览器直接访问引擎，用环境变量 `DATASWARM_ENGINE_HOST` 改成对外的地址（例如 `0.0.0.0`），并在部署时开放端口。
 - 页面直接访问引擎属于跨域请求。默认允许所有页面来源；需要限制时，用环境变量 `DATASWARM_ENGINE_CORS_ORIGINS` 指定允许的来源，多个用逗号分隔。
+- 向量模型设置页 `/settings/embedding/` 使用独立的 `config/embedding-settings.token` 或 `DATASWARM_EMBEDDING_ADMIN_TOKEN`。引擎通过 `/api/dataagent/metrics/embedding-config` 和 `/test` 子路径处理管理操作。
+- 图谱管理页面走同源请求。首次访问生成 `config/graph-settings.token`，部署可指定 `DATASWARM_GRAPH_ADMIN_TOKEN`。远程使用时为宿主与知识服务设置相同的 `DATASWARM_ENGINE_PUBLIC_URL` 并通过 HTTPS 反向代理访问。不要直接公开引擎端口。
 - 数据目录与基座共用：环境变量 `JIUWENSWARM_DATA_DIR`，没有设置时是 `~/.dataswarm`。
 - 启动脚本先加载数据目录下的 `config/.env`（已经设置的变量优先）。引擎 Python 入口在服务就绪前自动调用 `dataswarm.skill_runtime` 部署产品技能，直接运行模块也执行相同准备。
 - 进程号记录在 `<数据目录>/run/knowledge-engine.pid`，日志写在 `<数据目录>/logs/knowledge-engine.log`。
@@ -27,14 +29,15 @@
 | `bootstrap.py` | 启动流程：读取引擎的配置、校验工作空间配置、逐个工作空间建表、迁移数据源引用、启动后台定时循环 |
 | `logging_setup.py` | 引擎自己的日志：输出到控制台和一个按大小轮转的文件，隐去密钥和令牌 |
 | `internal_auth.py` | 实例内部令牌：按实例生成和读取，进程之间校验用 |
-| `analysis_session.py` | `/internal/analysis/session`：可信会话分析协议，校验空间/会话/分析归属，复用分析执行对象，处理模型票据和报告交付确认 |
+| `graph_settings.py` | 直接提供图谱和向量配置页及受各自管理令牌保护的同源 API，先于通用工作空间分发处理。见 [F12](../../../docs/features/F_12_graph-settings-extension.md) |
+| `analysis_session.py` | `/internal/analysis/session` 校验空间、会话及分析归属，校验主管提交的请求摘要与 token 估算，处理插件派发、动作、用量与报告交付确认。无插件时保留计划，不启动本地推理 |
 
 ## 本地铁律
 
 1. 请求的地址（URL）保持不变，接入方不需要改地址。
-2. 每个请求自带工作空间标识；分发前设置上下文，结束后恢复，不把「当前空间」留作进程里的状态。
+2. 工作空间内的数据请求自带工作空间标识；分发前设置上下文，结束后恢复，不把「当前空间」留作进程里的状态。
 3. 产品对用户的数据库只读：这里不提供任何修改用户数据库的入口。巡检的「执行修复」接口返回拒绝（见 `../engine/governance/http.py`）。
-4. 引擎默认只监听本机地址；数据域的接口由页面直接请求引擎，web 入口不转发。页面能直接访问的前提是监听地址浏览器能访问到（见「怎样启动」）。引擎的接口没有登录校验，把监听地址改成对外的地址之前，要先确认只有可信的网络能访问到这个端口。内部分析会话接口另要求实例令牌，不能经模型可调用的公共 runtime 动作提交预算结算或交付确认。
+4. 引擎默认只监听本机地址；数据域的接口由页面直接请求引擎，web 入口不转发。页面能直接访问的前提是监听地址浏览器能访问到（见「怎样启动」）。普通数据接口没有登录校验，把监听地址改成对外的地址之前，要先确认只有可信的网络能访问到这个端口。内部分析会话接口另要求实例令牌，不能经模型可调用的公共 runtime 动作提交预算结算或交付确认。
 
 ## 改哪里，验证哪里
 
