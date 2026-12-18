@@ -125,7 +125,7 @@ class _NotReadyHandler(BaseHTTPRequestHandler):
 
     do_GET = do_POST = do_DELETE = do_PUT = do_PATCH = do_OPTIONS = _answer  # type: ignore[assignment]
 
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+    def log_message(self, format: str, *args: Any) -> None:
         return
 
 
@@ -134,9 +134,9 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
 
     The modules are heavy, so they are imported here rather than at module import time.
     """
+    from ..engine.governance.http import InspectionHandlerMixin
     from . import dispatch, graph_settings
     from .handler_base import EngineRequestHandler
-    from ..engine.governance.http import InspectionHandlerMixin
 
     class EngineHandler(InspectionHandlerMixin, EngineRequestHandler):
         """HTTP handler of the data knowledge engine."""
@@ -198,19 +198,20 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
             self._response_started = True
             super().send_response(code, message)
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             self._route("GET")
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             self._route("POST")
 
-        def do_DELETE(self) -> None:  # noqa: N802
+        def do_DELETE(self) -> None:
             self._route("DELETE")
 
-        def do_OPTIONS(self) -> None:  # noqa: N802
+        def do_OPTIONS(self) -> None:
             # 浏览器跨域访问前会先发一个预检请求，询问哪些方法和请求头可以用
-            if graph_settings.is_route(urlparse(self.path).path):
-                self._write_json(403, {"detail": "配置接口只允许同源访问"})
+            path = urlparse(self.path).path
+            if graph_settings.is_route(path):
+                graph_settings.preflight(self, path)
                 return
             if not cors_allow_origin(self.headers.get("Origin")):
                 self._write_json(403, {"error": "forbidden", "detail": "origin is not allowed"})
@@ -227,8 +228,7 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
             # 不在名单里时不带，浏览器会拦下页面对响应的读取
             headers = getattr(self, "headers", None)
             if graph_settings.is_route(urlparse(getattr(self, "path", "")).path):
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Content-Type-Options", "nosniff")
+                graph_settings.end_headers(self)
                 super().end_headers()
                 return
             allowed = cors_allow_origin(headers.get("Origin")) if headers else ""
@@ -237,7 +237,7 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
                 self.send_header("Vary", "Origin")
             super().end_headers()
 
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        def log_message(self, format: str, *args: Any) -> None:
             logger.info("%s %s", self.command, self.path.split("?", 1)[0])
 
         def handle_one_request(self) -> None:
@@ -287,9 +287,10 @@ def run(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> int:
     Returns:
         The process exit code.
     """
+    from dataswarm.skill_runtime import ensure_product_skills
+
     from . import bootstrap
     from .logging_setup import setup_logging
-    from dataswarm.skill_runtime import ensure_product_skills
 
     ensure_product_skills()
 

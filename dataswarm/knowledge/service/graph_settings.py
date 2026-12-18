@@ -1,104 +1,91 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """Instance administration, independent of any active chat or data workspace."""
+
 from __future__ import annotations
 
-import hmac
 import json
 import os
-import secrets
-from pathlib import Path
-from types import ModuleType
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..engine.common.paths import get_user_workspace_dir
 from ..engine.common.settings_store import Conflict, ConnectionFailed
 from ..engine.metrics import embedding_config
 from ..engine.semantic import graph_config
 
-EMBED_PAGE = "/settings/embedding/"
 EMBED_API = "/api/dataagent/metrics/embedding-config"
-PAGE = "/settings/knowledge-graph/"
 API = "/api/dataagent/semantic/graph-config"
-_ASSETS = {"": ("index.html", "text/html"), "settings.css": ("settings.css", "text/css"),
-           "settings.js": ("settings.js", "text/javascript")}
-_ROOT = Path(__file__).resolve().parents[2] / "extension"
 
 
 def is_route(path: str) -> bool:
-    """Keep all management routes outside the generic data CORS policy."""
-    return path.startswith((PAGE, EMBED_PAGE)) or path.rstrip("/") in {
-        API, API + "/test", EMBED_API, EMBED_API + "/test"
-    }
+    """Keep configuration JSON outside the general data CORS policy."""
+    return path.rstrip("/") in {API, API + "/test", EMBED_API, EMBED_API + "/test"}
 
 
-def _admin_key(domain: str) -> str:
-    """A dedicated credential never grants access to internal analysis operations."""
-    configured = os.getenv(f"DATASWARM_{domain.upper()}_ADMIN_TOKEN", "").strip()
-    if configured:
-        return configured
-    path = get_user_workspace_dir() / "config" / f"{domain}-settings.token"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        return path.read_text(encoding="utf-8").strip()
-    token = secrets.token_urlsafe(32)
-    with os.fdopen(fd, "w", encoding="utf-8") as stream:
-        stream.write(token)
-    return token
-
-
-def _trusted_origin(handler: Any) -> bool:
-    host = handler.headers.get("Host", "").lower()
-    origin = handler.headers.get("Origin")
-    public = urlsplit(os.getenv("DATASWARM_ENGINE_PUBLIC_URL", ""))
-    if public.scheme == "https" and host and host == public.netloc.lower():
-        return not origin or origin.lower() == "https://" + host
+def _allowed_request(handler: Any) -> bool:
+    """Check destination and browser origin. A sandbox origin is not an identity."""
     from .__main__ import is_loopback
 
+    headers = handler.headers
+    if len(headers.get_all("Host", [])) != 1 or len(headers.get_all("Origin", [])) > 1:
+        return False
+    host = headers["Host"].lower()
+    origin = headers.get("Origin")
+    try:
+        public = urlsplit(os.getenv("DATASWARM_ENGINE_PUBLIC_URL", ""))
+    except ValueError:
+        return False
+    if public.scheme == "https" and host and host == public.netloc.lower():
+        return origin in (None, "null", "https://" + host)
     port = handler.server.server_address[1]
     local = {f"{name}:{port}" for name in ("127.0.0.1", "localhost", "[::1]")}
-    return is_loopback(handler.client_address[0]) and host in local and (
-        not origin or origin.lower() == "http://" + host)
+    return is_loopback(handler.client_address[0]) and host in local and origin in (None, "null", "http://" + host)
+
+
+def end_headers(handler: Any) -> None:
+    """Include CORS on errors so the sandbox can display validation failures."""
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("Vary", "Origin")
+    if handler.headers.get("Origin") == "null" and _allowed_request(handler):
+        handler.send_header("Access-Control-Allow-Origin", "null")
+
+
+def preflight(handler: Any, path: str) -> None:
+    """Only permit JSON headers and methods used by the settings pages."""
+    headers = handler.headers
+    methods = ("POST",) if path.rstrip("/").endswith("/test") else ("GET", "POST")
+    requested = {
+        key.strip().lower()
+        for value in headers.get_all("Access-Control-Request-Headers", [])
+        for key in value.split(",")
+    }
+    if (
+        not _allowed_request(handler)
+        or headers.get("Origin") != "null"
+        or headers.get("Access-Control-Request-Method") not in methods
+        or requested - {"content-type"}
+    ):
+        handler._write_json(403, {"detail": "不允许该配置请求"})
+        return
+    handler.send_response(204)
+    handler.send_header("Access-Control-Allow-Methods", ", ".join(methods))
+    handler.send_header("Access-Control-Allow-Headers", "Content-Type")
+    handler.end_headers()
 
 
 def handle(handler: Any, path: str, method: str) -> None:
-    """Serve same-origin static assets and authenticated JSON with no credential echo."""
-    config: ModuleType
-    if path.startswith((EMBED_PAGE, EMBED_API)):
-        domain, page, api, config = "embedding", EMBED_PAGE, EMBED_API, embedding_config
-    else:
-        domain, page, api, config = "graph", PAGE, API, graph_config
+    """Read, test or update configuration without serving plugin files."""
+    path = path.rstrip("/")
+    config = embedding_config if path.startswith(EMBED_API) else graph_config
+    test_only = path.endswith("/test")
 
     def error(code: int, detail: str) -> None:
         handler._write_json(code, {"detail": detail})
 
     try:
-        if not _trusted_origin(handler):
+        if not _allowed_request(handler):
             return error(403, "请从本机或已配置的知识服务 HTTPS 地址访问")
-        if path.startswith(page):
-            asset = _ASSETS.get(path[len(page):])
-            if not asset or method != "GET":
-                return error(404, "页面不存在")
-            if path == page:
-                _admin_key(domain)
-            name, mime = asset
-            data = (_ROOT / f"{domain}_settings" / name).read_bytes()
-            handler.send_response(200)
-            handler.send_header("Content-Type", mime + "; charset=utf-8")
-            handler.send_header("Content-Length", str(len(data)))
-            handler.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; "
-                                "base-uri 'none'; object-src 'none'; form-action 'none'")
-            handler.send_header("Referrer-Policy", "no-referrer")
-            handler.end_headers()
-            handler.wfile.write(data)
-            return
-        token = _admin_key(domain)
-        supplied = handler.headers.get("Authorization", "")
-        if not token or not hmac.compare_digest(supplied.encode(), ("Bearer " + token).encode()):
-            return error(403, "请提供本实例对应的管理令牌")
-        if method == "GET" and path.rstrip("/") == api:
+        if method == "GET" and not test_only:
             handler._write_json(200, config.load().public())
             return
         if method != "POST":
@@ -114,7 +101,7 @@ def handle(handler: Any, path: str, method: str) -> None:
                 return error(400, "需要 JSON 对象")
         except (ValueError, RecursionError):
             return error(400, "配置请求格式错误")
-        handler._write_json(200, config.apply(body, test_only=path.rstrip("/") == api + "/test"))
+        handler._write_json(200, config.apply(body, test_only=test_only))
     except Conflict as exc:
         error(409, str(exc))
     except ConnectionFailed as exc:

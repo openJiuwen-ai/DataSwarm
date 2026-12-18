@@ -12,8 +12,7 @@
 
 - 默认监听本机地址 `127.0.0.1`，端口默认 30003（环境变量 `DATASWARM_ENGINE_PORT` 可以改）。要让其他机器上的浏览器直接访问引擎，用环境变量 `DATASWARM_ENGINE_HOST` 改成对外的地址（例如 `0.0.0.0`），并在部署时开放端口。
 - 页面直接访问引擎属于跨域请求。默认允许所有页面来源；需要限制时，用环境变量 `DATASWARM_ENGINE_CORS_ORIGINS` 指定允许的来源，多个用逗号分隔。
-- 向量模型设置页 `/settings/embedding/` 使用独立的 `config/embedding-settings.token` 或 `DATASWARM_EMBEDDING_ADMIN_TOKEN`。引擎通过 `/api/dataagent/metrics/embedding-config` 和 `/test` 子路径处理管理操作。
-- 图谱管理页面走同源请求。首次访问生成 `config/graph-settings.token`，部署可指定 `DATASWARM_GRAPH_ADMIN_TOKEN`。远程使用时为宿主与知识服务设置相同的 `DATASWARM_ENGINE_PUBLIC_URL` 并通过 HTTPS 反向代理访问。不要直接公开引擎端口。
+- 向量和图谱设置页由各自插件交付。知识服务仅提供 /api/dataagent/metrics/embedding-config 和 /api/dataagent/semantic/graph-config 及各自的 /test。配置接口单独处理宿主沙箱的跨域请求，保留 Host 校验，目前无管理令牌或用户身份校验。只在受控环境开放。远端使用时两端配置相同的 DATASWARM_ENGINE_PUBLIC_URL，使用浏览器可达的 HTTPS 地址并保留 Host。
 - 数据目录与基座共用：环境变量 `JIUWENSWARM_DATA_DIR`，没有设置时是 `~/.dataswarm`。
 - 启动脚本先加载数据目录下的 `config/.env`（已经设置的变量优先）。引擎 Python 入口在服务就绪前自动调用 `dataswarm.skill_runtime` 部署产品技能，直接运行模块也执行相同准备。
 - 进程号记录在 `<数据目录>/run/knowledge-engine.pid`，日志写在 `<数据目录>/logs/knowledge-engine.log`。
@@ -29,7 +28,7 @@
 | `bootstrap.py` | 启动流程：读取引擎的配置、校验工作空间配置、逐个工作空间建表、迁移数据源引用、启动后台定时循环 |
 | `logging_setup.py` | 引擎自己的日志：输出到控制台和一个按大小轮转的文件，隐去密钥和令牌 |
 | `internal_auth.py` | 实例内部令牌：按实例生成和读取，进程之间校验用 |
-| `graph_settings.py` | 直接提供图谱和向量配置页及受各自管理令牌保护的同源 API，先于通用工作空间分发处理。见 [F12](../../../docs/features/F_12_graph-settings-extension.md) |
+| `graph_settings.py` | 先于通用工作空间分发处理图谱和向量配置 JSON API 及预检。见 [F14](../../../docs/features/F_14_settings-plugin-pages.md) |
 | `analysis_session.py` | `/internal/analysis/session` 校验空间、会话及分析归属，校验主管提交的请求摘要与 token 估算，处理插件派发、动作、用量与报告交付确认。无插件时保留计划，不启动本地推理 |
 
 ## 本地铁律
