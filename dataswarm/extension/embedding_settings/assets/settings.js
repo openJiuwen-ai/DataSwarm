@@ -1,7 +1,6 @@
 "use strict";
 const el = id => document.getElementById(id);
-const endpoint = new URL("../../api/dataagent/metrics/embedding-config", location.href);
-let token = "";
+const endpoint = document.querySelector('meta[name="settings-api"]').content;
 let revision;
 let busy = false;
 
@@ -28,12 +27,12 @@ function show(config) {
   el("passwordHint").textContent = config.api_key_set
     ? "已保存密钥。更换服务地址时请重新输入。" : "尚未保存密钥。";
   el("clear").checked = false;
-  el("access").hidden = true;
   el("settings").hidden = false;
 }
 
 async function send(action) {
-  if (busy) return;
+  if (busy || (action !== "read" && revision === undefined)) return;
+  el("retry").hidden = true;
   busy = true;
   const read = action === "read";
   const test = action === "test";
@@ -45,50 +44,55 @@ async function send(action) {
   controls.forEach(node => {node.disabled = true;});
   status(read ? "正在读取配置…" : test ? "正在测试连接…" : "正在保存配置…");
   try {
-    const res = await fetch(endpoint.href + (test ? "/test" : ""), {
+    const res = await fetch(endpoint + (test ? "/test" : ""), {
       method: read ? "GET" : "POST",
-      headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+      headers: read ? {} : {"Content-Type": "application/json"},
       body: read ? undefined : JSON.stringify(body),
       cache: "no-store", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(20000)
     });
     const data = await res.json();
-    if (res.status === 403) {
-      token = "";
-      el("settings").hidden = true;
-      el("password").value = "";
-      el("access").hidden = false;
-    }
     if (!res.ok) {
       status(data.detail || "请求未完成，请重新读取配置。", true);
       return;
     }
-    if (!test) show(data);
+    if (!test) {
+      if (!Number.isInteger(data.revision)) throw new Error("Invalid settings response");
+      show(data);
+    }
     status(test ? `连接测试通过，返回 ${data.dims} 维向量。草稿尚未保存。` : read ? "已读取当前配置。" : "已保存，新操作将使用当前配置。");
   } catch {
     status("未收到知识服务的确认，请检查连接并重新读取配置。", true);
   } finally {
     busy = false;
+    el("retry").hidden = revision !== undefined;
     controls.forEach(node => {node.disabled = false;});
     syncFields();
   }
 }
 
-el("access").onsubmit = event => {
-  event.preventDefault();
-  token = el("token").value.trim();
-  el("token").value = "";
-  send("read");
-};
 el("settings").onsubmit = event => {event.preventDefault(); send("save");};
 el("enabled").onchange = syncFields;
-window.addEventListener("pagehide", () => {
-  token = "";
-  el("password").value = "";
-  el("token").value = "";
-  el("settings").hidden = true;
-  el("access").hidden = false;
-  status("");
-});
 el("clear").onchange = syncFields;
-el("reload").onclick = () => send("read");
+el("retry").onclick = el("reload").onclick = () => send("read");
 el("test").onclick = () => send("test");
+window.addEventListener("pagehide", () => {el("password").value = "";});
+
+function start() {
+  const local = ["127.0.0.1", "localhost", "[::1]"];
+  let target;
+  try {
+    target = new URL(endpoint);
+  } catch {
+    status("知识服务地址无效，请检查插件配置。", true);
+    return;
+  }
+  if ((target.protocol !== "https:" && !(target.protocol === "http:" && local.includes(target.hostname))) ||
+      (local.includes(target.hostname) && !local.includes(location.hostname))) {
+    status("无法访问当前实例。请为知识服务配置浏览器可访问的 HTTPS 公共地址。", true);
+    return;
+  }
+  el("instance").textContent = "知识服务 · " + target.origin;
+  send("read");
+}
+
+start();

@@ -25,7 +25,7 @@ button:hover {background:#f1f6f9}
 button.primary {background:#12695e;border-color:#12695e;color:white}
 button.primary:hover {background:#10584f}
 button:disabled,input:disabled {opacity:.58;cursor:default}
-#access button {margin-top:20px}
+#retry {margin-top:20px}
 .actions {margin-top:24px;flex-wrap:wrap}
 #reload {margin-right:auto}
 #status:not(:empty) {padding:12px 16px;border-radius:8px;margin:16px 0;background:#e0f3ed;color:#175f53}

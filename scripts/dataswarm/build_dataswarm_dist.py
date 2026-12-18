@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """build_dataswarm_dist.py —— DataSwarm 发布产物构建：whl（对齐基座仓 Release 形态）。
 
@@ -53,7 +52,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _dataswarm_lib import OverlayError, git, REPO_ROOT  # noqa: E402
+from _dataswarm_lib import REPO_ROOT, OverlayError, git
 
 OUT_DIR = REPO_ROOT / "dist" / "dataswarm-release"
 DIST_IN_PKG = "jiuwenswarm/channels/web/frontend/dist"  # 包内路径：组合态布局，与构建机无关
@@ -88,8 +87,12 @@ WHL_MUST_EXIST = [
     "dataswarm/extension/analysis_runtime/manifest.json",
     "dataswarm/extension/analysis_runtime/prompts.py",
     "dataswarm/extension/analysis_worker/fetch_action.json",
-    "dataswarm/extension/embedding_settings/settings.js",
-    "dataswarm/extension/graph_settings/settings.js",
+    "dataswarm/extension/embedding_settings/assets/index.html",
+    "dataswarm/extension/embedding_settings/assets/settings.css",
+    "dataswarm/extension/embedding_settings/assets/settings.js",
+    "dataswarm/extension/graph_settings/assets/index.html",
+    "dataswarm/extension/graph_settings/assets/settings.css",
+    "dataswarm/extension/graph_settings/assets/settings.js",
 ]
 WHL_MUST_ENTRY_POINTS = ["dataswarm-start", "dataswarm-init", "jiuwenbox", "jiuwenbox-server"]
 
@@ -196,10 +199,10 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
         with tarfile.open(fileobj=io.BytesIO(_archive_tree_bytes(tree_ref))) as tf:
             tf.extractall(export, filter="data")
         # 前置断言：构建现场残缺（如导出树缺基座包目录）会让 setuptools 静默产空包
-        for probe in ("pyproject.toml", "jiuwenswarm/start_services.py", "dataswarm/skills"):
-            if not (export / probe).exists():
+        for required in ("pyproject.toml", "jiuwenswarm/start_services.py", "dataswarm/skills"):
+            if not (export / required).exists():
                 top = sorted(p.name for p in export.iterdir())[:20]
-                raise OverlayError(f"构建现场残缺：导出树缺 {probe}（顶层: {top}）")
+                raise OverlayError(f"构建现场残缺：导出树缺 {required}（顶层: {top}）")
         # 诊断：pyproject 可解析性与遗留构建入口（UNKNOWN-0.0.0 空包的排查线索）
         with open(export / "pyproject.toml", "rb") as fh:
             py_meta = tomllib.load(fh)
@@ -220,7 +223,11 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
         shutil.copytree(schema_src, export / "dataswarm" / "resources" / "deploy-schema", dirs_exist_ok=True)
         py = export / "pyproject.toml"
         text = re.sub(
-            r'^version\s*=\s*"[^"]*"', f'version = "{version}"', py.read_text(encoding="utf-8"), count=1, flags=re.M
+            r'^version\s*=\s*"[^"]*"',
+            f'version = "{version}"',
+            py.read_text(encoding="utf-8"),
+            count=1,
+            flags=re.MULTILINE,
         )
         py.write_text(text, encoding="utf-8")
         whl_out = export / "whl-out"
@@ -234,10 +241,13 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
             [
                 env_py,
                 "-c",
-                "import sys, setuptools;"
-                "print('setuptools', setuptools.__version__, setuptools.__file__);"
-                "print('sys.path[:3]', sys.path[:3])",
+                (
+                    "import sys, setuptools;"
+                    "print('setuptools', setuptools.__version__, setuptools.__file__);"
+                    "print('sys.path[:3]', sys.path[:3])"
+                ),
             ],
+            check=False,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -252,6 +262,7 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
         print(f">>> python -m build --wheel --no-isolation  (cwd={export})")
         proc = subprocess.run(
             [env_py, "-m", "build", "--wheel", "--no-isolation", "--outdir", str(whl_out)],
+            check=False,
             cwd=export,
             capture_output=True,
             text=True,
@@ -312,8 +323,12 @@ def _verify_whl(whl_path: Path, export: Path | None = None) -> None:
                     f"jiuwenbox/src 存在: {(export / 'jiuwenbox/src').is_dir()}"
                 )
             raise OverlayError(f"自检失败，whl 缺失关键文件: {missing}\n  诊断: " + "\n  诊断: ".join(diag))
-        legacy = ("jiuwenswarm/resources/deploy-schema/", "jiuwenswarm/resources/ossie/",
-                  "jiuwenswarm/resources/metric_ontology/", "jiuwenswarm/cli/dwcli.py")
+        legacy = (
+            "jiuwenswarm/resources/deploy-schema/",
+            "jiuwenswarm/resources/ossie/",
+            "jiuwenswarm/resources/metric_ontology/",
+            "jiuwenswarm/cli/dwcli.py",
+        )
         if any(name.startswith(legacy) for name in names):
             raise OverlayError("自检失败: 产品资源或 dwcli 仍残留在基座包")
         if any("node_modules" in n for n in names):

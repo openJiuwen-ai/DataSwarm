@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="settings-api" content="__API_URL__">
+  <meta name="referrer" content="no-referrer">
   <title>知识图谱设置 · DataSwarm</title>
   <link rel="stylesheet" href="settings.css">
   <script src="settings.js" defer></script>
@@ -12,13 +14,8 @@
   <header><strong>DataSwarm</strong><span>知识服务</span></header>
   <h1>知识图谱设置</h1>
   <p>管理当前实例的 Neo4j 连接。更改会影响本实例的所有工作空间。</p>
-  <form id="access" autocomplete="off">
-    <h2>管理权限</h2>
-    <label for="token">图谱管理令牌</label>
-    <input id="token" type="password" autocomplete="off" required maxlength="4096" placeholder="粘贴本实例的管理令牌">
-    <p class="hint">本机令牌保存在数据目录的 <code>config/graph-settings.token</code>。若部署时指定了独立令牌，请向管理员获取。</p>
-    <button class="primary">读取配置</button>
-  </form>
+  <p class="hint" id="instance"></p>
+  <button id="retry" type="button" hidden>重试</button>
   <form id="settings" autocomplete="off" hidden>
     <div class="row">
       <h2>图投影</h2>

@@ -1,6 +1,6 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """Exercise the real V2 catalog, service HTTP boundary and versioned graph adapters."""
-import json
+
 import threading
 from pathlib import Path
 from zipfile import ZipFile
@@ -11,10 +11,9 @@ import pytest
 from dataswarm.knowledge.engine.common.settings_store import Conflict
 from dataswarm.knowledge.engine.semantic import graph_config, semantica
 from dataswarm.knowledge.service import __main__ as engine
-from dataswarm.knowledge.service.graph_settings import API, PAGE
+from dataswarm.knowledge.service.graph_settings import API, EMBED_API
 
-PACKAGE = "dataswarm.graph.settings"
-SOURCE = Path(__file__).resolve().parents[3] / "dataswarm/extension/graph_settings"
+EXTENSIONS = Path(__file__).resolve().parents[3] / "dataswarm/extension"
 
 
 @pytest.fixture
@@ -23,7 +22,6 @@ def isolated(tmp_path, monkeypatch):
     for key in ("GRAPH_ENABLED", "URI", "PASSWORD", "DATABASE", "USERNAME"):
         monkeypatch.delenv("SEMANTICA_" + key, raising=False)
     monkeypatch.delenv("DATASWARM_ENGINE_PUBLIC_URL", raising=False)
-    monkeypatch.delenv("DATASWARM_GRAPH_ADMIN_TOKEN", raising=False)
     return tmp_path
 
 
@@ -43,7 +41,8 @@ def service(isolated):
 
 
 @pytest.mark.asyncio
-async def test_graph_settings_zip_renders_authorized_route_in_real_application_slot(service, tmp_path, monkeypatch):
+@pytest.mark.parametrize("domain, api", [("graph", API), ("embedding", EMBED_API)])
+async def test_settings_zip_publishes_plugin_page_in_real_application_slot(domain, api, isolated, monkeypatch):
     from openjiuwen.core.events import ExtensionEventBus
     from openjiuwen.core.extension.registry import Registry
 
@@ -52,7 +51,10 @@ async def test_graph_settings_zip_renders_authorized_route_in_real_application_s
     from jiuwenswarm.extensions_v2.webui.runtime import WebUIRuntime
     from jiuwenswarm.extensions_v2.webui.transport import RenderTransport
 
-    monkeypatch.setenv("DATASWARM_ENGINE_URL", str(service.base_url))
+    tmp_path = isolated
+    package = f"dataswarm.{domain}.settings"
+    source = EXTENSIONS / f"{domain}_settings"
+    monkeypatch.setenv("DATASWARM_ENGINE_URL", "https://example.invalid/knowledge/")
     frames = []
 
     class Push:
@@ -67,66 +69,114 @@ async def test_graph_settings_zip_renders_authorized_route_in_real_application_s
     await registry.init(bus, host_event_types=runtime.register_event_types, host_handlers=runtime.register_handlers)
     archive = tmp_path / "settings.zip"
     with ZipFile(archive, "w") as zipped:
-        for path in SOURCE.iterdir():
-            if path.is_file():
-                zipped.write(path, path.name)
+        for path in (source / "entry.py", source / "manifest.json", *(source / "assets").iterdir()):
+            zipped.write(path, path.relative_to(source))
     await registry.open_install_dir(tmp_path / "plugins", report_path=tmp_path / "report.yaml", domain="agentserver")
     await registry.load_installed()
     try:
-        report, = await registry.install(archive)
+        (report,) = await registry.install(archive)
         assert report.status == "SUCCESS", report.error
         payload = catalog.current().settings_payload()
         assert not payload["errors"]
         menu, section, item = payload["items"]
-        assert section["location"]["menu"] == PACKAGE + "::" + menu["id"]
-        assert item["location"]["section"] == PACKAGE + "::" + section["id"]
-        target = RenderTarget("", "application.settings", PACKAGE, item["instance_key"], item["scope"])
-        result = await runtime.dispatch(UiActionInput("ui.ready", target), connection_id="browser")
-        assert result.accepted
-        frame, = frames
-        assert frame["metadata"] == {"ws_id": "browser"}
-        assert frame["payload"]["event_type"] == "webui.render", frame
-        assert str(service.base_url).rstrip("/") + PAGE in json.dumps(frame)
-        assert "password" not in json.dumps(frame)
-        page = service.get(PAGE)
-        assert page.status_code == 200 and "图谱管理令牌" in page.text
-        for asset in ("settings.css", "settings.js"):
-            assert service.get(PAGE + asset).status_code == 200
-        await registry.uninstall(PACKAGE)
+        assert section["location"]["menu"] == package + "::" + menu["id"]
+        assert item["location"]["section"] == package + "::" + section["id"]
+        target = RenderTarget("", "application.settings", package, item["instance_key"], item["scope"])
+
+        async def render(connection):
+            result = await runtime.dispatch(UiActionInput("ui.ready", target), connection_id=connection)
+            assert result.accepted
+            frame = frames.pop()
+            assert frame["metadata"] == {"ws_id": connection}
+            assert frame["payload"]["event_type"] == "webui.render"
+            node = frame["payload"]["root"]
+            assert node["component"] == "Button" and node["props"]["target"] == "_blank", node
+            href = node["props"]["href"]
+            assert href.startswith("/extension-assets/_agent/") and href.endswith("/index.html")
+            return href.split("/")[3:5]
+
+        route, resource = await render("browser")
+        for _ in range(33):
+            assert await render("browser") == [route, resource]
+        html, mime = await runtime.resources.read(resource, "index.html", route=route)
+        assert mime.startswith("text/html")
+        assert f'content="https://example.invalid/knowledge{api}"' in html.decode()
+        assert b'id="token"' not in html and b'id="retry"' in html
+        for name in ("settings.css", "settings.js"):
+            data, _ = await runtime.resources.read(resource, name, route=route)
+            assert name.encode() in html and data == (source / "assets" / name).read_bytes()
+        other_route, other_resource = await render("other")
+        assert other_resource != resource
+        with pytest.raises(FileNotFoundError):
+            await runtime.resources.read(resource, "index.html", route=other_route)
+        await runtime.drop_connection("browser")
+        with pytest.raises(FileNotFoundError):
+            await runtime.resources.read(resource, "index.html", route=route)
+        monkeypatch.setenv("DATASWARM_ENGINE_PUBLIC_URL", "https://other.invalid")
+        new_route, new_resource = await render("other")
+        updated, _ = await runtime.resources.read(new_resource, "index.html", route=new_route)
+        assert f'content="https://other.invalid{api}"' in updated.decode()
+        with pytest.raises(FileNotFoundError):
+            await runtime.resources.read(other_resource, "index.html", route=other_route)
+        await registry.uninstall(package)
         assert not catalog.current().settings_payload()["items"]
+        with pytest.raises(FileNotFoundError):
+            await runtime.resources.read(new_resource, "index.html", route=new_route)
     finally:
         await registry.begin_shutdown()
         await registry.close()
-
-
-def authorize(client, root):
-    assert client.get(PAGE).status_code == 200
-    secret = (root / "config/graph-settings.token").read_text(encoding="utf8")
-    client.headers["Authorization"] = "Bearer " + secret
-    return secret
+        await runtime.resources.shutdown()
 
 
 def draft(**updates):
-    return {"enabled": True, "username": "graph", "uri": "bolt://localhost:7687",
-            "database": "neo4j", "password": "test-password", "revision": 0, **updates}
+    return {
+        "enabled": True,
+        "username": "graph",
+        "uri": "bolt://localhost:7687",
+        "database": "neo4j",
+        "password": "test-password",
+        "revision": 0,
+        **updates,
+    }
 
 
-def test_rejects_cross_origin_and_missing_admin_token(service, isolated):
-    for method, path in [("GET", API), ("POST", API), ("POST", API + "/test")]:
-        assert service.request(method, path).status_code == 403
-    token = authorize(service, isolated)
-    assert token not in service.get(PAGE).text
-    assert service.get(API).status_code == 200
-    for method in ("OPTIONS", "POST", "GET"):
-        res = service.request(method, API, headers={"Origin": "https://other.example"})
-        assert res.status_code == 403 and "access-control-allow-origin" not in res.headers
-    assert service.get(API, headers={"Host": "other.example"}).status_code == 403
-    assert service.get(API, headers={"Authorization": "Bearer invalid"}).status_code == 403
-    assert service.get(PAGE + "graph.json").status_code == 404
+@pytest.mark.parametrize("api, page", [(API, "/settings/knowledge-graph/"), (EMBED_API, "/settings/embedding/")])
+def test_settings_json_only_sandbox_cors_and_host_checks(service, isolated, api, page):
+    for asset in ("", "index.html", "settings.js", "settings.css"):
+        assert service.get(page + asset).status_code == 404
+    service.headers["Origin"] = "null"
+    res = service.get(api)
+    assert res.status_code == 200 and res.json()["revision"] == 0
+    assert res.headers["access-control-allow-origin"] == "null"
+    assert "access-control-allow-credentials" not in res.headers
+    assert res.headers["cache-control"] == "no-store" and res.headers["vary"] == "Origin"
+    assert not list((isolated / "config").glob("*-settings.token"))
+    headers = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "Content-Type"}
+    for path in (api, api + "/test"):
+        res = service.options(path, headers=headers)
+        assert res.status_code == 204 and res.headers["access-control-allow-origin"] == "null"
+        assert res.headers["access-control-allow-headers"] == "Content-Type"
+        for invalid in (
+            {"Access-Control-Request-Headers": "Content-Type, X-Other"},
+            {"Access-Control-Request-Method": "DELETE"},
+            {"Origin": "https://other.example"},
+            {"Host": "other.example"},
+        ):
+            assert service.options(path, headers={**headers, **invalid}).status_code == 403
+        for invalid in ({"Origin": "https://other.example"}, {"Host": "other.example"}):
+            res = service.post(path, headers=invalid, json={})
+            assert res.status_code == 403 and "access-control-allow-origin" not in res.headers
+        assert service.post(path, content="{}").status_code == 415
+        assert service.post(path, json={"value": "x" * 16384}).status_code == 413
+        res = service.post(path, json={"revision": 99, "enabled": False})
+        assert res.status_code == 409 and res.headers["access-control-allow-origin"] == "null"
+    assert service.get(api + "/test").status_code == 405
+    assert service.options(api + "/test", headers={"Access-Control-Request-Method": "GET"}).status_code == 403
+    assert service.post(api, json={"enabled": False, "revision": 0}).json()["revision"] == 1
 
 
 def test_draft_validation_atomic_save_and_no_password_echo(service, isolated, monkeypatch):
-    authorize(service, isolated)
+    service.headers["Origin"] = "null"
     calls = []
     monkeypatch.setattr(graph_config, "_probe", calls.append)
     before = service.get(API).json()
@@ -144,9 +194,17 @@ def test_draft_validation_atomic_save_and_no_password_echo(service, isolated, mo
     document = (isolated / "config/graph.json").read_text(encoding="utf-8")
     assert "test-password" not in document and "encrypted_password" in document
     assert (isolated / "config/graph.key").exists()
-    for changes in [{"uri": "bolt://different:7687"}, {"username": "other"}, {"database": "other"},
-                    {"uri": "bolt://u:p@localhost"}, {"uri": "file:///bad"}, {"password": ""},
-                    {"enabled": "false"}, {"revision": True}, {"extra": 1}]:
+    for changes in [
+        {"uri": "bolt://different:7687"},
+        {"username": "other"},
+        {"database": "other"},
+        {"uri": "bolt://u:p@localhost"},
+        {"uri": "file:///bad"},
+        {"password": ""},
+        {"enabled": "false"},
+        {"revision": True},
+        {"extra": 1},
+    ]:
         res = service.post(API + "/test", json={"enabled": True, "revision": 2, **changes})
         assert res.status_code in {400, 409} and "test-password" not in res.text
     assert len(calls) == 3
@@ -161,7 +219,7 @@ def test_failed_probe_does_not_change_current_graph(service, isolated, monkeypat
     def fail(*args, **kwargs):
         raise RuntimeError("test-password")
 
-    authorize(service, isolated)
+    service.headers["Origin"] = "null"
     monkeypatch.setattr(neo4j.GraphDatabase, "driver", fail)
     for path in (API, API + "/test"):
         res = service.post(path, json=draft())
@@ -172,8 +230,13 @@ def test_failed_probe_does_not_change_current_graph(service, isolated, monkeypat
 def test_legacy_import_and_glossary_refresh(isolated, monkeypatch):
     from dataswarm.knowledge.engine.glossary import sync
 
-    for key, value in {"GRAPH_ENABLED": "yes", "URI": "bolt://localhost", "USERNAME": "user",
-                       "PASSWORD": "old", "DATABASE": "graph"}.items():
+    for key, value in {
+        "GRAPH_ENABLED": "yes",
+        "URI": "bolt://localhost",
+        "USERNAME": "user",
+        "PASSWORD": "old",
+        "DATABASE": "graph",
+    }.items():
         monkeypatch.setenv("SEMANTICA_" + key, value)
     graph_config.migrate()
     monkeypatch.setenv("SEMANTICA_PASSWORD", "ignored")
@@ -209,7 +272,7 @@ def test_read_only_probe_and_save_failure_keep_last_working_config(service, isol
 
     import neo4j
 
-    authorize(service, isolated)
+    service.headers["Origin"] = "null"
     driver = MagicMock()
     session = driver.__enter__.return_value.session
     factory = MagicMock(return_value=driver)
@@ -227,20 +290,32 @@ def test_read_only_probe_and_save_failure_keep_last_working_config(service, isol
         graph_config.apply({"revision": 1, "enabled": True, "clear_password": True}, test_only=False)
 
 
-def test_admin_auth_and_public_url_are_separate_from_graph_secrets(service, monkeypatch, isolated):
-    from dataswarm.extension.graph_settings.entry import _settings_url
+def test_settings_address_precedence_and_public_host(service, monkeypatch):
+    from dataswarm.extension.graph_settings.entry import _api_url
 
-    monkeypatch.setenv("DATASWARM_GRAPH_ADMIN_TOKEN", "private-admin")
+    monkeypatch.delenv("DATASWARM_ENGINE_URL", raising=False)
+    monkeypatch.delenv("DATASWARM_ENGINE_PORT", raising=False)
+    assert _api_url() == "http://127.0.0.1:30003" + API
+    monkeypatch.setenv("DATASWARM_ENGINE_PORT", "35000")
+    assert _api_url() == "http://127.0.0.1:35000" + API
+    monkeypatch.setenv("DATASWARM_ENGINE_URL", "http://localhost:4567")
+    assert _api_url() == "http://localhost:4567" + API
     monkeypatch.setenv("DATASWARM_ENGINE_PUBLIC_URL", "https://data.example.test/tools")
-    assert _settings_url() == "https://data.example.test/tools" + PAGE
-    headers = {"Host": "data.example.test", "Origin": "https://data.example.test",
-               "Authorization": "Bearer private-admin"}
-    res = service.get(API, headers=headers)
-    assert res.status_code == 200 and "private-admin" not in res.text
-    assert not (isolated / "config/graph-settings.token").exists()
-    monkeypatch.setenv("DATASWARM_ENGINE_PUBLIC_URL", "http://user:password@other.test")
-    with pytest.raises(ValueError):
-        _settings_url()
+    assert _api_url() == "https://data.example.test/tools" + API
+    for origin in ("null", "https://data.example.test"):
+        assert service.get(API, headers={"Host": "data.example.test", "Origin": origin}).status_code == 200
+    for invalid in (
+        "https://user:password@other.test",
+        "http://other.test",
+        "https://host:65536",
+        "https://host?q=1",
+        "https://host#x",
+        "https://host/foo\\bar",
+        "https://host/\n",
+    ):
+        monkeypatch.setenv("DATASWARM_ENGINE_PUBLIC_URL", invalid)
+        with pytest.raises(ValueError):
+            _api_url()
 
 
 def test_failed_decryption_does_not_reactivate_legacy_credentials(isolated, monkeypatch):

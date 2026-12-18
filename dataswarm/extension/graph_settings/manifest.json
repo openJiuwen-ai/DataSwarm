@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "package": {
     "id": "dataswarm.graph.settings",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "domain": "agentserver",
     "displayName": "DataSwarm 知识图谱设置",
     "description": "在设置中管理知识服务的 Neo4j 连接与图投影。"

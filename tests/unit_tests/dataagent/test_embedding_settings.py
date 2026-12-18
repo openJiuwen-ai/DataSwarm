@@ -1,5 +1,6 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """Knowledge-service embedding admin routes with a deterministic local provider."""
+
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from dataswarm.knowledge.engine.metrics import embedding
-from dataswarm.knowledge.service.graph_settings import API, EMBED_API, EMBED_PAGE
+from dataswarm.knowledge.service.graph_settings import EMBED_API
 from tests.unit_tests.dataagent.test_graph_settings import isolated, service  # noqa: F401
 
 
@@ -42,23 +43,23 @@ def provider():
         thread.join(timeout=5)
 
 
-def test_embedding_page_and_probe(service, provider, isolated, monkeypatch):  # noqa: F811
+def test_embedding_api_and_probe(service, provider, isolated, monkeypatch):  # noqa: F811
     base, calls = provider
-    monkeypatch.delenv("DATASWARM_EMBEDDING_ADMIN_TOKEN", raising=False)
-    assert "向量模型设置" in service.get(EMBED_PAGE).text
-    assert service.get(EMBED_PAGE + "settings.js").status_code == 200
-    assert service.get(EMBED_API).status_code == 403
-    token = (isolated / "config/embedding-settings.token").read_text(encoding="utf8")
-    service.headers["Authorization"] = "Bearer " + token
-    assert service.get(API).status_code == 403
+    service.headers["Origin"] = "null"
     assert service.get(EMBED_API, headers={"Origin": "https://unrelated.invalid"}).status_code == 403
     before = service.get(EMBED_API).json()
-    params = {"enabled": True, "base_url": base + "/embeddings", "model": "sample",
-              "api_key": "private-secret", "revision": 0}
+    params = {
+        "enabled": True,
+        "base_url": base + "/embeddings",
+        "model": "sample",
+        "api_key": "private-secret",
+        "revision": 0,
+    }
     assert service.post(EMBED_API + "/test", json=params).json() == {"ok": True, "dims": 3, "model": "sample"}
     assert service.get(EMBED_API).json() == before
-    assert calls == [("/v1/embeddings", "Bearer private-secret",
-                      {"input": ["ping"], "model": "sample", "encoding_format": "float"})]
+    assert calls == [
+        ("/v1/embeddings", "Bearer private-secret", {"input": ["ping"], "model": "sample", "encoding_format": "float"})
+    ]
     for invalid in ["empty", "error"]:
         result = service.post(EMBED_API, json={**params, "model": invalid})
         assert result.status_code == 422 and "private-secret" not in result.text
@@ -70,15 +71,19 @@ def test_embedding_page_and_probe(service, provider, isolated, monkeypatch):  # 
     assert service.post(EMBED_API, json=params).status_code == 409
     monkeypatch.setenv("EMBED_MODEL", "old-model")
     assert embedding.embed_settings()["model"] == "sample"
-    assert service.post(EMBED_API + "/test", json={"revision": 1, "enabled": True,
-                                                 "base_url": "https://different.invalid"}).status_code == 400
+    assert (
+        service.post(
+            EMBED_API + "/test", json={"revision": 1, "enabled": True, "base_url": "https://different.invalid"}
+        ).status_code
+        == 400
+    )
     assert service.post(EMBED_API, json={"revision": 1, "enabled": False, "clear_api_key": True}).status_code == 200
     assert embedding.embed_settings() == {"api_key": "", "base_url": "", "model": ""}
     assert not service.get(EMBED_API).json()["api_key_set"]
 
 
 @pytest.mark.asyncio
-async def test_embedding_plugin_declaration_and_application_render(monkeypatch):
+async def test_embedding_plugin_declaration_and_missing_connection(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -94,11 +99,12 @@ async def test_embedding_plugin_declaration_and_application_render(monkeypatch):
     target = RenderTarget("", item.slot, entry.PACKAGE, item.settings["instance_key"], "application", "browser")
     ops = SimpleNamespace(ui=SimpleNamespace(render=AsyncMock()))
     monkeypatch.setenv("DATASWARM_ENGINE_PUBLIC_URL", "https://example.invalid/knowledge")
+    assert entry._api_url() == "https://example.invalid/knowledge" + EMBED_API
     event = SimpleNamespace(event_input=UiActionInput("ui.ready", target))
     await entry.create_extension().ready(event, ops, AsyncMock(return_value=SimpleNamespace(accepted=True)))
     request = ops.ui.render.await_args.args[0]
     assert validate_request(request).ok
-    assert request.root.props["href"] == "https://example.invalid/knowledge/settings/embedding/"
+    assert request.root.component == "Text" and "href" not in request.root.props
 
 
 def test_embedding_cache_tracks_endpoint_not_credential(isolated, monkeypatch):  # noqa: F811
@@ -107,9 +113,18 @@ def test_embedding_cache_tracks_endpoint_not_credential(isolated, monkeypatch): 
     from dataswarm.knowledge.engine.metrics import embedding_config
 
     monkeypatch.setattr(embedding_config, "_probe", AsyncMock(return_value=3))
+
     def save(url, revision):
-        embedding_config.apply({"revision": revision, "base_url": url, "model": "same",
-                                "api_key": "new-key-" + str(revision), "enabled": True}, test_only=False)
+        embedding_config.apply(
+            {
+                "revision": revision,
+                "base_url": url,
+                "model": "same",
+                "api_key": "new-key-" + str(revision),
+                "enabled": True,
+            },
+            test_only=False,
+        )
         return embedding._cache_model()
 
     first = save("https://one.invalid/v1", 0)
