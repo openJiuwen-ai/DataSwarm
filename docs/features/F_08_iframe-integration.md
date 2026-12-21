@@ -1,4 +1,9 @@
-# iframe 集成层
+# iframe 集成层（历史，已由标准 extension V2 方案取代）
+
+> 旧 `iframe-integration/`（插件 sidecar、`ds-dist` 拷贝、宿主注入脚本）已删除；
+> 当前实现见 [F_15](F_15_iframe-pages-extension.md) 与
+> `dataswarm/extension/iframe_pages/`、`dataswarm/knowledge/service/frontend_pages.py`。
+> 下文仅保留历史决策记录。
 
 ## 元信息
 

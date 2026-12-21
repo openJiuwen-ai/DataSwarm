@@ -1,0 +1,63 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body {
+  font: 400 var(--font-size-base)/1.55 var(--font-body);
+  letter-spacing: -0.02em;
+  background: var(--color-surface-page);
+  color: var(--color-text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+a { color: var(--color-action-primary); text-decoration: none; }
+button, input, textarea, select { font: inherit; color: inherit; }
+.fixed.inset-0 { margin: 0 !important; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-border-default); border-radius: 4px; }
+@keyframes rise { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.animate-rise { animation: rise 180ms ease-out; }
+
+/* 知识派生全局公告框（绑定/换库触发后台任务，跨页展示进度） */
+.kd-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-panel);
+  font-size: 12px;
+  color: var(--color-text);
+}
+.kd-banner[data-status='running'] { border-color: var(--color-primary-border, var(--color-border)); }
+.kd-banner[data-status='complete'] { border-color: var(--color-feedback-success); }
+.kd-banner[data-status='failed'],
+.kd-banner[data-status='timeout'] { border-color: var(--color-feedback-danger); }
+.kd-banner[data-status='cancelled'] { border-color: var(--color-feedback-warning, var(--color-border)); }
+.kd-banner-text { flex: 1; min-width: 0; line-height: 1.5; }
+.kd-banner-link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--color-text-link);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+.kd-banner-link:disabled { color: var(--color-text-muted); cursor: default; text-decoration: none; }
+.kd-banner-close {
+  border: none;
+  background: none;
+  padding: 2px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  border-radius: 4px;
+  display: inline-flex;
+}
+.kd-banner-close:hover { color: var(--color-text); background: var(--color-hover, rgba(127, 127, 127, 0.12)); }

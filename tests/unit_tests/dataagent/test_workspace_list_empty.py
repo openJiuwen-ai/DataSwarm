@@ -79,6 +79,78 @@ def test_workspace_lists_only_its_owned_sources(isolated_workspace_env, monkeypa
     assert by_id["ws-a"]["business"] is None
 
 
+def test_list_workspaces_uses_resolved_contexts_for_sources_once(isolated_workspace_env, monkeypatch):
+    """一次空间列表只解析一次登记表，汇总各空间源时不重新 resolve 全部空间。"""
+    from dataswarm.knowledge.engine.datasource import store as source_store
+
+    monkeypatch.setattr(source_store, "_initialized_refs", set())
+    for index in range(6):
+        workspace_id = f"ws-{index}"
+        workspace_store.create_workspace(f"空间{index}", workspace_id=workspace_id)
+        source_store.insert_source(
+            f"src-{index}", "mysql", f"源{index}", {},
+            f"mysql://db:3306/db{index}", workspace_id=workspace_id,
+        )
+
+    calls = 0
+    original = wc._workspace_records
+
+    def counted_records():
+        nonlocal calls
+        calls += 1
+        return original()
+
+    monkeypatch.setattr(wc, "_workspace_records", counted_records)
+    monkeypatch.setattr(
+        source_store,
+        "list_sources",
+        lambda *_args, **_kwargs: pytest.fail("workspace list must not resolve per workspace"),
+    )
+
+    workspaces = service.list_workspaces()["workspaces"]
+
+    assert calls == 1
+    assert {ws["workspace_id"]: [s["source_id"] for s in ws["sources"]] for ws in workspaces} == {
+        f"ws-{index}": [f"src-{index}"] for index in range(6)
+    }
+
+
+def test_list_business_sources_uses_resolved_contexts(isolated_workspace_env, monkeypatch):
+    """业务源全量汇总同样复用一次工作空间解析结果。"""
+    from dataswarm.knowledge.engine.datasource import store as source_store
+
+    monkeypatch.setattr(source_store, "_initialized_refs", set())
+    for index in range(3):
+        workspace_id = f"ws-{index}"
+        workspace_store.create_workspace(f"空间{index}", workspace_id=workspace_id)
+        source_store.insert_source(
+            f"src-{index}", "mysql", f"源{index}", {},
+            f"mysql://db:3306/db{index}", workspace_id=workspace_id,
+        )
+
+    calls = 0
+    original = wc._workspace_records
+
+    def counted_records():
+        nonlocal calls
+        calls += 1
+        return original()
+
+    monkeypatch.setattr(wc, "_workspace_records", counted_records)
+    monkeypatch.setattr(
+        source_store,
+        "list_sources",
+        lambda *_args, **_kwargs: pytest.fail("business sources list must not resolve per workspace"),
+    )
+
+    rows = service._registered_sources()
+
+    assert calls == 1
+    assert sorted(source["source_id"] for source in rows) == [
+        "src-0", "src-1", "src-2"
+    ]
+
+
 def test_workspace_rejects_default_business_source(isolated_workspace_env):
     with pytest.raises(ValueError, match="default business source"):
         service.create_workspace({"name": "legacy", "business_db_ref": "sqlite:///biz.db"})

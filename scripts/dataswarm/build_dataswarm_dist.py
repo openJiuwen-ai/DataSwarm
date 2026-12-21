@@ -24,6 +24,8 @@ Release 页面其余资产（source code zip/tar.gz 等）由 GitCode 打 tag �
   CRLF 转换都不会引入假差异（与 verify patch 门禁同一哲学）
 - 前端 dist 是构建产物不在 git 树里，构建机上 npm ci + npm run build 后注入
   导出树（setuptools package-data 收集；node_modules 被 exclude-package-data 排除）
+- DuckDB excel 扩展按 pyproject 精确锁定的 duckdb 版本与平台从 extensions.duckdb.org
+  下载，注入导出树 dataswarm/resources/duckdb-extensions/ 后打进 whl
 - --version 同步改写导出树 pyproject 的 version，whl 文件名随之（不脱节）
 
 用法:
@@ -36,6 +38,7 @@ Release 页面其余资产（source code zip/tar.gz 等）由 GitCode 打 tag �
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -48,6 +51,7 @@ import tarfile
 import tempfile
 import time
 import tomllib
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -55,7 +59,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _dataswarm_lib import REPO_ROOT, OverlayError, git
 
 OUT_DIR = REPO_ROOT / "dist" / "dataswarm-release"
-DIST_IN_PKG = "jiuwenswarm/channels/web/frontend/dist"  # 包内路径：组合态布局，与构建机无关
+DIST_IN_PKG = "jiuwenswarm/channels/web/frontend/dist"  # 宿主 UPP 前端产物包内路径
+PRODUCT_DIST_IN_PKG = "dataswarm/frontend/dist"  # 产品业务 SPA（iframe 6 页）产物包内路径
+
+# DuckDB excel 扩展：与 pyproject 精确锁定的 duckdb 版本一致，按平台随 whl 分发
+DUCKDB_EXTENSION_VERSION_DIR = "dataswarm/resources/duckdb-extensions"
+DUCKDB_EXTENSION_URL = "https://extensions.duckdb.org/{version}/{platform}/excel.duckdb_extension.gz"
+DUCKDB_EXTENSION_PLATFORMS = (
+    "windows_amd64",
+    "windows_arm64",
+    "linux_amd64",
+    "linux_arm64",
+    "osx_amd64",
+    "osx_arm64",
+)
+_DUCKDB_PIN_RE = re.compile(r"^duckdb==([0-9][0-9A-Za-z.+\-]*)$")
 
 # 导出树裁剪：纯开发态内容不进构建现场（whl 内容另由 setuptools packages.find 决定）
 EXCLUDES = [
@@ -73,7 +91,8 @@ WHL_MUST_EXIST = [
     "dataswarm/skills/dw-analysis/SKILL.md",
     "dataswarm/skills/_dw_common/scripts/dw_paths.py",
     "dataswarm/skills/data-insight/scripts/analyzer.py",
-    "jiuwenswarm/channels/web/frontend/dist/index.html",  # 前端 dist
+    "jiuwenswarm/channels/web/frontend/dist/index.html",  # 宿主前端 dist
+    "dataswarm/frontend/dist/index.html",  # 产品业务 SPA dist（iframe 页面）
     "jiuwenswarm/start_services.py",  # 服务编排（dataswarm-start）
     "jiuwenswarm/init_workspace.py",  # 运行时初始化（dataswarm-init）
     # 系统表 DDL（ensure 包内兜底；与 resolve_schema_dir 的 sentinel 同文件）
@@ -93,6 +112,7 @@ WHL_MUST_EXIST = [
     "dataswarm/extension/graph_settings/assets/index.html",
     "dataswarm/extension/graph_settings/assets/settings.css",
     "dataswarm/extension/graph_settings/assets/settings.js",
+    "dataswarm/extension/iframe_pages/manifest.json",
 ]
 WHL_MUST_ENTRY_POINTS = ["dataswarm-start", "dataswarm-init", "jiuwenbox", "jiuwenbox-server"]
 
@@ -101,6 +121,49 @@ def _pyproject_version() -> str:
     """主仓 pyproject.toml 的 version（原样路径，主仓即权威）。"""
     with open(REPO_ROOT / "pyproject.toml", "rb") as fh:
         return tomllib.load(fh)["project"]["version"]
+
+
+def _pinned_duckdb_version(pyproject_path: Path) -> str:
+    """读取精确锁定的 duckdb 版本；内置 excel 扩展必须与之匹配。"""
+    with open(pyproject_path, "rb") as fh:
+        deps = tomllib.load(fh)["project"]["dependencies"]
+    duckdb_deps = [str(dep).strip() for dep in deps if re.match(r"^duckdb(?:\b|\[)", str(dep).strip())]
+    if len(duckdb_deps) != 1:
+        raise OverlayError(f"pyproject.toml 需唯一声明 duckdb 精确版本，实际: {duckdb_deps}")
+    match = _DUCKDB_PIN_RE.match(duckdb_deps[0])
+    if not match:
+        raise OverlayError(
+            "发布包内置 DuckDB excel 扩展要求精确锁定 duckdb 版本（duckdb==x.y.z），"
+            f"当前: {duckdb_deps[0]}"
+        )
+    return match.group(1)
+
+
+def _inject_duckdb_excel_extensions(export: Path, version: str) -> dict[str, int]:
+    """下载并注入各平台匹配的 DuckDB excel 扩展（随 whl 分发，离线可用）。"""
+    version_dir = f"v{version}"
+    dest_root = export / DUCKDB_EXTENSION_VERSION_DIR / version_dir
+    sizes: dict[str, int] = {}
+    for platform_name in DUCKDB_EXTENSION_PLATFORMS:
+        url = DUCKDB_EXTENSION_URL.format(version=version_dir, platform=platform_name)
+        request = urllib.request.Request(url, headers={"User-Agent": "dataswarm-build"})
+        try:
+            with urllib.request.urlopen(request, timeout=180) as response:
+                compressed = response.read()
+        except Exception as exc:  # 构建必须明确失败而不是产出缺扩展的 whl
+            raise OverlayError(f"下载 DuckDB excel 扩展失败 {url}: {exc}") from exc
+        try:
+            payload = gzip.decompress(compressed)
+        except OSError as exc:
+            raise OverlayError(f"DuckDB excel 扩展解压失败 {url}: {exc}") from exc
+        if len(payload) < 1_000_000:
+            raise OverlayError(f"DuckDB excel 扩展产物异常（{len(payload)} bytes）: {url}")
+        dest = dest_root / platform_name / "excel.duckdb_extension"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(payload)
+        sizes[platform_name] = len(payload)
+        print(f"    DuckDB excel 扩展 {platform_name}: {len(payload):,} bytes")
+    return sizes
 
 
 def _baseline_ref() -> str | None:
@@ -184,7 +247,7 @@ def _frontend_dist(frontend_dir: Path, skip_build: bool) -> Path:
     return dist
 
 
-def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Path:
+def _build_whl(tree_ref: str, version: str, dist_dir: Path, product_dist_dir: Path, out_dir: Path) -> Path:
     """构建 Python 包 whl（基座仓 Release 同款资产；pip/uv 安装后 dataswarm-init -> dataswarm-start）。
 
     构建路径对齐基座仓 scripts/build.sh：pip 装 build/wheel 后
@@ -214,6 +277,8 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
         )
         dist_in = export / DIST_IN_PKG
         shutil.copytree(dist_dir, dist_in, dirs_exist_ok=True)
+        product_dist_in = export / PRODUCT_DIST_IN_PKG
+        shutil.copytree(product_dist_dir, product_dist_in, dirs_exist_ok=True)
         # 系统表 DDL 注入包内（同前端 dist：仓根资产构建时注入，不进 git 树）。源取
         # 导出树自身（组合树含全部 DDL，dev/镜像两布局一致）；whl 目标机由
         # ensure.resolve_schema_dir 的包内 resources/deploy-schema 兜底命中
@@ -221,6 +286,10 @@ def _build_whl(tree_ref: str, version: str, dist_dir: Path, out_dir: Path) -> Pa
         if not (schema_src / "ddl").is_dir():
             raise OverlayError(f"导出树缺系统 schema 真相源: {schema_src}")
         shutil.copytree(schema_src, export / "dataswarm" / "resources" / "deploy-schema", dirs_exist_ok=True)
+        # 内置 DuckDB excel 扩展：版本与 pyproject 精确锁定的 duckdb 一致，运行时优先加载
+        duckdb_version = _pinned_duckdb_version(export / "pyproject.toml")
+        print(f"    下载 DuckDB excel 扩展（duckdb {duckdb_version}，{len(DUCKDB_EXTENSION_PLATFORMS)} 个平台）...")
+        _inject_duckdb_excel_extensions(export, duckdb_version)
         py = export / "pyproject.toml"
         text = re.sub(
             r'^version\s*=\s*"[^"]*"',
@@ -323,6 +392,16 @@ def _verify_whl(whl_path: Path, export: Path | None = None) -> None:
                     f"jiuwenbox/src 存在: {(export / 'jiuwenbox/src').is_dir()}"
                 )
             raise OverlayError(f"自检失败，whl 缺失关键文件: {missing}\n  诊断: " + "\n  诊断: ".join(diag))
+        if export is not None:
+            duckdb_version = _pinned_duckdb_version(export / "pyproject.toml")
+            missing_ext = [
+                f"{DUCKDB_EXTENSION_VERSION_DIR}/v{duckdb_version}/{platform_name}/excel.duckdb_extension"
+                for platform_name in DUCKDB_EXTENSION_PLATFORMS
+                if f"{DUCKDB_EXTENSION_VERSION_DIR}/v{duckdb_version}/{platform_name}/excel.duckdb_extension"
+                not in names
+            ]
+            if missing_ext:
+                raise OverlayError(f"自检失败，whl 缺失内置 DuckDB excel 扩展: {missing_ext}")
         legacy = (
             "jiuwenswarm/resources/deploy-schema/",
             "jiuwenswarm/resources/ossie/",
@@ -373,13 +452,17 @@ def main() -> int:
     tree_ref = _source_tree_ref(layout)
     frontend_dir, _export_root = _frontend_dir(layout, tree_ref)
     dist_dir = _frontend_dist(frontend_dir, args.skip_frontend_build)
-    return _package(tree_ref, version, dist_dir, layout, head, baseline_ref)
+    product_dist_dir = _frontend_dist(REPO_ROOT / "dataswarm" / "frontend", args.skip_frontend_build)
+    return _package(tree_ref, version, dist_dir, product_dist_dir, layout, head, baseline_ref)
 
 
-def _package(tree_ref: str, version: str, dist_dir: Path, layout: str, head: str, baseline_ref: str | None) -> int:
+def _package(tree_ref: str, version: str, dist_dir: Path, product_dist_dir: Path, layout: str, head: str,
+             baseline_ref: str | None) -> int:
     stats = {
-        "frontend_files": sum(1 for p in dist_dir.rglob("*") if p.is_file()),
-        "frontend_bytes": sum(p.stat().st_size for p in dist_dir.rglob("*") if p.is_file()),
+        "host_frontend_files": sum(1 for p in dist_dir.rglob("*") if p.is_file()),
+        "host_frontend_bytes": sum(p.stat().st_size for p in dist_dir.rglob("*") if p.is_file()),
+        "product_frontend_files": sum(1 for p in product_dist_dir.rglob("*") if p.is_file()),
+        "product_frontend_bytes": sum(p.stat().st_size for p in product_dist_dir.rglob("*") if p.is_file()),
     }
     meta = {
         "product": "DataSwarm",
@@ -393,7 +476,7 @@ def _package(tree_ref: str, version: str, dist_dir: Path, layout: str, head: str
 
     print("[2/5] 构建 whl（导出树 + 前端 dist 注入 + python -m build + 自检）...")
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    whl_p = _build_whl(tree_ref, version, dist_dir, OUT_DIR)
+    whl_p = _build_whl(tree_ref, version, dist_dir, product_dist_dir, OUT_DIR)
 
     (OUT_DIR / f"dataswarm-{version}-release-manifest.json").write_text(
         json.dumps({**meta, "frontend": stats}, ensure_ascii=False, indent=2), encoding="utf-8"

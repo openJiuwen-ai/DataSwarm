@@ -6,8 +6,8 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/{workspace,datasource}`、`semantic/{source_changes,impact,associations,side_effects}.py`、`jobs.py` |
-| 最近一次修订日期 | 2026-12-18 |
-| 关联 feature | [F_03](../features/F_03_standalone-dwcli.md)、[F_10](../features/F_10_analysis-worker-extension.md)、[F_11](../features/F_11_analysis-host-dialogue.md)、[F_12](../features/F_12_graph-settings-extension.md)、[F_13](../features/F_13_backend-system-extensions.md)、[F_14](../features/F_14_settings-plugin-pages.md) |
+| 最近一次修订日期 | 2026-12-20 |
+| 关联 feature | [F_03](../features/F_03_standalone-dwcli.md)、[F_10](../features/F_10_analysis-worker-extension.md)、[F_11](../features/F_11_analysis-host-dialogue.md)、[F_12](../features/F_12_graph-settings-extension.md)、[F_13](../features/F_13_backend-system-extensions.md)、[F_14](../features/F_14_settings-plugin-pages.md)、[F_15](../features/F_15_iframe-pages-extension.md) |
 
 ## 范围 / 边界
 
@@ -22,6 +22,10 @@
 向量模型和知识图谱插件在应用设置中发布各自的页面资源。浏览器打开页面后直接读取知识服务的配置，测试和保存不经过宿主代理。知识服务不再提供两个设置页面。插件从部署配置注入 API 地址，远端使用浏览器可达的 HTTPS 公共地址。页面升级随插件 ZIP 交付。
 
 管理接口先于工作空间分发处理，保留 Host、本机回环或配置的 HTTPS 公共地址校验。仅这两组接口单独兼容宿主沙箱的 Origin 为 null，JSON POST 预检只允许 Content-Type。当前无管理令牌和用户身份校验，其他沙箱也可产生 null 来源。只在受控环境开放，能访问接口的客户端可能修改实例级配置。内部分析接口的认证保持独立。
+
+### 业务 iframe 页面托管
+
+6 个业务 SPA 页面（数据资产、数据接入、指标语义、业务术语、业务知识、本体工作台）的前端源码位于 `dataswarm/frontend/`，并与知识引擎服务同源托管：知识服务提供 `GET /embed` 与 `/data-management`、`/data-source`、`/dataagent/*` 等 SPA 路由（返回产品前端 `index.html`）和发布产物静态资产（`/assets/*` 等）；dist 目录可用 `DATASWARM_FRONTEND_DIST` 指定，默认读取包内 `dataswarm/frontend/dist`。页面与 `/api/dataagent/*` 同源，不需要跨域；与宿主 `app_web` 不同 origin，满足宿主 `Iframe` 来源隔离。系统插件 `dataswarm.iframe.pages` 只贡献菜单、`Iframe` URL 和工作空间切换，不携带前端构建产物、不启动独立服务。DataSwarm 宿主使用已有的工作空间 store，通过知识服务 `GET /api/dataagent/workspaces` 列出、`POST /api/dataagent/workspaces` 新建工作空间。宿主跨源访问需允许宿主来源，非默认部署的 `VITE_DATASWARM_ENGINE_URL` 应指向同一知识服务。iframe URL 使用浏览器可达的 `DATASWARM_ENGINE_PUBLIC_URL`（未设置时回落 `DATASWARM_ENGINE_URL`），默认 `http://127.0.0.1:30003`。见 [F15](../features/F_15_iframe-pages-extension.md)。
 
 ### 向量模型管理接口
 
@@ -69,7 +73,7 @@
 
 ## 接口契约
 
-- 请求入口通过 `workspace_context.set_current` 解析并校验工作空间一次；作用域内的 `current_workspace` 及同空间 `metadata_db_ref` 复用该结果，不在每次元库访问时重读登记表或校验所有空间。嵌套作用域退出后恢复外层结果，下一个作用域重新解析；显式 `resolve`、空间列表与配置写入后的读取仍即时校验。未知空间、重复元库和跨空间引用仍拒绝，源代际及快照有效性检查不缓存。
+- 请求入口通过 `workspace_context.set_current` 解析并校验工作空间一次；作用域内的 `current_workspace` 及同空间 `metadata_db_ref` 复用该结果，不在每次元库访问时重读登记表或校验所有空间。嵌套作用域退出后恢复外层结果，下一个作用域重新解析；显式 `resolve`、空间列表与配置写入后的读取仍即时校验。未知空间、重复元库和跨空间引用仍拒绝，源代际及快照有效性检查不缓存。空间列表汇总各空间的源摘要时，基于同一次解析得到的 `metadata_db_ref` 直接读取各空间登记表，不再对每个空间重新解析和校验全部元库引用。
 - `datasource/access.py`：`resolve_source(source_id)` 归属校验与连接解析；`read` 只读执行。
 - `workspace/controller.py`：创建或切换工作空间的请求带 `session_id` 时，在后台经 `knowledge/service/gateway_notify.py` 向本机 Gateway 的 `/internal/struct-change/notify` 发送 `workspace.changed`（`kind=workspace_change`，含工作空间 ID、动作和名称），Gateway 转成该会话连接上的 `chat.struct_change` 事件。请求带每实例内部令牌；Gateway 地址取 `GATEWAY_URL`，否则取 `WEB_PORT` / `JIUWENSWARM_WEB_PORT`，都没有时不发送。推送结果不影响接口响应。
 - 页面直连引擎（F05）：数据域接口由页面直接请求知识引擎，web 入口不转发。引擎地址默认是「与页面同一台主机、端口 30003」，构建变量 `VITE_DATASWARM_ENGINE_URL` 可覆盖。引擎默认允许所有页面来源跨域访问，需要限制时用环境变量 `DATASWARM_ENGINE_CORS_ORIGINS` 指定名单；监听地址默认是本机，环境变量 `DATASWARM_ENGINE_HOST` 可以改成其他地址。接口没有登录校验，引擎对外开放之前要先补上身份校验。

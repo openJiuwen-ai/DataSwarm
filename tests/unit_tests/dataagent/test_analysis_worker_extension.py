@@ -39,8 +39,9 @@ async def test_new_workspace_discovers_worker_and_respects_uninstall(tmp_path, m
     await registry.open_install_dir(tmp_path / "extension_pkgs", report_path=tmp_path / "report.yaml",
                                     domain="agentserver")
     reports = await registry.load_installed()
-    assert {r.package_id for r in reports} == {"dataswarm.analysis.worker", "dataswarm.analysis.runtime", "dataswarm.graph.settings",
-                                                        "dataswarm.embedding.settings"}
+    assert {r.package_id for r in reports} == {"dataswarm.analysis.worker", "dataswarm.analysis.runtime",
+                                                        "dataswarm.graph.settings", "dataswarm.embedding.settings",
+                                                        "dataswarm.iframe.pages"}
     for report in reports:
         assert report.status == "SUCCESS", report.error
         await registry.uninstall(report.package_id)

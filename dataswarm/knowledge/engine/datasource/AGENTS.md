@@ -50,7 +50,7 @@
 - 一次读取做一件事，由 `operation` 说明，可选的值见「调用链」。
 - 修改数据源时类型不能改，要换类型只能删除后重新登记。
 - 敏感字段由数据源类型的 `secret_keys` 标记。返回给页面的配置经过 `public_config` 处理；编辑时敏感字段留空表示沿用原来的值；错误信息里的敏感值和连接串会被替换掉（`access.py` 的 `_redacted_detail`）。
-- `store.list_sources_readonly` 只读取现成的登记表，不会顺手建表或迁移数据，授权取数查找数据源时用的是它。`store.list_sources` 会先确保登记表存在。
+- `store.list_sources_readonly` 只读取现成的登记表，不会顺手建表或迁移数据，授权取数查找数据源时用的是它。`store.list_sources` 会先确保登记表存在。调用方已经持有工作空间上下文时，用 `store.list_sources_for_meta(metadata_db_ref, workspace_id)` 直接读取对应元库，避免按 `workspace_id` 再次解析工作空间。
 
 ## 改哪里，验证哪里
 

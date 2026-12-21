@@ -1,0 +1,24 @@
+# DataSwarm 业务前端（iframe 页面）
+
+本目录是知识引擎同源托管的 DataSwarm 业务 SPA 源码，包含 6 个业务页：数据资产、数据接入、指标语义、业务术语、业务知识、本体工作台。页面由知识引擎 `GET /embed` 入口加载，不再通过基座 `jiuwenswarm/channels/web/frontend` 的 patch 交付。
+
+## 结构
+
+- `src/EmbedApp.tsx`：读取 `page` / `workspace_id` / `embed=1`，映射 6 个页面、处理页内导航事件、初始化工作空间。
+- `src/features/`：从原产品页面迁入的业务源码（按页组织），只保留页面实际使用的共享符号；不引用 `jiuwenswarm` 或宿主 `features/webui`、`services/webClient`、`stores/sessionStore` 等模块。
+- `src/shared/`、`src/components/`、`src/stores/`、`src/utils/`：页面实际使用的本地共享层；宿主无关实现优先在这里补齐。
+- `src/i18n/locales/{zh,en}.json`：只保留 6 页使用的 namespace。
+
+## 开发与构建
+
+```bash
+cd dataswarm/frontend
+npm ci
+npm run dev      # 本地开发（可用 VITE_DATASWARM_ENGINE_URL 指向知识引擎）
+npm run build    # 输出 dist/，不进 Git
+```
+
+- 构建产物 `dist/` 由发布流程注入到包内 `dataswarm/frontend/dist`，知识引擎 `dataswarm/knowledge/service/frontend_pages.py` 默认读取；可用 `DATASWARM_FRONTEND_DIST` 覆盖。
+- API 经 `utils/dataEngineUrl.ts` 指向页面同源知识服务，Vite 开发模式默认使用 30003，显式 `VITE_DATASWARM_ENGINE_URL` 优先。入口挂载业务页前从 URL 初始化工作空间并校验目录，防止首个请求使用旧缓存。
+- 禁止在 `src/` 中引入宿主前端路径（见 `tests/unit_tests/dataagent/test_frontend_boundary.py`）；新增能力先放本目录本地实现。
+- 旧 `dataswarm/patch/dataswarm.patch` 不再包含这 6 个业务页源码；后续如页面改动需同步更新本目录与构建产物注入流程。

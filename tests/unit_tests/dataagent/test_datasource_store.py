@@ -55,6 +55,28 @@ def test_list_sources_migrates_legacy_table(legacy_db):
     assert "description" in cols
 
 
+def test_list_sources_for_meta_uses_resolved_meta_ref_without_workspace_resolve(monkeypatch, tmp_path):
+    """列表汇总传入已解析元库引用时，不再走 workspace_id -> resolve 全量校验。"""
+    first_ref = f"sqlite://{tmp_path / 'meta-a.db'}"
+    second_ref = f"sqlite://{tmp_path / 'meta-b.db'}"
+    monkeypatch.setattr(ds_store, "_initialized_refs", set())
+    monkeypatch.setenv("JIUWENSWARM_DATASOURCE_DB", first_ref)
+    ds_store.insert_source("a-src", "mysql", "A", {}, "mysql://db:3306/a", workspace_id="ws-a")
+    monkeypatch.setenv("JIUWENSWARM_DATASOURCE_DB", second_ref)
+    ds_store.insert_source("b-src", "mysql", "B", {}, "mysql://db:3306/b", workspace_id="ws-b")
+
+    monkeypatch.setattr(
+        ds_store,
+        "_resolve_db_ref",
+        lambda *_args, **_kwargs: pytest.fail("list_sources_for_meta must not resolve workspace"),
+    )
+
+    rows_a = ds_store.list_sources_for_meta(first_ref, workspace_id="ws-a")
+    rows_b = ds_store.list_sources_for_meta(second_ref, workspace_id="ws-b")
+    assert [row["source_id"] for row in rows_a] == ["a-src"]
+    assert [row["source_id"] for row in rows_b] == ["b-src"]
+
+
 def test_insert_with_description_after_migration(legacy_db):
     """迁移后 insert 带 description 可读写。"""
     ds_store.insert_source("new_csv", "csv", "new_csv", {"path": "D:/y"},

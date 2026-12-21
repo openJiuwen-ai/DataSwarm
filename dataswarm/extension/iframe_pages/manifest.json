@@ -1,0 +1,50 @@
+{
+  "package_type": "extension",
+  "schemaVersion": 1,
+  "package": {
+    "id": "dataswarm.iframe.pages",
+    "version": "1.0.0",
+    "domain": "agentserver",
+    "displayName": "DataSwarm 业务页面",
+    "description": "在宿主侧栏提供 6 个 DataSwarm 业务页面入口，主区通过受管 Iframe 加载知识引擎服务同源托管的业务页面。"
+  },
+  "extensions": [
+    {
+      "id": "iframe-pages",
+      "runtime": "backend",
+      "module": "entry.py"
+    }
+  ],
+  "ui": {
+    "apiVersion": 1,
+    "items": [
+      {
+        "id": "dataswarm.iframe.menu",
+        "type": "web.slot.contribution",
+        "slot": "application.menu",
+        "order": 90,
+        "renderer": {
+          "kind": "webui-tree"
+        }
+      },
+      {
+        "id": "dataswarm.iframe.main",
+        "type": "web.slot.contribution",
+        "slot": "application.menu.main",
+        "order": 10,
+        "renderer": {
+          "kind": "webui-tree"
+        }
+      },
+      {
+        "id": "dataswarm.iframe.footer",
+        "type": "web.slot.contribution",
+        "slot": "application.sidebar.footer",
+        "order": 20,
+        "renderer": {
+          "kind": "webui-tree"
+        }
+      }
+    ]
+  }
+}
