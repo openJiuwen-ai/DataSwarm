@@ -36,8 +36,6 @@ AGENT_PORT=29092
 # shell 已显式设置优先（与 dataswarm/boot.py 的 setdefault 语义一致）；dataswarm-start
 # 入口会注入同值默认，此处 shell 层显式导出与 restart-dev.sh 保持同一基准
 export JIUWENSWARM_DATA_DIR="${JIUWENSWARM_DATA_DIR:-$HOME/.dataswarm}"
-# 运行时根目录保持平铺布局（与 dataswarm.boot 一致）
-export JIUWENSWARM_DATA_LAYOUT="${JIUWENSWARM_DATA_LAYOUT:-legacy}"
 export JIUWENSWARM_AGENT_SERVER_PORT="${JIUWENSWARM_AGENT_SERVER_PORT:-29092}"
 export JIUWENSWARM_WEB_PORT="${JIUWENSWARM_WEB_PORT:-30000}"
 export JIUWENSWARM_GATEWAY_PORT="${JIUWENSWARM_GATEWAY_PORT:-30001}"

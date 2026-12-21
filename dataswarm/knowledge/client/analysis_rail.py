@@ -700,7 +700,7 @@ class AnalysisRuntimeRail(DeepAgentRail):
                     and "skill_content" in text):
                 self._analysis_skill_loaded = True
             elif name == "read_file":
-                from jiuwenswarm.common.utils import get_agent_skills_dir
+                from jiuwenswarm.common.paths import get_agent_skills_dir
 
                 supplied = arguments.get("file_path") or arguments.get("path")
                 if supplied and Path(str(supplied)).resolve() == (Path(get_agent_skills_dir()) / "dw-analysis" / "SKILL.md").resolve():

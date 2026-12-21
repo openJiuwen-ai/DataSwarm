@@ -1,7 +1,7 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """入库文件的换行符守护：入库内容和基线快照（jiuwenswarm develop）逐行可比。
 
-规则：入库内容一律 LF；基线快照里本身就是 CRLF 的文件保持 CRLF。
+规则：入库内容一律 LF；基线快照里本身就是 CRLF（或 LF/CRLF 混用）的文件和基线保持一致。
 换行符和基线不一致时，``git diff`` 会把整个文件算成改动。
 """
 
@@ -20,7 +20,6 @@ _CAPABILITIES = "jiuwenswarm/resources/agent/workspace/skills/workswarm-builtin/
 BASELINE_CRLF = frozenset({
     "jiuwenswarm/enterprise/config/facade.py",
     "jiuwenswarm/enterprise/tenant/multi_tenant_strategy.py",
-    "jiuwenswarm/server/runtime/agent_adapter/external_harness_helpers.py",
     "tests/unit_tests/agentserver/test_external_harness_helpers.py",
     f"{_CAPABILITIES}/agent-creator/SKILL.md",
     f"{_CAPABILITIES}/agent-creator/references/fill-package.md",
@@ -32,6 +31,10 @@ BASELINE_CRLF = frozenset({
     f"{_CAPABILITIES}/agent-creator/scripts/workspace_paths.py",
     f"{_CAPABILITIES}/plugin-creator/SKILL.md",
     f"{_CAPABILITIES}/plugin-creator/references/manifest-spec.md",
+})
+# 基线快照里 LF 和 CRLF 混用的文件：原样保持。
+BASELINE_MIXED = frozenset({
+    "jiuwenswarm/server/runtime/agent_adapter/external_harness_helpers.py",
 })
 
 
@@ -59,7 +62,7 @@ def test_committed_text_uses_lf():
     endings = _index_line_endings()
     offenders = sorted(
         f"{eol:5} {path}" for path, eol in endings.items()
-        if eol in {"crlf", "mixed"} and path not in BASELINE_CRLF
+        if eol in {"crlf", "mixed"} and path not in BASELINE_CRLF | BASELINE_MIXED
     )
     assert offenders == [], (
         "以下文件入库内容含 CRLF，会和基线产生整文件的假 diff；转成 LF 后重新 git add：\n"
@@ -72,3 +75,10 @@ def test_files_that_are_crlf_in_the_baseline_stay_crlf():
     drifted = sorted(f"{endings[path]:5} {path}" for path in BASELINE_CRLF
                      if path in endings and endings[path] != "crlf")
     assert drifted == [], "这些文件在基线里是 CRLF，改换行会产生假 diff：\n" + "\n".join(drifted)
+
+
+def test_files_with_mixed_endings_in_the_baseline_keep_them():
+    endings = _index_line_endings()
+    drifted = sorted(f"{endings[path]:5} {path}" for path in BASELINE_MIXED
+                     if path in endings and endings[path] != "mixed")
+    assert drifted == [], "这些文件在基线里 LF/CRLF 混用，改换行会产生假 diff：\n" + "\n".join(drifted)

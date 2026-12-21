@@ -8,12 +8,12 @@ import importlib.util
 import json
 from pathlib import Path
 
-from dataswarm.knowledge.engine.common.paths import get_user_workspace_dir
+from dataswarm.knowledge.engine.common.paths import AGENT_SKILLS_PARTS, get_user_workspace_dir
 
 
 def directory() -> Path:
     """Resolve the same deployed skill used by the conversation channel."""
-    runtime = Path(get_user_workspace_dir()) / "agent/workspace/skills/data-insight"
+    runtime = Path(get_user_workspace_dir()).joinpath(*AGENT_SKILLS_PARTS, "data-insight")
     if (runtime / "scripts/analyzer.py").is_file() and (runtime / "references/computation-catalog.md").is_file():
         return runtime
     # Source checkout tests/dev can use the packaged resource directly.

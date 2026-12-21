@@ -192,6 +192,41 @@ class TestProjectSessionsWorkspaceFilter:
         assert {s["session_id"] for s in payload["sessions"]} == {"ws-bank-normal"}
 
 
+
+@pytest.fixture()
+def indexed_sessions(sessions_with_workspace, monkeypatch):
+    """会话列表由会话索引提供：索引行只带索引字段，命中的分页再按 session_id 取完整元数据。"""
+    from jiuwenswarm.server.control.store import project_queries
+    from jiuwenswarm.server.runtime.session import project_index
+
+    full = {s["session_id"]: s for s in project_queries.collect_all_sessions_metadata()}
+    rows = [
+        {"session_id": sid, **{key: s[key] for key in project_index._FIELDS if key in s}} for sid, s in full.items()
+    ]
+    monkeypatch.setattr(project_index, "query", lambda scan, render: render(rows, True))
+    monkeypatch.setattr(project_index, "hydrate", lambda page, pinned=False: [full[r["session_id"]] for r in page])
+
+
+class TestIndexedSessionsWorkspaceFilter:
+    @staticmethod
+    def test_pinned_from_index(indexed_sessions):
+        payload = _load_pinned_sessions({"workspace_id": "bank"})
+        assert {s["session_id"] for s in payload["sessions"]} == {"ws-bank-pin"}
+        payload = _load_pinned_sessions({"workspace_id": "default"})
+        assert {s["session_id"] for s in payload["sessions"]} == {"ws-default-pin"}
+
+    @staticmethod
+    def test_project_sessions_from_index_filter_before_paging(indexed_sessions):
+        payload, err, _ = _load_project_sessions({"project_id": "default", "workspace_id": "bank", "limit": 1}, "u1")
+        assert err is None
+        assert payload["total"] == 1
+        assert [s["session_id"] for s in payload["sessions"]] == ["ws-bank-normal"]
+        payload, err, _ = _load_project_sessions({"project_id": "default", "workspace_id": "default", "limit": 1}, "u1")
+        assert err is None
+        assert payload["total"] == 1
+        assert [s["session_id"] for s in payload["sessions"]] == ["ws-default-normal"]
+
+
 # ===========================================================================
 # 定时任务与数据工作空间的绑定
 # ===========================================================================

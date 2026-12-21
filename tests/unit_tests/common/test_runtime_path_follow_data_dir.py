@@ -13,8 +13,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from jiuwenswarm.common import paths as common_paths
 
 
@@ -73,15 +71,12 @@ def test_ensure_runtime_schema_dir_falls_back_without_env(monkeypatch):
     assert ensure._runtime_deploy_schema_dir() == paths.get_user_workspace_dir() / "deploy-schema"
 
 
-@pytest.mark.parametrize(("layout", "relative"), [("legacy", ".personal_context"),
-                                                  ("", "profile/.personal_context")])
-def test_personal_context_home_follows_data_dir(monkeypatch, tmp_path, layout, relative):
-    """DataSwarm runs the flat layout (``legacy``); the profile layout nests it under ``profile/``."""
+def test_personal_context_home_follows_data_dir(monkeypatch, tmp_path):
+    """The personal context lives in the profile folder of the data root."""
     _reset_workspace_cache(monkeypatch)
     monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JIUWENSWARM_DATA_LAYOUT", layout)
     from jiuwenswarm.common import paths
-    assert paths.get_personal_context_dir() == tmp_path / relative
+    assert paths.get_personal_context_dir() == tmp_path / "profile" / ".personal_context"
 
 
 def test_personal_context_home_falls_back_without_env(monkeypatch):

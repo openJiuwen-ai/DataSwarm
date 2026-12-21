@@ -801,7 +801,7 @@ def test_report_entry_imports_shared_paths_in_fresh_process(tmp_path, layout):
     if layout == "runtime":
         import shutil
 
-        skills = tmp_path / "agent/workspace/skills"
+        skills = tmp_path / "profile/agent/workspace/skills"
         shutil.copytree(SKILL_DIR, skills / "dw-report", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(
             SKILL_DIR.parent / "_dw_common", skills / "_dw_common", ignore=shutil.ignore_patterns("__pycache__")
@@ -1016,7 +1016,6 @@ def test_numeric_failure_partial_report_still_renders(modules, evidence_report, 
         "artifact": str(path.parent / "result.csv")}
     manifest["events"] = []
     monkeypatch.setattr(task_store, "get", lambda _: deepcopy(manifest))
-    monkeypatch.setattr("jiuwenswarm.common.utils.get_user_workspace_dir", lambda: str(path.parent))
     # The service owns the evidence root; this test supplies its local fixture root.
     from dataswarm.knowledge.engine.analysis import report_numbers
 

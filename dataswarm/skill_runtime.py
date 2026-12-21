@@ -93,7 +93,8 @@ def ensure_product_skills(data_dir: str | Path | None = None, *, source: Path | 
         if not (source / name).is_dir():
             raise FileNotFoundError(f"Missing shared skill resource: {source / name}")
     root = Path(data_dir or os.environ.get("JIUWENSWARM_DATA_DIR") or Path.home() / ".dataswarm").expanduser()
-    runtime = root / "agent" / "workspace" / "skills"
+    # Same agent workspace the base platform reads: <data root>/profile/agent/workspace/skills.
+    runtime = root / "profile" / "agent" / "workspace" / "skills"
     runtime.mkdir(parents=True, exist_ok=True)
     report = {"skills": len(names), "updated": 0, "removed": 0, "backed_up": 0}
     with FileLock(str(runtime / ".dataswarm-skills.lock"), timeout=60):

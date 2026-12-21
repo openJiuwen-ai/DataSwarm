@@ -8,13 +8,13 @@ from pathlib import Path
 def prepare_instance_config(root: Path, *, initialized: bool = False) -> None:
     """Preserve explicit settings, including false switches, zero temperatures and custom model windows."""
     from jiuwenswarm.common.config import config_write_lock, dump_yaml_round_trip, load_yaml_round_trip
-    from jiuwenswarm.common.paths import _find_config_template_path
+    from jiuwenswarm.common.paths import find_config_template_path
 
     path = root / "config" / "config.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     with config_write_lock(config_path=path):
         fresh = not path.exists()
-        config = load_yaml_round_trip(_find_config_template_path() if fresh else path)
+        config = load_yaml_round_trip(find_config_template_path() if fresh else path)
         if not isinstance(config, dict):
             return
         changed = fresh
