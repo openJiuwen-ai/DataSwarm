@@ -15,7 +15,7 @@ from typing import Any
 import uuid
 
 from dataswarm.knowledge.engine.common import workspace_context
-from dataswarm.knowledge.engine.common.paths import get_user_workspace_dir
+from dataswarm.knowledge.engine.common.paths import AGENT_SKILLS_PARTS, get_user_workspace_dir
 
 from . import budget_service as budget, checks, compile_provider, execute, recovery, result_check, service, task_store
 from .contracts import AnalysisPerspective, AnalysisRequest, AssumptionDecision, FetchAction, IntentSpec, TaskSpec
@@ -1741,7 +1741,7 @@ def render_report(analysis_id: str, report_spec: dict) -> dict:
         raise ValueError("; ".join(presentation_errors))
     input_file = folder / "report_input.json"
     input_file.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
-    script = Path(get_user_workspace_dir()) / "agent/workspace/skills/dw-report/scripts/dw_report.py"
+    script = Path(get_user_workspace_dir()).joinpath(*AGENT_SKILLS_PARTS, "dw-report", "scripts", "dw_report.py")
     if not script.is_file():
         raise RuntimeError("dw-report skill is not installed")
     env = dict(os.environ, JIUWENSWARM_WORKSPACE_ID=state["workspace_id"],

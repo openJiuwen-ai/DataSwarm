@@ -15,6 +15,7 @@ from __future__ import annotations
 import inspect
 import logging
 import ast
+import copy
 import functools
 import hashlib
 import textwrap
@@ -43,15 +44,20 @@ def _stable_ast_fingerprint(tree: ast.AST) -> str:
 
 def _file_coverage_patch(mod) -> bool:
     """Patch only the two reviewed upstream methods, retaining their other checks."""
-    # Reviewed shapes: openjiuwen 0.1.17 and 0.1.22 (both register writes/edits without read_ranges).
+    # Reviewed shapes: openjiuwen 0.1.17 and 0.1.22, including the 0.1.22 builds whose registrations
+    # keep no file content and whose edits send a content hash only to conditional-write backends.
+    # All of them register writes/edits without read_ranges.
     supported = {
         "write": {
             "8ae688a586e2ddc866846657f8c81bd8252dd1429e2be2b5ebf2cc167a1b880e",
             "3d383086bdc569c2843d63b1a9ca596766387549d80788a09fb0e7065cdad0de",
+            "fbb4393da360cd8e4099b1a63ec0f6a00d0f888c19a02b2a46104c83cab4f2af",
         },
         "edit": {
             "519e33a41bb0318615a357b2e6a214b32e2b0ce6d102f2f2518d9dd93e9bdc20",
             "d2fa52567c72976efe37ea94d5c75092a3dad2591c718eff85e743b4554e2ebe",
+            "160daba39d663123fcb270c640c79b60370b123f258c1411b05686c0192a5c9b",
+            "5a8b4e7eb1aacd04fec700a4e85cbe4317b356e725dbfcb9dd3985f8ce9fe7cf",
         },
     }
     targets = {
@@ -88,7 +94,7 @@ def _file_coverage_patch(mod) -> bool:
                 state.total_lines > 0
                 and mod._ranges_cover(state.read_ranges, 1, state.total_lines)
                 or state.total_lines == 0
-                and state.content == ""
+                and not state.content
                 and state.size_bytes == 0
             )
         )
@@ -127,6 +133,7 @@ def _file_coverage_patch(mod) -> bool:
     class CoverageTransform(ast.NodeTransformer):
         def __init__(self, kind):
             self.kind = kind
+            self.written = None
 
         def visit_Assign(self, node):
             node = self.generic_visit(node)
@@ -141,8 +148,16 @@ def _file_coverage_patch(mod) -> bool:
 
         def visit_Call(self, node):
             node = self.generic_visit(node)
-            if isinstance(node.func, ast.Name) and node.func.id == "_FileReadState":
-                content = next(k.value for k in node.keywords if k.arg == "content")
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr == "write_file" and len(node.args) >= 2:
+                self.written = node.args[1]
+            if isinstance(func, ast.Name) and func.id == "_FileReadState":
+                content = next((k.value for k in node.keywords if k.arg == "content"), None)
+                if content is None:
+                    # A registration without content describes the text the method has just written.
+                    if self.written is None:
+                        raise ValueError("file_coverage: registration without a preceding write")
+                    content = copy.deepcopy(self.written)
                 known = "True" if self.kind == "write" else "old_str == '' or _dataswarm_complete(read_state)"
                 extra = ast.Call(
                     func=ast.Name(id="_dataswarm_coverage", ctx=ast.Load()),

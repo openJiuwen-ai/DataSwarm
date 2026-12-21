@@ -36,6 +36,15 @@ def get_user_workspace_dir() -> Path:
     return default_data_dir()
 
 
+#: The agent workspace under the data root, as the base platform lays it out (``profile/agent/workspace``).
+AGENT_SKILLS_PARTS = ("profile", "agent", "workspace", "skills")
+
+
+def runtime_skills_dir() -> Path:
+    """Return the skills directory of the agent workspace, where startup deploys the product skills."""
+    return get_user_workspace_dir().joinpath(*AGENT_SKILLS_PARTS)
+
+
 def product_skills_dir() -> Path:
     """Return the directory holding the product skills (``dw-report``, ``dw-anomaly-fixer``, ...).
 
@@ -46,7 +55,7 @@ def product_skills_dir() -> Path:
     Returns:
         The skills directory.
     """
-    runtime = get_user_workspace_dir() / "agent" / "workspace" / "skills"
+    runtime = runtime_skills_dir()
     if runtime.is_dir():
         return runtime
     return Path(__file__).resolve().parents[4] / "dataswarm" / "skills"

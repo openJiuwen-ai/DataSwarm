@@ -61,9 +61,9 @@ def test_unit_tests_never_fall_back_to_the_real_data_dir(monkeypatch):
 
 def test_product_skills_dir_prefers_the_runtime_copy(monkeypatch, tmp_path):
     """运行目录里同步过技能时，用运行目录里的副本。"""
-    (tmp_path / "agent" / "workspace" / "skills").mkdir(parents=True)
+    (tmp_path / "profile" / "agent" / "workspace" / "skills").mkdir(parents=True)
     monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path))
-    assert paths.product_skills_dir() == tmp_path / "agent" / "workspace" / "skills"
+    assert paths.product_skills_dir() == tmp_path / "profile" / "agent" / "workspace" / "skills"
 
 
 def test_product_skills_dir_falls_back_to_the_repository(monkeypatch, tmp_path):

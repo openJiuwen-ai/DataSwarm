@@ -27,7 +27,7 @@ def assets(tmp_path):
 
 def test_deploy_update_remove_and_preserve_user_files(assets, tmp_path):
     data = tmp_path / "data"
-    runtime = data / "agent/workspace/skills"
+    runtime = data / "profile/agent/workspace/skills"
     first = ensure_product_skills(data, source=assets)
     assert first["skills"] == 1
     assert (runtime / "demo/SKILL.md").is_file()
@@ -52,7 +52,7 @@ def test_deploy_update_remove_and_preserve_user_files(assets, tmp_path):
 
 def test_existing_visibility_is_not_reset(assets, tmp_path):
     data = tmp_path / "data"
-    runtime = data / "agent/workspace/skills"
+    runtime = data / "profile/agent/workspace/skills"
     runtime.mkdir(parents=True)
     before = {
         "installed_plugins": [{"name": "demo", "enabled": False}],
@@ -69,7 +69,7 @@ def test_concurrent_startup_is_idempotent(assets, tmp_path):
     with ThreadPoolExecutor(max_workers=3) as pool:
         reports = list(pool.map(lambda _: ensure_product_skills(data, source=assets), range(3)))
     assert sum(x["updated"] for x in reports) == 3
-    state = json.loads((data / "agent/workspace/skills/skills_state.json").read_text(encoding="utf-8"))
+    state = json.loads((data / "profile/agent/workspace/skills/skills_state.json").read_text(encoding="utf-8"))
     assert [x["name"] for x in state["installed_plugins"]] == ["demo"]
 
 
@@ -78,13 +78,13 @@ def test_removed_skill_unregisters_only_product_owned_entries(assets, tmp_path):
     ensure_product_skills(data, source=assets)
     shutil.rmtree(assets / "demo")
     ensure_product_skills(data, source=assets)
-    state = json.loads((data / "agent/workspace/skills/skills_state.json").read_text(encoding="utf-8"))
+    state = json.loads((data / "profile/agent/workspace/skills/skills_state.json").read_text(encoding="utf-8"))
     assert state["installed_plugins"] == []
 
 
 def test_path_in_state_cannot_escape_runtime(assets, tmp_path):
     data = tmp_path / "data"
-    runtime = data / "agent/workspace/skills"
+    runtime = data / "profile/agent/workspace/skills"
     runtime.mkdir(parents=True)
     (runtime / ".dataswarm-skills.json").write_text(
         json.dumps({"files": {"../../escape.py": "a"}, "skills": []}), encoding="utf-8"

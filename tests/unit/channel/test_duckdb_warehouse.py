@@ -65,11 +65,11 @@ def test_warehouse_ctas_and_query(csv_dir_ref, warehouse_env):
 
 def test_warehouse_read_path_no_duckdb_file(csv_dir_ref, warehouse_env):
     """锁消除核心断言：查看类入口不建 warehouse .duckdb 文件。"""
-    from jiuwenswarm.common import utils
+    from dataswarm.knowledge.engine.common import paths
 
     db_connector.tables(csv_dir_ref)
     db_connector.batch_stats(csv_dir_ref)
-    warehouse_dir = utils.get_user_workspace_dir() / "warehouse"
+    warehouse_dir = paths.get_user_workspace_dir() / "warehouse"
     if warehouse_dir.exists():
         assert not list(warehouse_dir.glob("*.duckdb"))
         assert not list(warehouse_dir.glob("*.wal"))
@@ -378,7 +378,7 @@ def test_warehouse_dao_database_size(csv_dir_ref):
 # --------------------------------------------------------------------------
 def test_single_file_source_still_warehouse(warehouse_env):
     from dataswarm.knowledge.engine.access.connectors.duckdb_connector import DuckDBConnector
-    from jiuwenswarm.common import utils
+    from dataswarm.knowledge.engine.common import paths
     from dataswarm.knowledge.engine.access import db_connector as dbc
 
     single = warehouse_env / "single.csv"
@@ -390,7 +390,7 @@ def test_single_file_source_still_warehouse(warehouse_env):
     assert connector._is_warehouse_source()
     assert not connector._is_csv_dir_source()
     dbc.execute(ref, "CREATE TABLE dwd_s AS SELECT * FROM s")
-    warehouse_dir = utils.get_user_workspace_dir() / "warehouse"
+    warehouse_dir = paths.get_user_workspace_dir() / "warehouse"
     assert warehouse_dir.exists()
     assert list(warehouse_dir.glob("*.duckdb"))
 

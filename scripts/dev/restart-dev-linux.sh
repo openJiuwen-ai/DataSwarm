@@ -33,8 +33,6 @@ ENGINE_PORT="${DATASWARM_ENGINE_PORT:-30003}"  # 数据知识引擎（独立的�
 # shell 已显式设置优先（与 dataswarm/boot.py 的 setdefault 语义一致）；
 # python -m 直启的子进程（app_web）不经 CLI 入口，靠这里的导出拿到同一基准。
 export JIUWENSWARM_DATA_DIR="${JIUWENSWARM_DATA_DIR:-$HOME/.dataswarm}"
-# 运行时根目录保持平铺布局（与 dataswarm.boot 一致）
-export JIUWENSWARM_DATA_LAYOUT="${JIUWENSWARM_DATA_LAYOUT:-legacy}"
 export JIUWENSWARM_AGENT_SERVER_PORT="${JIUWENSWARM_AGENT_SERVER_PORT:-29092}"
 export JIUWENSWARM_WEB_PORT="${JIUWENSWARM_WEB_PORT:-30000}"
 export JIUWENSWARM_GATEWAY_PORT="${JIUWENSWARM_GATEWAY_PORT:-30001}"

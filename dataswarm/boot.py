@@ -3,7 +3,7 @@
 
 解决的问题：DataSwarm 与基座 jiuwenswarm 同机共存时，默认都落在 ``~/.jiuwenswarm``
 会互相覆盖配置/会话/产物。核心服务本就支持 ``JIUWENSWARM_DATA_DIR`` 环境变量
-（``jiuwenswarm.common.utils.get_user_workspace_dir``），缺的只是默认值——本模块
+（``jiuwenswarm.common.paths.get_user_workspace_dir``），缺的只是默认值——本模块
 在入口处补上：
 
 - ``JIUWENSWARM_DATA_DIR`` 默认 ``~/.dataswarm``（``JIUWENSWARM_HOME`` 设定时为
@@ -14,10 +14,6 @@
   （index 0..9，即 agent 18xxx-27xxx、web/gateway 19xxx-28xxx、frontend
   5xxx-14xxx），也低于 Linux 临时端口段下沿 32768——与基座同跑时互不抢占，
   bind 探测回退降级为纯保险。
-- ``JIUWENSWARM_DATA_LAYOUT`` 默认 ``legacy``：运行时根目录保持平铺布局，不做
-  profile 分区迁移。分区迁移要建兼容符号链接，Windows 上缺少符号链接权限时会
-  请求 UAC 提权、拒绝即中止启动，迁移前还会结束占用数据目录的其他进程。网关等
-  子进程继承同一取值，保证各进程布局一致。
 
 注意：
 - 命名实例（``--name``）的端口组在 ``instances.yaml`` 里显式持久化，历史实例
@@ -123,8 +119,6 @@ def _apply_defaults() -> None:
         logger.info("[dataswarm-boot] JIUWENSWARM_DATA_DIR 默认注入: %s", data_dir)
     for key, value in _DEFAULT_PORT_BASES.items():
         os.environ.setdefault(key, value)
-    # 运行时根目录保持平铺布局（见模块说明）；显式设置优先。
-    os.environ.setdefault("JIUWENSWARM_DATA_LAYOUT", "legacy")
     # 分析链路 shell 统一：Windows 上模型混用 bash/PowerShell 会导致
     # heredoc、$var、引号语义漂移报错——偏好 bash 时系统提示与
     # shell_type=auto 路由统一走 Git Bash（不可用的机器自动回退现状判定）。
