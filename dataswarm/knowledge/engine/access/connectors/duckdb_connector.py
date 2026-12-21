@@ -32,6 +32,32 @@ def _require_duckdb() -> None:
         raise ConnectorDependencyError("DuckDB is not installed")
 
 
+# 发布包内置的 DuckDB excel 扩展（构建时按锁定版本与平台注入；dev 检出通常不存在）
+_PACKAGE_DUCKDB_EXTENSIONS = Path(__file__).resolve().parents[4] / "resources" / "duckdb-extensions"
+
+
+def _sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _bundled_excel_extension_path(version: str, platform_name: str) -> Path | None:
+    """返回包内与 DuckDB 版本/平台匹配的 excel 扩展路径。"""
+    if not version or not platform_name:
+        return None
+    candidate = _PACKAGE_DUCKDB_EXTENSIONS / version / platform_name / "excel.duckdb_extension"
+    return candidate if candidate.is_file() else None
+
+
+def _bundled_excel_extension(connection) -> Path | None:
+    """按当前连接的 DuckDB 版本与平台定位包内置 excel 扩展。"""
+    try:
+        version = connection.execute("SELECT version()").fetchone()[0]
+        platform_name = connection.execute("PRAGMA platform").fetchone()[0]
+    except Exception:  # noqa: BLE001 —— 扩展定位失败走系统扩展/pandas 回退
+        return None
+    return _bundled_excel_extension_path(str(version), str(platform_name))
+
+
 # ---------------------------------------------------------------------------
 # warehouse：本地 csv 源的持久化 .duckdb 库（物化 dwd/dws/ads 分层表）。
 # DuckDB 单文件单写者：每文件一把跨进程锁，连接只在一次操作内存活。
@@ -586,7 +612,8 @@ class DuckDBConnector(Connector):
 
         .xls（Excel 97-2003）先经 _ensure_xlsx 转存缓存 .xlsx，
         read_xlsx 与 pandas 回退共用转换产物。
-        扩展不可用（离线未缓存）时整实例回退 pandas 注册 DataFrame——目录
+        扩展加载优先用发布包内置的匹配版本，其次用户环境已装的 excel 扩展；
+        都不可用（离线未缓存）时整实例回退 pandas 注册 DataFrame——目录
         多文件只回退判定一次，后续文件直接走回退，不反复试 LOAD。
         只支持本地路径（与 pandas 回退同限制）。
 
@@ -600,7 +627,7 @@ class DuckDBConnector(Connector):
         sheet = self._excel_sheet()
         if not self._excel_fallback_used:
             try:
-                connection.execute("LOAD excel")
+                self._load_excel_extension(connection)
                 escaped = location.replace("'", "''")
                 sheet_arg = ", sheet='" + sheet.replace("'", "''") + "'" if sheet else ""
                 connection.execute(
@@ -622,6 +649,23 @@ class DuckDBConnector(Connector):
                 # pandas register cannot replace that existing SQL view.
                 connection.execute(f'DROP VIEW IF EXISTS "{table_name}"')
         self._register_excel_pandas(connection, table_name, location)
+
+    def _load_excel_extension(self, connection) -> None:
+        """加载 excel 扩展：优先包内置匹配版本，再尝试环境已装版本。"""
+        errors: list[str] = []
+        bundled = _bundled_excel_extension(connection)
+        if bundled is not None:
+            try:
+                connection.execute(f"LOAD {_sql_literal(str(bundled))}")
+                return
+            except Exception as exc:  # noqa: BLE001 —— 内置扩展不可用时继续尝试环境扩展
+                errors.append(f"bundled extension: {exc}")
+        try:
+            connection.execute("LOAD excel")
+            return
+        except Exception as exc:  # noqa: BLE001 —— 由 _excel_view 统一回退 pandas
+            errors.append(f"installed extension: {exc}")
+        raise ConnectorError("; ".join(errors))
 
     def _excel_sheet(self) -> str:
         """Worksheet chosen in the source form; empty means the first sheet."""

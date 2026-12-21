@@ -146,9 +146,8 @@ def _row_to_source(row: dict) -> dict:
     }
 
 
-def list_sources(workspace_id: str | None = None) -> list[dict]:
-    """列出该工作空间注册的 UI 数据源（config 原样返回，脱敏由 service 层处理）。"""
-    meta_ref = _resolve_db_ref(workspace_id)
+def list_sources_for_meta(meta_ref: str, workspace_id: str | None = None) -> list[dict]:
+    """从已解析的元数据库引用列出数据源，避免按 workspace_id 再次全量解析工作空间。"""
     _ensure_table(meta_ref)
     conn = _connect(meta_ref)
     try:
@@ -156,6 +155,11 @@ def list_sources(workspace_id: str | None = None) -> list[dict]:
         return [_row_to_source(r) for r in rows if workspace_id is None or r.get("workspace_id") == workspace_id]
     finally:
         conn.close()
+
+
+def list_sources(workspace_id: str | None = None) -> list[dict]:
+    """列出该工作空间注册的 UI 数据源（config 原样返回，脱敏由 service 层处理）。"""
+    return list_sources_for_meta(_resolve_db_ref(workspace_id), workspace_id)
 
 
 def list_sources_readonly(workspace_id: str | None = None) -> list[dict]:

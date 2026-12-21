@@ -1,0 +1,61 @@
+# 业务页面以标准 extension V2 插件 + 知识引擎同源托管交付
+
+| 项 | 值 |
+|---|---|
+| 日期 | 2026-12-18 |
+| 范围 | `dataswarm/extension/iframe_pages/`、`dataswarm/knowledge/service/frontend_pages.py`、知识引擎路由、插件部署（6 个业务页） |
+| 关联规约 | S01、S08、S15 |
+| 前序 | [F08](F_08_iframe-integration.md)（旧 `iframe-integration/` 集成层，已废弃） |
+
+## 背景
+
+旧 `iframe-integration/` 在插件包之外自建 `:8399` Node sidecar，复制完整 SPA 构建产物（`ds-dist/`）、自带 mock 与反代，并通过 `host-bridge.js` / `embed-boot.js` 在运行时修改宿主与 iframe DOM。它功能上能跑通，但把页面托管、插件生命周期和应用部署混在一起，还把大量基座前端补丁/构建产物带进交付。
+
+## 决策
+
+- 系统插件按常规目录放到 `dataswarm/extension/iframe_pages/`，只包含 `manifest.json` 与 `entry.py`，不携带前端构建产物、服务脚本或宿主注入脚本。
+- `manifest.json` 只使用宿主已有槽位与组件：
+  - `application.menu`：贡献每页一个菜单实例，实例键 `ds.page.<page_id>`；
+  - `application.menu.main`：复用宿主上报的实例键渲染宿主受管 `Iframe`；
+  - `application.sidebar.footer`：DataSwarm 宿主在此槽位挂载原有工作空间按钮及弹窗。
+- 6 个业务 SPA（数据资产、数据接入、指标语义、业务术语、业务知识、本体工作台）的前端源码作为产品正常源码放在 `dataswarm/frontend/`，不再放在基座 patch 中；由知识引擎 runtime（`dataswarm/knowledge/service/frontend_pages.py`）同源托管构建产物：
+  - `GET /embed` 与 `/data-management`、`/data-source`、`/dataagent/*` 等 SPA 路由返回 `index.html`；
+  - 静态资产（`/assets/*` 等）来自 `dataswarm/frontend/dist`（`DATASWARM_FRONTEND_DIST` 可覆盖）；
+  - 页面与业务 API 同源，调用 `/api/dataagent/*` 不需要 CORS；与宿主 `app_web` 不同来源，满足宿主 `Iframe` 来源隔离和 `allow-same-origin` 条件；
+  - 不托管 `ds-dist` 构建拷贝，不新增独立前端进程；前端 dist 由应用构建/发布流程提供并注入 wheel 的 `dataswarm/frontend/dist`。
+- `dataswarm/frontend/src/EmbedApp.tsx` 在正式前端构建内实现 embed 模式：读取 `page` / `workspace_id` / `embed=1`，按页映射渲染 6 个页面并初始化工作空间；不注入宿主脚本。
+- 插件 URL 参数：
+  - `DATASWARM_ENGINE_PUBLIC_URL`：浏览器可达的知识引擎地址，用于生成 iframe URL；未设置时回落到 `DATASWARM_ENGINE_URL`；
+  - `DATASWARM_ENGINE_URL`：Handler 服务端读取工作空间列表的内部地址；
+  - 默认 `http://127.0.0.1:30003`（`DATASWARM_ENGINE_PORT` 可覆盖端口）。
+  - iframe URL：`{engine_public_base}/embed?page=<id>&workspace_id=<ws>&embed=1`。
+- DataSwarm 宿主只适配本插件的 footer 和主区。左下角复用宿主工作空间 store、列表与创建表单，选择和新建后同步更新受管 iframe URL。宿主按上次选择、配置默认、系统默认、唯一空间解析，存在多个空间且没有有效选择时要求明确选择。原生 V2 Select 保留为兼容入口。超过 V2 的 100 项限制时只发送文字占位，DataSwarm 宿主仍从知识服务加载完整列表。
+- 插件不启动/依赖任何本地服务，不修改宿主 `index.html`，不注入 DOM/CSS；`embed` 模式由前端构建实现（前端按 `page`/`workspace_id`/`embed=1` 直达业务页）。
+
+## 目录
+
+```text
+dataswarm/extension/iframe_pages/
+├── manifest.json
+└── entry.py
+
+dataswarm/frontend/
+├── package.json / package-lock.json / vite.config.ts / tailwind.config.js
+└── src/
+    ├── main.tsx / EmbedApp.tsx
+    ├── features/{data-management,datasource,metricsV2,dashboard,semanticBrowser}
+    ├── shared/、components/、stores/、utils/、i18n/、styles/、assets/
+    └── ...
+
+dataswarm/knowledge/service/frontend_pages.py
+```
+
+## 验证
+
+- `tests/unit_tests/dataagent/test_iframe_pages_extension.py`：manifest 三槽位加载、ZIP 真实 V2 包安装、菜单/Iframe/footer 渲染、工作空间切换重渲染、引擎 URL 默认值/环境变量校验、工作空间 API 不可达回退。
+- `tests/unit_tests/knowledge_engine/test_frontend_pages.py`：`/embed` 返回 SPA shell、SPA 路由 fallback、静态资产 MIME、路径穿越与缺失文件拒绝、dist 缺失 503、不遮蔽 `/api` 与 `/healthz`。
+- `node --test tests/unit_tests/dataagent/iframe_workspace.test.mjs`：挂载宿主插件槽位，验证多空间选择、新建、重新挂载及 iframe 首次数据请求。
+- `tests/unit_tests/dataagent/test_frontend_boundary.py`：产品前端无宿主前端 import、包含 6 个页面与 embed 路由、基座 patch 不包含 6 页前端文件且只触及基座源码。
+- `tests/unit_tests/dataagent/test_analysis_worker_extension.py`：内置插件首次部署集合包含 `dataswarm.iframe.pages`。
+- `dataswarm/frontend`：`tsc --noEmit` 与 `vite build` 通过；构建产物 dist 注入 wheel（`build_dataswarm_dist.py` 双前端构建）。
+- 旧 `iframe-integration/` 与基座 patch 中旧数据页前端源码已清理（当前 patch 不含 6 页源码，保留宿主工作空间接入）。

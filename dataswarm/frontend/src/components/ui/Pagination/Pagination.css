@@ -1,0 +1,92 @@
+/* 共享分页栏（数据资产预览/字段、治理异常清单统一视觉） */
+.ui-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 32px;
+  margin-top: 12px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.ui-pagination-pager {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 每页数量下拉：白底圆角框 + 右侧 chevron（隐藏原生箭头） */
+.ui-page-size {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-right: 8px;
+}
+
+.ui-page-size select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0 26px 0 12px;
+  height: 30px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 6px;
+  background: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ui-page-size select:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.ui-page-size > svg {
+  position: absolute;
+  right: 8px;
+  pointer-events: none;
+  color: var(--color-text-secondary);
+}
+
+/* 页码/翻页按钮：28px 圆钮，当前页灰底 */
+.ui-page-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.ui-page-btn:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  background: var(--color-surface-muted);
+}
+
+.ui-page-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ui-page-btn-current,
+.ui-page-btn-current:hover:not(:disabled) {
+  background: var(--color-surface-muted);
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+.ui-page-ellipsis {
+  min-width: 20px;
+  text-align: center;
+  color: var(--color-text-secondary);
+  user-select: none;
+}

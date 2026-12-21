@@ -1,46 +1,29 @@
-# iframe 集成契约
+# iframe 业务页面集成契约（标准 extension V2）
 
 ## 元信息
 
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `iframe-integration/plugin`、`iframe-integration/service`、宿主 `dist/index.html` 接线 |
-| 最近一次修订日期 | 2026-12-16 |
-| 关联 feature | F_08_iframe-integration.md |
+| 关联模块 | `dataswarm/extension/iframe_pages/`、`dataswarm/knowledge/service/frontend_pages.py` |
+| 最近一次修订日期 | 2026-12-18 |
+| 关联 feature | [F_15_iframe-pages-extension.md](../features/F_15_iframe-pages-extension.md)（取代旧 `iframe-integration/` 契约） |
 
 ## 范围 / 边界
 
-本规约管：iframe 页面与宿主之间的参数、导航、布局、工作空间、API 与安装接线契约。
+本规约管：6 个业务页面 iframe 的插件包、知识引擎页面托管路由、Iframe URL 参数、工作空间上下文与来源边界。
 
-本规约不管：宿主基座内部实现（由 patch 归档）、知识引擎业务接口语义（S08 等）、
-前端分析工作台内部状态（S14）、构建归档流程（S15）。
+本规约不管：宿主扩展槽位/组件实现、知识引擎业务接口语义（S08）、字体/产品前端业务页面内部状态、构建归档流程（S15）。
 
 ## 不变量
 
-1. **侧栏唯一**：主界面只有宿主原生一套侧栏与导航；iframe 内 `app-shell` rail、
-   `session-sidebar-rail`、`app-connection-toast` 与官方 iframe 控件条均不显示，业务区铺满。
-2. **src 参数契约**：iframe 地址为 `<SERVICE_BASE>/embed?page=<page>&workspace_id=<ws>&embed=1`；
-   `page` 决定直达路由，`workspace_id` 由插件显式写入，不依赖隐式会话推导。
-3. **页面映射固定**：`data-management` → `/data-management`，`data-source` → `/data-source`，
-   `metrics-v2` → `/dataagent/metrics-v2`，`glossary` → `/dataagent/glossary`，
-   `business-knowledge` → `/dataagent/knowledge`；共 5 页，不动态扩展。
-4. **原生导航转发**：`host-bridge.js` 在捕获阶段拦截宿主原生 5 个数据菜单点击并
-   `preventDefault`，转发到隐藏的插件菜单实例触发 `application.menu.main` iframe；
-   插件自身注入的菜单按钮不显示，但触发锚点保留。
-5. **非数据页不拦截**：任务、技能、逆向工程、知识、设置等原生入口不产生 iframe。
-6. **工作空间显式化**：iframe 内同源 `/api/` 请求统一补 `workspace_id`；
-   需要工作空间的业务接口必须携带该参数；全局元数据接口不带属于后端契约。
-7. **API 链路**：`/api/dataagent/*` 由前端 bundle 改写直连知识引擎（CORS 允许）；
-   `:8399` 静态托管 `ds-dist/`、`/api/web-config`、workspace 映射，
-   并在 `DS_BACKEND_BASE` 下保留原样反代兜底；两条链路都不得返回内置 mock 种子。
-8. **剪贴板兜底**：宿主 sandbox 不授予 `allow-clipboard-write`；复制操作在
-   `clipboard.writeText` 失败时必须回落 `document.execCommand('copy')`，不得直接判失败。
-9. **宿主改动可逆**：宿主侧唯一改动为 `index.html` 的一行 `host-bridge.js` 脚本，
-   由 `install-host-bridge.mjs` 安装并生成备份，`uninstall` 可完整还原；不改任何业务源码。
-10. **安装自包含**：安装脚本不依赖绝对路径，宿主 index 用显式参数或 `DS_DIST_INDEX`，
-    端口可配；网关 WS 适配器随交付提供；ZIP 时间戳固定可复现、同版本重复安装跳过。
-11. **交付边界**：本次内容全部为新增文件，不含基座源码、dist 快照或
-    `dataswarm/patch/dataswarm.patch` 变更；基座升级另走 patch 归档 MR 并声明合入顺序。
-12. **运行前置**：需已启动 DataSwarm 服务栈（`:30003`、`:30000`）、`:30002` 宿主与 Node 18+，
-    单独检出本仓不起服务。
+1. **插件自包含且仅贡献 UI**：`dataswarm/extension/iframe_pages/` 只包含 `manifest.json` 与 `entry.py`；不携带前端构建产物、mock、反代、安装脚本或宿主注入脚本。插件通过 `dataswarm/extension_runtime.py` 的 `manifest.json` 自动发现逻辑首次部署。
+2. **槽位契约**：`manifest.json` 声明 `application.menu`（每页一个实例）、`application.menu.main`（`Iframe` 根）和 `application.sidebar.footer`；实例键固定为 `ds.page.<page_id>`，`menu.main` 的 `ui.ready` 复用宿主传入的 `instance_key`。
+3. **6 个页面固定**：`data-management`（数据资产）、`data-source`（数据接入）、`metrics-v2`（指标语义）、`glossary`（业务术语）、`business-knowledge`（业务知识）、`semantic-browser`（本体工作台），不动态扩展。
+4. **页面由知识引擎同源托管**：产品前端源码位于 `dataswarm/frontend/`；知识引擎（默认 `127.0.0.1:30003`）提供 `GET /embed` 及 `/data-management`、`/data-source`、`/dataagent/*` 等 SPA 路由返回产品前端 `index.html`，静态资产（`/assets/*` 等）来自 `DATASWARM_FRONTEND_DIST` 或包内 `dataswarm/frontend/dist`；不遮蔽 `/api/*`、`/internal/*`、`/healthz`、`/ws`；路径拒绝目录穿越。
+5. **Iframe URL 契约**：`{DATASWARM_ENGINE_PUBLIC_URL 或 DATASWARM_ENGINE_URL}/embed?page=<page_id>&workspace_id=<workspace_id>&embed=1`；默认引擎地址 `http://127.0.0.1:30003`。`embed` 模式（按 `page` 直达业务页、隐藏自身外壳、读取 `workspace_id`）由 `dataswarm/frontend/src/EmbedApp.tsx` 实现，不在服务或插件中注入运行时脚本。
+6. **同源 API / 来源隔离**：iframe 页面与知识引擎 API 同源，页面直接请求 `/api/dataagent/*`（无需 CORS）；引擎 origin 必须与宿主 `app_web` 不同来源，确保宿主 `Iframe` 保留页面存储来源（`allow-same-origin`）。
+7. **工作空间上下文**：DataSwarm 宿主在本插件的 `application.sidebar.footer` 复用工作空间选择器。按宿主 `dw.workspace`、配置默认、系统默认、唯一空间解析，无有效选择时等待用户选择。新建成功自动选中。主区用确认后的 ID 更新受管 iframe 的 `workspace_id`，子页面在首次请求前读取该参数。其他插件不受影响。普通 V2 宿主在选项数不超过协议上限时使用 `Select` 和 `ui.change`，超限时只显示文字。
+8. **宿主零注入**：不修改宿主 `index.html`，不注入 `host-bridge.js`/`embed-boot.js`，不依赖宿主 DOM testid/class/图标/样式重写；宿主菜单按插件组件默认外观渲染。
+9. **进程与生命周期**：不新增插件 sidecar 进程；知识引擎作为独立 runtime 随 DataSwarm 应用启动/停止，宿主扩展 V2 负责插件安装/卸载/重载；不再存在 `:8399` 服务。
+10. **旧集成层移除**：`iframe-integration/` 及其 `ds-dist/`、`service.mjs`、`host/` 交付整体删除；历史基座前端补丁残留另行审计清理。

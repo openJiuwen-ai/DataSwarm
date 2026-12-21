@@ -6,8 +6,8 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | scripts/dataswarm/fork/、assemble_build.py、build_dataswarm_dist.py、dataswarm/baseline.json |
-| 最近一次修订日期 | 2026-12-17 |
-| 关联 feature | F_06_product-skills-and-patch-only-mr.md、F_08_baseline-untagged-commit.md、[F_13](../features/F_13_backend-system-extensions.md) |
+| 最近一次修订日期 | 2026-12-20 |
+| 关联 feature | F_06_product-skills-and-patch-only-mr.md、F_08_baseline-untagged-commit.md、[F_13](../features/F_13_backend-system-extensions.md)、[F_16](../features/F_16_duckdb-bundled-excel-extension.md) |
 
 ## 范围 / 边界
 
@@ -15,7 +15,7 @@
 
 ## 产品资源与实例初始化
 
-产品本体及 OSSIE 文件位于 `dataswarm/resources/`。构建时将 `deploy/schema/` 注入 `dataswarm/resources/deploy-schema/`，wheel 校验四个插件所需资产、双方言 DDL 和独立 dwcli。基座包不接收产品资源。
+产品本体及 OSSIE 文件位于 `dataswarm/resources/`。构建时将 `deploy/schema/` 注入 `dataswarm/resources/deploy-schema/`，wheel 校验四个插件所需资产、双方言 DDL 和独立 dwcli。DuckDB excel 扩展按 `pyproject.toml` 精确锁定的 duckdb 版本与支持的平台从官方扩展仓库下载，注入 `dataswarm/resources/duckdb-extensions/v<版本>/<平台>/` 随 wheel 分发；运行时优先加载包内匹配扩展，缺失或失败再回退环境已装扩展与 pandas。基座包不接收产品资源。
 产品启动先确定实例，再准备模型默认值、结果保护、技能及首次插件部署。初始化取消、失败或只查询状态时不部署。显式的上下文窗口、温度和开关值优先，宿主动态新增模型仍有原有运行时回退。
 
 ## 不变量

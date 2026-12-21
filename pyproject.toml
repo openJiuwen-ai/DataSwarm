@@ -92,7 +92,8 @@ dependencies = [
     "scipy>=1.11",
     "pymysql>=1.1.0",
     "sqlalchemy>=2.0,<3",
-    "duckdb>=1.0,<2",
+    # 精确锁定：发布包内置的 DuckDB excel 扩展与 duckdb 版本绑定（见 build_dataswarm_dist.py）
+    "duckdb==1.5.6",
     # excel 数据源（.xlsx 直读；.xls 经 pandas+xlrd 转换后走 read_xlsx）
     "openpyxl>=3.1",
     "xlrd>=2.0",
@@ -231,7 +232,7 @@ namespaces = false
 [tool.setuptools.package-data]
 "*" = ["LICENSE"]
 dataswarm = ["skills/**/*", "skills/*", "knowledge/engine/analysis/references/*.md", "baseline.json",
-             "extension/**/*", "resources/**/*"]
+             "extension/**/*", "resources/**/*", "frontend/dist/**/*", "frontend/dist/*"]
 jiuwenswarm = [
     "channels/process_cli/protocol/schema.json",
     "agents/harness/common/auto_harness/issue_fix/code_rule.txt",

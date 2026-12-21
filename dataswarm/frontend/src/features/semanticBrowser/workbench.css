@@ -1,0 +1,1214 @@
+.ow-app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  min-width: 0;
+  background: var(--color-surface-page);
+  color: var(--color-text-primary);
+  font: 13px var(--font-body);
+}
+.ow-app * {
+  box-sizing: border-box;
+}
+.ow-app button,
+.ow-app .ow-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--color-border-default);
+  background: var(--color-surface-card);
+  border-radius: 6px;
+  color: var(--color-text-primary);
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: none;
+}
+.ow-app button:hover {
+  background: var(--color-action-primary-subtle);
+}
+.ow-app button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ow-app .ow-primary {
+  background: var(--color-action-primary);
+  color: var(--color-text-inverse);
+  border-color: var(--color-action-primary);
+}
+.ow-app h1,
+.ow-app h2,
+.ow-app h3,
+.ow-app p {
+  margin: 0;
+}
+.ow-app h1 {
+  font-size: 20px;
+  font-weight: 600;
+}
+.ow-app h2 {
+  font-size: 22px;
+  font-weight: 600;
+}
+.ow-app h3 {
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ow-app small,
+.ow-muted {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 1.8;
+}
+.ow-app p {
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+.ow-app code {
+  font: 11px var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.ow-app pre {
+  overflow: auto;
+  font: 11px var(--font-mono);
+  max-width: 100%;
+}
+.ow-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 19px 24px;
+  gap: 16px;
+  border-bottom: 1px solid var(--color-border-default);
+  background: var(--color-surface-card);
+}
+.ow-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ow-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.ow-grow {
+  flex: 1;
+}
+.ow-nav {
+  width: 205px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--color-border-default);
+  padding: 15px 11px;
+  background: var(--color-surface-card);
+  overflow: auto;
+}
+.ow-section-label {
+  color: var(--color-text-meta);
+  font-size: 11px;
+  margin: 17px 9px 9px;
+}
+.ow-nav > button {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  margin: 3px 0;
+  padding: 10px;
+  gap: 9px;
+  text-align: left;
+}
+.ow-nav button.active {
+  color: var(--color-text-link);
+  background: var(--color-action-primary-subtle);
+  font-weight: 600;
+}
+.ow-section-label button {
+  border: 0;
+  padding: 3px;
+  background: transparent;
+}
+.ow-nav button small {
+  margin-left: auto;
+}
+.ow-view-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ow-view-dot {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--color-text-meta);
+  flex-shrink: 0;
+}
+.ow-nav-note {
+  margin: 8px;
+}
+.ow-nav-foot {
+  border-top: 1px solid var(--color-border-default);
+  padding: 15px 9px;
+  margin-top: 30px !important;
+  color: var(--color-text-meta);
+  font-size: 11px;
+}
+.ow-workspace {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ow-directory {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.ow-catalog {
+  display: flex;
+  flex-direction: column;
+  width: 270px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--color-border-default);
+  padding: 22px 12px 12px;
+}
+.ow-catalog h2 {
+  font-size: 14px;
+}
+.ow-catalog > .ow-between {
+  padding: 0 6px;
+  margin-bottom: 15px;
+}
+.ow-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-border-default);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 0 0 16px;
+  color: var(--color-text-meta);
+}
+.ow-app .ow-search input {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  min-width: 0;
+  outline: 0;
+  flex: 1;
+  width: 100%;
+}
+.ow-catalog-list {
+  overflow: auto;
+  min-height: 0;
+}
+.ow-catalog-list > button {
+  width: 100%;
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 11px;
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 13px 10px;
+  margin: 3px 0;
+  text-align: left;
+}
+.ow-catalog-list > button.selected {
+  background: var(--color-action-primary-subtle);
+  border-color: var(--color-border-accent);
+}
+.ow-catalog-list strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ow-catalog-list small {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+}
+.ow-kind-entity {
+  --ow-kind-color: var(--color-knowledge-entity);
+}
+.ow-kind-term {
+  --ow-kind-color: var(--color-knowledge-term);
+}
+.ow-kind-metric {
+  --ow-kind-color: var(--color-knowledge-metric);
+}
+.ow-kind-rule {
+  --ow-kind-color: var(--color-knowledge-rule);
+}
+.ow-kind-mapping {
+  --ow-kind-color: var(--color-knowledge-mapping);
+}
+.ow-kind-example {
+  --ow-kind-color: var(--color-knowledge-example);
+}
+.ow-kind-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 33px;
+  height: 33px;
+  border-radius: 8px;
+  background: var(--ow-kind-color, var(--color-knowledge-example));
+  color: var(--color-text-inverse);
+  flex-shrink: 0;
+}
+.ow-detail {
+  flex: 1;
+  min-width: 0;
+  padding: 28px 30px;
+  overflow: auto;
+}
+.ow-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ow-detail-heading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 20px 0 13px;
+  flex-wrap: wrap;
+}
+.ow-detail-heading > .ow-kind-icon {
+  width: 42px;
+  height: 42px;
+}
+.ow-description {
+  color: var(--color-text-secondary);
+  margin-bottom: 20px !important;
+}
+.ow-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  font-size: 10px;
+  background: var(--color-surface-page);
+  border: 1px solid var(--color-border-default);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.ow-tabs {
+  display: flex;
+  gap: 22px;
+  border-bottom: 1px solid var(--color-border-default);
+  margin: 12px 0 22px;
+  overflow: auto;
+}
+.ow-tabs button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 11px 0;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+.ow-tabs button.active {
+  box-shadow: inset 0 -2px 0 var(--color-text-primary);
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+.ow-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(210px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.ow-card {
+  padding: 18px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 9px;
+  background: var(--color-surface-card);
+  min-width: 0;
+}
+.ow-card h3 {
+  margin-bottom: 13px;
+}
+.ow-card p {
+  margin: 10px 0 15px;
+}
+.ow-card h3:not(:first-child) {
+  margin-top: 24px;
+}
+.ow-empty {
+  padding: 45px 20px;
+  text-align: center;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 2;
+}
+.ow-empty p {
+  margin: 10px 0 18px;
+}
+.ow-error {
+  padding: 12px 16px;
+  margin: 10px;
+  border: 1px solid var(--color-border-warning);
+  background: var(--color-feedback-warning-subtle);
+  color: var(--color-feedback-warning);
+  border-radius: 7px;
+  line-height: 1.8;
+}
+.ow-notice {
+  padding: 11px 14px;
+  background: var(--color-feedback-warning-subtle);
+  color: var(--color-feedback-warning);
+  border-radius: 6px;
+  margin: 13px 0 !important;
+  font-size: 11px;
+}
+.ow-warnings {
+  padding: 8px 18px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+.ow-app label {
+  font-size: 12px;
+}
+.ow-app input:not([type='checkbox']),
+.ow-app textarea,
+.ow-app select {
+  background: var(--color-surface-card);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-default);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12px;
+}
+.ow-app textarea {
+  resize: vertical;
+  min-height: 82px;
+}
+.ow-app input[type='checkbox'] {
+  accent-color: var(--color-action-primary);
+}
+.ow-property-toolbar {
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.ow-property-toolbar > div {
+  display: flex;
+  gap: 7px;
+}
+.ow-switch {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 7px;
+  background: var(--color-surface-card);
+}
+.ow-switch button {
+  background: transparent;
+  border: 0;
+  white-space: nowrap;
+}
+.ow-switch button.active {
+  background: var(--color-action-primary-subtle);
+  color: var(--color-text-link);
+}
+.ow-table-scroll {
+  overflow: auto;
+  padding: 0;
+  margin-bottom: 18px;
+}
+.ow-app table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+.ow-app th {
+  color: var(--color-text-meta);
+  font-weight: 500;
+  font-size: 11px;
+}
+.ow-app td,
+.ow-app th {
+  border-bottom: 1px solid var(--color-border-default);
+  padding: 12px 14px;
+  white-space: nowrap;
+}
+.ow-app td small {
+  display: block;
+}
+.ow-app .ow-text-button {
+  border: 0;
+  padding: 0;
+  color: var(--color-text-link);
+  background: transparent;
+}
+.ow-table-note {
+  padding: 12px 14px;
+  font-size: 10px;
+  color: var(--color-text-meta);
+  margin: 0 !important;
+}
+.ow-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 15px;
+  margin-bottom: 17px;
+}
+.ow-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.ow-relation-row {
+  width: 100%;
+  justify-content: space-between !important;
+  border: 0 !important;
+  padding: 13px 0 !important;
+  border-bottom: 1px solid var(--color-border-default) !important;
+  text-align: left;
+}
+.ow-relation-row > span {
+  overflow-wrap: anywhere;
+}
+.ow-graph-workspace {
+  display: flex;
+  flex-direction: column;
+  padding: 28px;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.ow-graph-workspace > .ow-between {
+  margin-bottom: 22px;
+}
+.ow-graph-tools {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.ow-graph-tools .ow-search {
+  margin: 0;
+  max-width: 280px;
+}
+.ow-canvas {
+  /* 填满工作区的剩余高度，底边始终在可见范围内：点选节点后的信息框不会被窗口底部挡住 */
+  flex: 1 1 0;
+  min-height: 240px;
+  background: var(--color-surface-page);
+  border: 1px solid var(--color-border-default);
+  border-radius: 9px;
+}
+.ow-app .react-flow__node {
+  background: var(--color-surface-card);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-strong);
+  border-left: 3px solid var(--ow-kind-color, var(--color-border-strong));
+  border-radius: 10px;
+  padding: 14px;
+  box-shadow: var(--effect-shadow-sm);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.ow-app .react-flow__node:hover {
+  border-color: var(--ow-kind-color, var(--color-border-hover));
+  box-shadow: var(--effect-shadow-md);
+}
+.ow-app .react-flow__node.selected {
+  border-color: var(--color-action-primary);
+  box-shadow:
+    0 0 0 3px var(--color-action-primary-subtle),
+    var(--effect-shadow-md);
+}
+.ow-graph-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+.ow-graph-copy {
+  min-width: 0;
+}
+.ow-graph-label .ow-kind-icon {
+  width: 32px;
+  height: 32px;
+}
+.ow-graph-label strong {
+  display: block;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ow-graph-label small {
+  display: block;
+  margin-top: 5px;
+}
+.ow-app .react-flow__handle {
+  background: var(--color-border-strong);
+  border-color: var(--color-surface-card);
+}
+.ow-app .react-flow__controls {
+  box-shadow: var(--effect-shadow-sm);
+}
+.ow-app .react-flow__controls button {
+  border-radius: 0;
+  padding: 6px;
+  background: var(--color-surface-card);
+  color: var(--color-text-primary);
+  border-color: var(--color-border-default);
+}
+.ow-app .react-flow__controls button svg {
+  fill: currentColor;
+}
+.ow-overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--color-backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  padding: 20px;
+}
+.ow-dialog {
+  width: min(720px, 95vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-border-default);
+  border-radius: 12px;
+  box-shadow: var(--effect-shadow-xl);
+}
+.ow-dialog > header,
+.ow-profile > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 19px 24px;
+  border-bottom: 1px solid var(--color-border-default);
+  gap: 12px;
+}
+.ow-dialog > header h2 {
+  font-size: 18px;
+}
+.ow-dialog > header button {
+  border: 0;
+  padding: 3px;
+}
+.ow-dialog-body {
+  padding: 21px 24px;
+  overflow: auto;
+  min-height: 0;
+}
+.ow-dialog-body > label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 15px 0;
+}
+.ow-dialog-body > label.ow-check {
+  flex-direction: row;
+  align-items: center;
+}
+.ow-dialog > footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  padding: 15px 24px;
+  border-top: 1px solid var(--color-border-default);
+}
+.ow-member-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  max-height: 330px;
+  overflow: auto;
+  margin: 13px 0;
+}
+.ow-member-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.ow-member-list strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+.ow-member-list small {
+  display: block;
+}
+.ow-profile-overlay {
+  justify-content: flex-end;
+  padding: 0;
+}
+.ow-profile {
+  height: 100%;
+  width: 530px;
+  max-width: 100vw;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface-card);
+  box-shadow: var(--effect-shadow-xl);
+}
+.ow-profile h2 {
+  font-size: 21px;
+  margin-top: 6px;
+}
+.ow-profile-body {
+  padding: 22px 25px;
+  overflow: auto;
+  flex: 1;
+}
+.ow-profile-body > p {
+  margin: 15px 0;
+}
+.ow-profile-body > .ow-card {
+  margin: 18px 0 24px;
+}
+.ow-profile-body > .ow-card code {
+  display: block;
+  margin: 10px 0;
+}
+.ow-profile-body > h3 {
+  margin-bottom: 16px;
+}
+.ow-field-browser {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+.ow-back {
+  align-self: flex-start;
+  margin: 10px 20px;
+  color: var(--color-text-link);
+  font-size: 12px;
+}
+@media (max-width: 1200px) {
+  .ow-nav {
+    width: 175px;
+  }
+  .ow-catalog {
+    width: 225px;
+  }
+  .ow-detail {
+    padding: 23px 20px;
+  }
+  .ow-overview {
+    grid-template-columns: 1fr;
+  }
+  .ow-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .ow-topbar {
+    padding: 16px 20px;
+  }
+}
+@media (max-width: 760px) {
+  .ow-app {
+    height: auto;
+    min-height: 100%;
+    overflow: auto;
+  }
+  .ow-topbar {
+    flex-wrap: wrap;
+    padding: 16px;
+  }
+  .ow-layout {
+    flex-direction: column;
+  }
+  .ow-nav {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border-default);
+    padding: 8px;
+  }
+  .ow-nav > button {
+    width: auto;
+    margin: 0;
+    padding: 7px 9px;
+    max-width: 200px;
+  }
+  .ow-section-label {
+    margin: 8px;
+    width: 100%;
+  }
+  .ow-nav-foot {
+    display: none;
+  }
+  .ow-workspace {
+    overflow: visible;
+  }
+  .ow-directory {
+    flex-direction: column;
+  }
+  .ow-catalog {
+    width: 100%;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border-default);
+    padding: 16px;
+  }
+  .ow-catalog-list {
+    display: flex;
+    gap: 5px;
+    overflow: auto;
+  }
+  .ow-catalog-list > button {
+    min-width: 160px;
+    width: 160px;
+  }
+  .ow-detail {
+    padding: 20px 16px;
+  }
+  .ow-detail-heading h2 {
+    font-size: 21px;
+  }
+  .ow-graph-workspace {
+    padding: 20px 16px;
+    overflow: visible;
+  }
+  .ow-canvas {
+    height: 500px;
+    min-height: 500px;
+  }
+  .ow-graph-tools .ow-grow {
+    display: none;
+  }
+  .ow-member-list {
+    grid-template-columns: 1fr;
+  }
+  .ow-dialog-body {
+    padding: 18px;
+  }
+  .ow-app table {
+    min-width: 450px;
+  }
+  .ow-overlay {
+    padding: 12px;
+  }
+  .ow-profile-overlay {
+    padding: 0;
+  }
+  .ow-tabs {
+    gap: 18px;
+  }
+  .ow-topbar h1 {
+    font-size: 18px;
+  }
+  .ow-profile-body {
+    padding: 20px;
+  }
+}
+
+.ow-app .react-flow__handle {
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--color-surface-card);
+  background: var(--color-action-primary);
+  cursor: crosshair;
+}
+.ow-app .react-flow__handle:hover {
+  box-shadow: 0 0 0 5px var(--color-action-primary-subtle);
+}
+.ow-app .ow-focused {
+  border-color: var(--color-action-primary);
+  box-shadow:
+    0 0 0 3px var(--color-action-primary-subtle),
+    var(--effect-shadow-md);
+}
+.ow-relations-directory {
+  padding: 28px;
+  overflow: auto;
+  flex: 1;
+  min-width: 0;
+}
+.ow-relations-directory > .ow-between {
+  margin-bottom: 20px;
+}
+.ow-graph-hint {
+  margin: 0 0 12px !important;
+}
+.ow-fieldset {
+  border: 1px solid var(--color-border-default);
+  border-radius: 7px;
+  padding: 12px;
+  margin: 16px 0;
+}
+.ow-fieldset legend {
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.ow-scope-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  max-height: 180px;
+  overflow: auto;
+}
+.ow-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ow-entry-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  margin: 10px 0;
+}
+.ow-entry-row input,
+.ow-entry-row select {
+  min-width: 0;
+  width: 100%;
+}
+.ow-dialog-body section > label,
+.ow-block-label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 15px 0;
+}
+.ow-dialog-body section > label.ow-check {
+  flex-direction: row;
+}
+.ow-dialog-body select[multiple] {
+  min-height: 130px;
+}
+.ow-history-row {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--color-border-default);
+}
+.ow-history-row strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+.ow-history-row p {
+  margin: 4px 0;
+}
+.ow-preview {
+  margin-top: 20px;
+}
+.ow-preview .ow-table-scroll {
+  margin-top: 14px;
+}
+.ow-usage-results {
+  margin-top: 22px;
+}
+.ow-usage-results h3 {
+  margin-top: 20px;
+}
+.ow-usage-results p {
+  margin: 9px 0;
+}
+.ow-usage-results .ow-card {
+  margin: 12px 0;
+}
+@media (max-width: 760px) {
+  .ow-relations-directory {
+    padding: 20px 16px;
+  }
+  .ow-scope-list {
+    grid-template-columns: 1fr;
+  }
+  .ow-entry-row {
+    gap: 5px;
+  }
+  .ow-entry-row button {
+    padding: 5px;
+  }
+  .ow-preview .ow-table-scroll {
+    max-width: 100%;
+  }
+}
+.ow-graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 6px;
+}
+.ow-graph-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.ow-graph-legend i {
+  display: inline-block;
+  width: 18px;
+  border-top: 2px solid;
+}
+.ow-graph-legend .ow-line-manual {
+  border-top-color: var(--color-action-primary);
+}
+.ow-graph-legend .ow-line-derived {
+  border-top-color: var(--color-border-strong);
+}
+.ow-facts {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0;
+}
+.ow-facts > div {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 12px;
+}
+.ow-facts dt {
+  color: var(--color-text-secondary);
+}
+.ow-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ow-facts dd p {
+  margin: 0 0 2px;
+}
+.ow-history-embedded .ow-history-row:last-of-type {
+  border-bottom: none;
+}
+.ow-catalog-more {
+  width: 100%;
+  margin: 6px 0 2px;
+  border-style: dashed;
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+.ow-expression {
+  margin: 16px 0 14px;
+}
+.ow-expression h4,
+.ow-dependencies h4 {
+  margin: 0 0 7px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ow-expression pre {
+  margin: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 7px;
+  background: var(--color-surface-page);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ow-card details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ow-dependencies {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ow-dependencies h4 {
+  margin: 0 4px 0 0;
+}
+
+/* 关系图的物理绑定层：数据表节点、绑定连线图例、点选节点后的信息框 */
+.ow-canvas {
+  position: relative;
+}
+.ow-app .react-flow__node.ow-table-node {
+  padding: 0;
+  border-left-width: 1px;
+  border-radius: 8px;
+  cursor: default;
+}
+.ow-app .ow-table-node .react-flow__handle {
+  opacity: 0;
+}
+.ow-graph-table-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--color-border-default);
+  background: var(--color-surface-page);
+  font-size: 12px;
+}
+.ow-graph-table-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ow-graph-table-head small {
+  margin-left: auto;
+  color: var(--color-text-meta);
+  white-space: nowrap;
+}
+.ow-graph-column {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px 0 24px;
+  font-size: 11px;
+}
+.ow-graph-column > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ow-graph-column > small {
+  margin-left: auto;
+  color: var(--color-text-meta);
+  white-space: nowrap;
+}
+.ow-graph-column.ow-bound::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-action-primary);
+}
+.ow-graph-column.ow-hot {
+  background: var(--color-action-primary-subtle);
+  font-weight: 600;
+}
+.ow-graph-column-more {
+  color: var(--color-text-meta);
+}
+.ow-graph-legend .ow-line-binding {
+  border-top-style: dashed;
+  border-top-color: var(--color-text-meta);
+}
+.ow-graph-info {
+  position: absolute;
+  z-index: 6;
+  width: 300px;
+  overflow: auto;
+  padding: 14px;
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-border-default);
+  border-radius: 12px;
+  box-shadow: var(--effect-shadow-lg);
+}
+.ow-graph-info-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.ow-graph-info-head > div {
+  min-width: 0;
+}
+.ow-graph-info-head strong,
+.ow-graph-info-head small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ow-graph-info-head button {
+  margin-left: auto;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  flex-shrink: 0;
+}
+.ow-graph-info h4 {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+.ow-graph-info-text {
+  margin: 8px 0 0;
+  line-height: 1.7;
+}
+.ow-app .ow-graph-info-row {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  width: 100%;
+  margin: 3px 0;
+  padding: 7px 9px;
+  text-align: left;
+}
+.ow-graph-info-row > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ow-app .ow-graph-info-row small {
+  flex-basis: 100%;
+  margin-left: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--color-text-meta);
+}
+.ow-app .ow-graph-info-link {
+  margin-top: 14px;
+}
+.ow-graph-info-columns {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ow-graph-info-columns li {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 2px 4px 14px;
+  font-size: 12px;
+}
+.ow-graph-info-columns li.ow-bound::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin-top: -2px;
+  border-radius: 50%;
+  background: var(--color-action-primary);
+}
+.ow-graph-info-columns small {
+  color: var(--color-text-meta);
+  white-space: nowrap;
+}
+.ow-kind-table {
+  --ow-kind-color: var(--color-text-secondary);
+}
+.ow-graph-info-right {
+  right: 12px;
+}
+.ow-graph-info-left {
+  left: 12px;
+}

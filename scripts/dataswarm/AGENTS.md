@@ -12,7 +12,7 @@
 | fork/sync_baseline.py | 仅三方合并基座子树，生成独立升级分支，不移动当前工作区 |
 | fork/onboard.py、setup_dev.py | 开源贡献者环境、可选内部基座工作仓 |
 | fork/dev_workspace.py | 同目录恢复被忽略的基座、检查本地修改、保存供归档的基座快照 |
-| build_dataswarm_dist.py、release_dataswarm.py | 干净对象树导出、前端构建产物与产品包 DDL 注入、wheel 自检。校验 OSSIE、本体、dwcli 及系统插件，不允许业务资产落回基座 |
+| build_dataswarm_dist.py、release_dataswarm.py | 干净对象树导出、前端构建产物与产品包 DDL 注入、内置 DuckDB excel 扩展下载注入、wheel 自检。校验 OSSIE、本体、dwcli 及系统插件，不允许业务资产落回基座 |
 
 ## 当前约束
 

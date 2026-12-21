@@ -1984,7 +1984,7 @@ requires-dist = [
     { name = "dingtalk-stream", marker = "extra == 'harmony'", specifier = ">=0.24.3" },
     { name = "discord-py", specifier = ">=2.4.0,<3" },
     { name = "discord-py", marker = "extra == 'harmony'", specifier = ">=2.4.0" },
-    { name = "duckdb", specifier = ">=1.0,<2" },
+    { name = "duckdb", specifier = "==1.5.6" },
     { name = "fastapi", specifier = ">=0.115,<1.0" },
     { name = "fastapi", marker = "extra == 'harmony'", specifier = ">=0.115" },
     { name = "fastmcp", specifier = ">=2.14.2,<3.4.1" },

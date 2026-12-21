@@ -78,7 +78,7 @@ def list_workspaces() -> dict:
                 "sources": [
                     {"source_id": source["source_id"], "name": source["name"],
                      "type": source["source_type"]}
-                    for source in _registered_sources_for_workspace(ctx.workspace_id)
+                    for source in _registered_sources_for_workspace(ctx.workspace_id, ctx.metadata_db_ref)
                 ],
                 "metadata": _summary(ctx.metadata_db_ref),
                 "description": ctx.description,
@@ -111,10 +111,14 @@ def list_business_sources() -> dict:
     return {"sources": sources}
 
 
-def _registered_sources_for_workspace(workspace_id: str) -> list[dict]:
+def _registered_sources_for_workspace(
+    workspace_id: str, metadata_db_ref: str | None = None
+) -> list[dict]:
     from ..datasource import store
 
     try:
+        if metadata_db_ref:
+            return store.list_sources_for_meta(metadata_db_ref, workspace_id)
         return store.list_sources(workspace_id=workspace_id)
     except Exception as exc:
         logger.debug("[workspace] 读取工作空间源列表失败 workspace_id=%s: %s", workspace_id, exc)
@@ -196,7 +200,7 @@ def update_workspace(workspace_id: str, payload: dict) -> dict:
             "sources": [
                 {"source_id": source["source_id"], "name": source["name"],
                  "type": source["source_type"]}
-                for source in _registered_sources_for_workspace(clean_id)
+                for source in _registered_sources_for_workspace(clean_id, updated.metadata_db_ref)
             ],
             "metadata": _summary(updated.metadata_db_ref),
             "description": updated.description,
@@ -354,7 +358,7 @@ def _registered_sources() -> list[dict]:
     sources: list[dict] = []
     for context in contexts:
         try:
-            rows = store.list_sources(workspace_id=context.workspace_id)
+            rows = store.list_sources_for_meta(context.metadata_db_ref, context.workspace_id)
         except Exception as exc:  # noqa: BLE001 —— 新空间元库表未建时由 ensure 兜底
             logger.debug("[workspace] 读取工作空间源列表失败 workspace_id=%s: %s",
                          context.workspace_id, exc)

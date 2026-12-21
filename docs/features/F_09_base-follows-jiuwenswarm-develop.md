@@ -37,7 +37,7 @@
   - 流式请求失败（含重复 request_id）统一发 `chat.error` 并结束处理状态；
   - 模型列表与保存使用 `context_window_tokens`；
   - 桌面端拖放目录被拒绝，数据源目录通过「选择目录」按钮填写。
-- 产品保留：模型条目未配置上下文窗口时按 1M 处理；数据技能由 `dataswarm.skill_runtime.ensure_product_skills` 部署；
+- 产品保留：数据技能由 `dataswarm.skill_runtime.ensure_product_skills` 部署；
   `dataswarm*` 入口经 `dataswarm.boot` 启动。
 - `tests/conftest.py` 在收集测试之前把 `HOME`、数据目录、配置目录指向私有临时目录，测试导入基座时不读写真实用户目录。
 - 依赖跟随上游：`openjiuwen`、`agent-gateway`、`openjiuwen-e2a` 等按上游锁定版本，`uv.lock` 重新生成。

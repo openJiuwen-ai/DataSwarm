@@ -135,7 +135,7 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
     The modules are heavy, so they are imported here rather than at module import time.
     """
     from ..engine.governance.http import InspectionHandlerMixin
-    from . import dispatch, graph_settings
+    from . import dispatch, frontend_pages, graph_settings
     from .handler_base import EngineRequestHandler
 
     class EngineHandler(InspectionHandlerMixin, EngineRequestHandler):
@@ -168,6 +168,8 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
             path = parsed.path
             if graph_settings.is_route(path):
                 graph_settings.handle(self, path, method)
+            elif frontend_pages.is_route(path):
+                frontend_pages.handle(self, path, method)
             elif path == "/healthz":
                 self._healthz()
             elif path == "/internal/analysis/session" and method == "POST":
