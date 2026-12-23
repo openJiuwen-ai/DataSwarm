@@ -30,6 +30,7 @@
   - 默认 `http://127.0.0.1:30003`（`DATASWARM_ENGINE_PORT` 可覆盖端口）。
   - iframe URL：`{engine_public_base}/embed?page=<id>&workspace_id=<ws>&embed=1`。
 - DataSwarm 宿主只适配本插件的 footer 和主区。左下角复用宿主工作空间 store、列表与创建表单，选择和新建后同步更新受管 iframe URL。宿主按上次选择、配置默认、系统默认、唯一空间解析，存在多个空间且没有有效选择时要求明确选择。原生 V2 Select 保留为兼容入口。超过 V2 的 100 项限制时只发送文字占位，DataSwarm 宿主仍从知识服务加载完整列表。
+- 宿主会话跟随同一个工作空间：新建会话写入所选空间，切换空间时刷新会话列表，并离开不属于新空间的前台会话。逻辑在宿主前端 `multi-session/state/createWorkspaceSession.ts` 和 `useWorkspaceSessions.ts`，`App.tsx` 只负责接入。
 - 插件不启动/依赖任何本地服务，不修改宿主 `index.html`，不注入 DOM/CSS；`embed` 模式由前端构建实现（前端按 `page`/`workspace_id`/`embed=1` 直达业务页）。
 
 ## 目录
@@ -55,6 +56,7 @@ dataswarm/knowledge/service/frontend_pages.py
 - `tests/unit_tests/dataagent/test_iframe_pages_extension.py`：manifest 三槽位加载、ZIP 真实 V2 包安装、菜单/Iframe/footer 渲染、工作空间切换重渲染、引擎 URL 默认值/环境变量校验、工作空间 API 不可达回退。
 - `tests/unit_tests/knowledge_engine/test_frontend_pages.py`：`/embed` 返回 SPA shell、SPA 路由 fallback、静态资产 MIME、路径穿越与缺失文件拒绝、dist 缺失 503、不遮蔽 `/api` 与 `/healthz`。
 - `node --test tests/unit_tests/dataagent/iframe_workspace.test.mjs`：挂载宿主插件槽位，验证多空间选择、新建、重新挂载及 iframe 首次数据请求。
+- `node --test tests/unit_tests/dataagent/workspace_sessions.test.mjs`：新建会话写入所选空间，切换空间时刷新会话列表、离开或保留前台会话。
 - `tests/unit_tests/dataagent/test_frontend_boundary.py`：产品前端无宿主前端 import、包含 6 个页面与 embed 路由、基座 patch 不包含 6 页前端文件且只触及基座源码。
 - `tests/unit_tests/dataagent/test_analysis_worker_extension.py`：内置插件首次部署集合包含 `dataswarm.iframe.pages`。
 - `dataswarm/frontend`：`tsc --noEmit` 与 `vite build` 通过；构建产物 dist 注入 wheel（`build_dataswarm_dist.py` 双前端构建）。

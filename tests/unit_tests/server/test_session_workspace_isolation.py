@@ -4,12 +4,16 @@
 覆盖：
 - to_session_info 透出 workspace_id
 - 项目会话列表接口（置顶 / 项目会话）的 workspace 归桶过滤
+- 分叉会话继承源会话的工作空间
 - 定时任务与数据工作空间的绑定（绑定、清除、未绑定归默认空间）
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
+from jiuwenswarm.agents.harness.common import session_ops_service
 from jiuwenswarm.runtime.cron import workspace_binding
 from jiuwenswarm.server.control.store.project_queries import (
     _workspace_bucket,
@@ -23,6 +27,7 @@ from jiuwenswarm.server.control.store.project_queries import (
 from jiuwenswarm.server.control.store.project_queries import (
     session_matches_workspace as _session_matches_workspace,
 )
+from jiuwenswarm.server.runtime.session import session_metadata
 from jiuwenswarm.server.runtime.session.session_info import to_session_info
 
 
@@ -225,6 +230,26 @@ class TestIndexedSessionsWorkspaceFilter:
         assert err is None
         assert payload["total"] == 1
         assert [s["session_id"] for s in payload["sessions"]] == ["ws-default-normal"]
+
+
+# ===========================================================================
+# 分叉会话
+# ===========================================================================
+@pytest.mark.parametrize("workspace_id", ["sales", ""])
+def test_fork_inherits_workspace(tmp_path, monkeypatch, workspace_id):
+    for module in (session_ops_service, session_metadata):
+        monkeypatch.setattr(module, "get_agent_sessions_dir", lambda: tmp_path)
+    source = tmp_path / "web_source"
+    source.mkdir()
+    (source / "metadata.json").write_text(
+        json.dumps({"session_id": "web_source", "title": "source", "workspace_id": workspace_id}), encoding="utf-8"
+    )
+
+    session_ops_service.fork_session(source_session_id="web_source", target_session_id="web_fork", channel_id="web")
+
+    forked = json.loads((tmp_path / "web_fork" / "metadata.json").read_text(encoding="utf-8"))
+    assert forked["forked_from"] == "web_source"
+    assert forked["workspace_id"] == workspace_id
 
 
 # ===========================================================================
