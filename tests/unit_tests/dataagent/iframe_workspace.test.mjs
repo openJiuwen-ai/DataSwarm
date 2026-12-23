@@ -55,9 +55,9 @@ test('host switches and creates workspaces, including when the plugin reports a 
   const root = createRoot(document.querySelector('#root'));
   const click = async (selector) => act(async () => document.querySelector(selector).click());
   function slot(slotId, instanceKey, component, props) {
-    const target = { packageId: 'dataswarm.iframe.pages', sessionId: '', slotId, instanceKey };
+    const target = { source: 'service', packageId: 'dataswarm.iframe.pages', sessionId: '', slotId, instanceKey };
     const tree = { component, key: '0', props, children: [], events: {} };
-    const instance = { frame: { target, tree, revision: 1 }, connected: true, localFrameId: 1 };
+    const instance = { target, frame: { target, tree, revision: 1 }, connected: true, localFrameId: 1 };
     const runtime = {
       subscribeInstance: () => () => {}, getInstanceVersion: () => 1, getInstance: () => instance,
       getCatalog: () => ({ getSlot: () => ({}) }), reportDisplayed() {}, bindNode: () => null,

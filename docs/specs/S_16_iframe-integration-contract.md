@@ -6,7 +6,7 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/extension/iframe_pages/`、`dataswarm/knowledge/service/frontend_pages.py` |
-| 最近一次修订日期 | 2026-12-18 |
+| 最近一次修订日期 | 2026-12-23 |
 | 关联 feature | [F_15_iframe-pages-extension.md](../features/F_15_iframe-pages-extension.md)（取代旧 `iframe-integration/` 契约） |
 
 ## 范围 / 边界
@@ -24,6 +24,7 @@
 5. **Iframe URL 契约**：`{DATASWARM_ENGINE_PUBLIC_URL 或 DATASWARM_ENGINE_URL}/embed?page=<page_id>&workspace_id=<workspace_id>&embed=1`；默认引擎地址 `http://127.0.0.1:30003`。`embed` 模式（按 `page` 直达业务页、隐藏自身外壳、读取 `workspace_id`）由 `dataswarm/frontend/src/EmbedApp.tsx` 实现，不在服务或插件中注入运行时脚本。
 6. **同源 API / 来源隔离**：iframe 页面与知识引擎 API 同源，页面直接请求 `/api/dataagent/*`（无需 CORS）；引擎 origin 必须与宿主 `app_web` 不同来源，确保宿主 `Iframe` 保留页面存储来源（`allow-same-origin`）。
 7. **工作空间上下文**：DataSwarm 宿主在本插件的 `application.sidebar.footer` 复用工作空间选择器。按宿主 `dw.workspace`、配置默认、系统默认、唯一空间解析，无有效选择时等待用户选择。新建成功自动选中。主区用确认后的 ID 更新受管 iframe 的 `workspace_id`，子页面在首次请求前读取该参数。其他插件不受影响。普通 V2 宿主在选项数不超过协议上限时使用 `Select` 和 `ui.change`，超限时只显示文字。
-8. **宿主零注入**：不修改宿主 `index.html`，不注入 `host-bridge.js`/`embed-boot.js`，不依赖宿主 DOM testid/class/图标/样式重写；宿主菜单按插件组件默认外观渲染。
-9. **进程与生命周期**：不新增插件 sidecar 进程；知识引擎作为独立 runtime 随 DataSwarm 应用启动/停止，宿主扩展 V2 负责插件安装/卸载/重载；不再存在 `:8399` 服务。
-10. **旧集成层移除**：`iframe-integration/` 及其 `ds-dist/`、`service.mjs`、`host/` 交付整体删除；历史基座前端补丁残留另行审计清理。
+8. **会话跟随工作空间**：从宿主新建的会话写入当前所选空间，分叉会话继承源会话的空间，归属在创建后保持不变。切换空间时，宿主重新加载会话列表；前台会话不属于新空间时进入新建任务页，停在数据页时保持当前数据页，回到任务页再处理。没有归属的会话和定时任务的会话以打开时的空间为准。
+9. **宿主零注入**：不修改宿主 `index.html`，不注入 `host-bridge.js`/`embed-boot.js`，不依赖宿主 DOM testid/class/图标/样式重写；宿主菜单按插件组件默认外观渲染。
+10. **进程与生命周期**：不新增插件 sidecar 进程；知识引擎作为独立 runtime 随 DataSwarm 应用启动/停止，宿主扩展 V2 负责插件安装/卸载/重载；不再存在 `:8399` 服务。
+11. **旧集成层移除**：`iframe-integration/` 及其 `ds-dist/`、`service.mjs`、`host/` 交付整体删除；历史基座前端补丁残留另行审计清理。

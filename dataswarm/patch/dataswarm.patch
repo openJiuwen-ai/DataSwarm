@@ -184,7 +184,7 @@ index d21101bd555e71b886349f32571caa2aa25c90ef..7466e6380b66fa2445f45ff04e885c8e
  from jiuwenswarm.common.paths import logger
  
 diff --git a/jiuwenswarm/agents/harness/common/rails/runtime_prompt_rail.py b/jiuwenswarm/agents/harness/common/rails/runtime_prompt_rail.py
-index e8df2ab516cae9c003a58f752e59f8f4ba380397..479046c3ee28c71ae592a414dd834603b994e136 100644
+index 682d304f61335dd4f5db61c5de510dd61f9ddb08..738e6b17e0efca172ce6a24d2f21df91355d3c00 100644
 --- a/jiuwenswarm/agents/harness/common/rails/runtime_prompt_rail.py
 +++ b/jiuwenswarm/agents/harness/common/rails/runtime_prompt_rail.py
 @@ -541,6 +541,39 @@ class RuntimePromptRail(DeepAgentRail):
@@ -304,6 +304,18 @@ index c67c41176c52688682ad9dfdfa71b0f44a215e7b..188e235b335dc391cd64e47e05e1bee2
              call_goal, cleaned_args = extract_call_goal(current_args)
              # 无论是否填了 call_goal，都写回清洗后的 arguments，避免执行侧拿到该字段。
              if tc is not None:
+diff --git a/jiuwenswarm/agents/harness/common/session_ops_service.py b/jiuwenswarm/agents/harness/common/session_ops_service.py
+index 1c2f0b2624641e5fb16bcfbb875094bd7c14e06d..b94fe55b8317ac2ca4d86d1f45047f56ad53299e 100644
+--- a/jiuwenswarm/agents/harness/common/session_ops_service.py
++++ b/jiuwenswarm/agents/harness/common/session_ops_service.py
+@@ -671,6 +671,7 @@ def fork_session(
+         # 复制源会话的项目归属字段，确保分叉会话继承原项目归属
+         "project_id": source_meta.get("project_id", ""),
+         "project_dir": source_meta.get("project_dir", ""),
++        "workspace_id": source_meta.get("workspace_id", ""),
+     }
+     metadata["moa_enabled"] = source_meta.get("moa_enabled") is True
+     source_moa_model_enabled = source_meta.get("moa_model_enabled")
 diff --git a/jiuwenswarm/agents/harness/common/tools/command_tools.py b/jiuwenswarm/agents/harness/common/tools/command_tools.py
 index 72a46e978af01d1d471246e0533ba9206c76e530..6e13ce5a02c3648ad0b9a3aee8fff27bb03d6fd9 100644
 --- a/jiuwenswarm/agents/harness/common/tools/command_tools.py
@@ -688,7 +700,7 @@ index 0000000000000000000000000000000000000000..2d792eaeab8a795747e4cf704d50900a
 +    path = shutil.which("bash")
 +    return path if path and (allow_wsl or not is_wsl_bash_path(path)) else None
 diff --git a/jiuwenswarm/channels/desktop/desktop_app.py b/jiuwenswarm/channels/desktop/desktop_app.py
-index 007ec2da3a69fec3185e6456e6de305678040d26..2ea64994795afcc84eb638420855a3cd60a9d171 100644
+index 48b22b98aedfe9d57783cdcb53a9e2993250d94f..78e0dc5a57000568c0e033e4d754df3ad7084246 100644
 --- a/jiuwenswarm/channels/desktop/desktop_app.py
 +++ b/jiuwenswarm/channels/desktop/desktop_app.py
 @@ -1,3 +1,4 @@
@@ -696,7 +708,7 @@ index 007ec2da3a69fec3185e6456e6de305678040d26..2ea64994795afcc84eb638420855a3cd
  from __future__ import annotations
  
  import argparse
-@@ -63,6 +64,7 @@ from jiuwenswarm.common.utils import (
+@@ -62,6 +63,7 @@ from jiuwenswarm.common.utils import (
      ensure_gateway_config,
      prepare_local_gateway_config,
      prepare_runtime_workspace,
@@ -704,7 +716,7 @@ index 007ec2da3a69fec3185e6456e6de305678040d26..2ea64994795afcc84eb638420855a3cd
      wait_for_pid_exit,
      wait_for_tcp_port,
  )
-@@ -1056,11 +1058,13 @@ class _WindowApi:
+@@ -1058,11 +1060,13 @@ class _WindowApi:
          self,
          initial_path: str | None = None,
          title: str | None = None,
@@ -718,7 +730,7 @@ index 007ec2da3a69fec3185e6456e6de305678040d26..2ea64994795afcc84eb638420855a3cd
          )
  
      def describe_local_files(self, paths: list[str] | None = None) -> list[dict[str, Any]]:
-@@ -1610,6 +1614,11 @@ class DesktopRuntime:
+@@ -1612,6 +1616,11 @@ class DesktopRuntime:
          # in-flight upgrade restart (old gateway shutting down) can release
          # the lock before we fail.
          self._preflight_gateway_singleton()
@@ -730,7 +742,7 @@ index 007ec2da3a69fec3185e6456e6de305678040d26..2ea64994795afcc84eb638420855a3cd
          from jiuwenswarm.extensions_v2.installation import prepare_for_launch
  
          prepare_runtime_workspace()
-@@ -1767,6 +1776,13 @@ class DesktopRuntime:
+@@ -1769,6 +1778,13 @@ class DesktopRuntime:
  
          with errors_lock:
              startup_errors = list(errors)
@@ -744,7 +756,7 @@ index 007ec2da3a69fec3185e6456e6de305678040d26..2ea64994795afcc84eb638420855a3cd
  
          # 等待期间窗口可能已关闭 (shutdown 置位 _startup_cancelled 并终结子进程),
          # 取消优先级高于等待错误, 与串行版的取消语义保持一致。
-@@ -2586,6 +2602,7 @@ class DesktopRuntime:
+@@ -2588,6 +2604,7 @@ class DesktopRuntime:
          self,
          initial_path: str | None = None,
          title: str | None = None,
@@ -752,7 +764,7 @@ index 007ec2da3a69fec3185e6456e6de305678040d26..2ea64994795afcc84eb638420855a3cd
      ) -> str | None:
          """Open a native file picker and return the selected absolute path."""
          if self.window is None or not hasattr(self.window, "create_file_dialog"):
-@@ -2595,11 +2612,16 @@ class DesktopRuntime:
+@@ -2597,11 +2614,16 @@ class DesktopRuntime:
          initial_dir = str(Path.home())
          if isinstance(initial_path, str) and initial_path.strip():
              candidate = Path(initial_path.strip()).expanduser()
@@ -807,7 +819,7 @@ index 0000000000000000000000000000000000000000..04f462475b39e40e8b0f78ad0c517346
 +
 +__all__ = ["normalize_file_extensions"]
 diff --git a/jiuwenswarm/channels/web/app_web.py b/jiuwenswarm/channels/web/app_web.py
-index 588e009d1262477157c550e34cf2bf76fe67752c..5736155648c09240ef6b23011555512c4cd62d31 100644
+index d4ac4607cae54be83af396367de539595db73224..abd7791ca058a71eac4ec0370ad566058c50b636 100644
 --- a/jiuwenswarm/channels/web/app_web.py
 +++ b/jiuwenswarm/channels/web/app_web.py
 @@ -11,6 +11,8 @@ import argparse
@@ -849,7 +861,7 @@ index 588e009d1262477157c550e34cf2bf76fe67752c..5736155648c09240ef6b23011555512c
  def _canonicalized(path: Path) -> Path:
      """Resolve ``path``, degrading to lexical normalization on failure.
  
-@@ -1945,11 +1963,13 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
+@@ -2035,11 +2053,13 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
          except (OSError, ValueError) as exc:
              raise _BadRequestError("invalid_path") from exc
  
@@ -865,7 +877,7 @@ index 588e009d1262477157c550e34cf2bf76fe67752c..5736155648c09240ef6b23011555512c
          self.end_headers()
          if self.command != "HEAD":
              self.wfile.write(data)
-@@ -2111,7 +2131,8 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
+@@ -2201,7 +2221,8 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
              raise ValueError("invalid_history_shape")
  
          history = [item for item in history_raw if isinstance(item, dict)]
@@ -875,7 +887,7 @@ index 588e009d1262477157c550e34cf2bf76fe67752c..5736155648c09240ef6b23011555512c
          timestamp = time.strftime("%Y%m%d-%H%M%S")
          filename = f"jiuwenswarm-share-{timestamp}.png"
          snapshot = {
-@@ -4002,6 +4023,20 @@ def _wait_for_tcp_port(
+@@ -4126,6 +4147,20 @@ def _wait_for_tcp_port(
      return False
  
  
@@ -896,7 +908,7 @@ index 588e009d1262477157c550e34cf2bf76fe67752c..5736155648c09240ef6b23011555512c
  def create_enterprise_app() -> Any:
      """Create the enterprise user backend served by this module."""
      from jiuwenswarm.enterprise import is_enterprise
-@@ -4194,7 +4229,7 @@ def main() -> None:
+@@ -4323,7 +4358,7 @@ def main() -> None:
          name="skill-upload-cleanup",
          daemon=True,
      ).start()
@@ -906,7 +918,7 @@ index 588e009d1262477157c550e34cf2bf76fe67752c..5736155648c09240ef6b23011555512c
      # The add-ins change this machine, so only a server that is this machine's alone offers them: the desktop's, or
      # one that listens on the loopback only (jiuwenswarm-start and jiuwenswarm-web by default; a deployment for
 diff --git a/jiuwenswarm/channels/web/frontend/index.html b/jiuwenswarm/channels/web/frontend/index.html
-index 25c3f48b0d59f3b0e3cfd37f9516e9770e92942f..134b2ed2b443af29428d416c2ff92e8b32e13d80 100644
+index 94c1e3dcf014a2b09968197fa566551db424722c..55463b93648156ee5e40b8e43b270fa67d59b0f0 100644
 --- a/jiuwenswarm/channels/web/frontend/index.html
 +++ b/jiuwenswarm/channels/web/frontend/index.html
 @@ -6,7 +6,7 @@
@@ -918,6 +930,57 @@ index 25c3f48b0d59f3b0e3cfd37f9516e9770e92942f..134b2ed2b443af29428d416c2ff92e8b
      <link rel="preconnect" href="https://fonts.googleapis.com" />
      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
      <!--
+diff --git a/jiuwenswarm/channels/web/frontend/src/App.tsx b/jiuwenswarm/channels/web/frontend/src/App.tsx
+index 03c5160f3fb67a5372c1d119ba73ee727cd76b36..c28fbc687e0a36e1f120134cb6896d313349878d 100644
+--- a/jiuwenswarm/channels/web/frontend/src/App.tsx
++++ b/jiuwenswarm/channels/web/frontend/src/App.tsx
+@@ -252,10 +252,11 @@ import {
+   type SidebarNavKey,
+ } from './utils/frontendPlatform';
+ import {
+-  createConversationSession,
+   isWorkspaceQuotaError,
+   parsePersistSessionCommand,
+ } from './multi-session/state/createConversationSession';
++import { createConversationSession } from './multi-session/state/createWorkspaceSession';
++import { useWorkspaceSessions } from './multi-session/state/useWorkspaceSessions';
+ import { NoticeDialog } from './multi-session/dialogs/Dialogs';
+ import {
+   resolvePendingPreviousSession,
+@@ -4265,6 +4266,17 @@ function AppContent({
+     requestComposerFocus();
+   }, [disposeInFlightHistoryHandles, mode, navigate, requestComposerFocus, setCurrentSession, setSelectedProject]);
+ 
++  const leaveWorkspaceSession = useCallback(
++    () => enterNewConversation(undefined, {}, { clearPreviousSession: true }),
++    [enterNewConversation],
++  );
++  useWorkspaceSessions({
++    sessionId,
++    active: activeNav === 'chat',
++    ready: initialDataLoaded,
++    leaveSession: leaveWorkspaceSession,
++  });
++
+   // 监听从 SkillPanel 发来的"新建会话并插入技能"事件
+   useEffect(() => {
+     const handler = (e: Event) => {
+@@ -4518,6 +4530,7 @@ function AppContent({
+           work_mode: created.work_mode || workContext.work_mode,
+           persist_session: created.persist_session,
+           permission_selection: created.permission_selection,
++          workspace_id: created.workspace_id,
+         },
+       );
+       moveConversationDraft(NEW_CONVERSATION_ID, newSid);
+@@ -4776,6 +4789,7 @@ function AppContent({
+             work_mode: created.work_mode || workContext.work_mode,
+             persist_session: created.persist_session,
+             permission_selection: created.permission_selection,
++            workspace_id: created.workspace_id,
+           },
+         );
+         // 迁移 'new' 会话的已选技能到新会话
 diff --git a/jiuwenswarm/channels/web/frontend/src/assets/governance-assistant-avatar.png b/jiuwenswarm/channels/web/frontend/src/assets/governance-assistant-avatar.png
 new file mode 100644
 index 0000000000000000000000000000000000000000..2ed71a0a2a8b4c053a034fcc429d50e7efee3a68
@@ -1536,7 +1599,7 @@ index 0000000000000000000000000000000000000000..de9732a02043d82273dc33e4c5088685
 +  );
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css
-index 9b363872b92fb77cccf520f2fc58385e914de2db..325307134dd33cc6503fe3d0e52d5fb8dcf22b97 100644
+index 9ea14ee0f75a267b3a4efbe523789b3da705ddd4..98dfc4dab97d670ee1058da18f2da18dda43399f 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css
 @@ -1776,7 +1776,7 @@
@@ -1548,7 +1611,7 @@ index 9b363872b92fb77cccf520f2fc58385e914de2db..325307134dd33cc6503fe3d0e52d5fb8
  }
  
  .chat-mode-select--open .chat-mode-select__trigger,
-@@ -3572,7 +3572,7 @@
+@@ -3573,7 +3573,7 @@
  
  .chat-skill-select__trigger:focus-visible {
    outline: none;
@@ -1557,7 +1620,7 @@ index 9b363872b92fb77cccf520f2fc58385e914de2db..325307134dd33cc6503fe3d0e52d5fb8
  }
  
  .chat-skill-select--open .chat-skill-select__trigger {
-@@ -4819,7 +4819,6 @@
+@@ -4820,7 +4820,6 @@
    z-index: 1;
    pointer-events: auto;
    cursor: pointer;
@@ -1565,7 +1628,7 @@ index 9b363872b92fb77cccf520f2fc58385e914de2db..325307134dd33cc6503fe3d0e52d5fb8
  }
  
  /* 插件吉祥物：沿用蜜蜂的显示区域，按比例完整显示；透明图片不做正片叠底 */
-@@ -5383,6 +5382,109 @@
+@@ -5384,6 +5383,109 @@
    object-fit: var(--object-fit, cover);
  }
  
@@ -1676,7 +1739,7 @@ index 9b363872b92fb77cccf520f2fc58385e914de2db..325307134dd33cc6503fe3d0e52d5fb8
     ChatPanel - Message file download item
     =========================== */
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
-index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99a6e6ea9b 100644
+index b44e9c65f4b6776a8f096aa7bca2474118db8731..08b5968e1e3e39c7f9a16cdae52402c7967adae5 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
 @@ -1,4 +1,3 @@
@@ -1684,7 +1747,7 @@ index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99
  import { isEnterprise } from '../../edition';
  import {
    PRESENTATION_LAUNCHER_AVOID_ATTRIBUTE,
-@@ -76,6 +75,7 @@ import clsx from 'clsx';
+@@ -79,6 +78,7 @@ import clsx from 'clsx';
  import { PermissionWarningDialog } from './PermissionWarningDialog';
  import ChatModelSelector from './ChatModelSelector';
  import DesignerModelSelector from '../../features/designer/components/DesignerModelSelector';
@@ -1692,7 +1755,7 @@ index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99
  import { getTeamSessionLive, subscribeTeamSessionLive, teamFollowUpLiveReady } from '../../services/sessionLive';
  import { getTeamQuota } from '../../services/teamApi';
  import { ENTERPRISE_ATTACHMENT_MAX_BYTES } from '../../services/obsUpload';
-@@ -254,6 +254,7 @@ import sendActiveIcon from '../../assets/send_active.svg';
+@@ -257,6 +257,7 @@ import sendActiveIcon from '../../assets/send_active.svg';
  import { TeamMemberAvatar } from '../TeamMemberAvatar';
  import { CodeBranchSelector } from '../../features/code-mode/CodeBranchSelector';
  import { generateUuidV4 } from '../../utils/uuid';
@@ -1700,7 +1763,7 @@ index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99
  import { buildInstalledSkillNames, filterEnabledMySkills } from '../../utils/mySkills';
  import { contextCompressionElapsedText, resolveCompactStartedAt } from '../../utils/contextCompression';
  import { useElapsedSeconds } from '../../hooks/useCompressionElapsed';
-@@ -1427,6 +1428,8 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -1468,6 +1469,8 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
    // 进入真实会话后开关只读：仅新建对话页可修改，真实会话可查看不可改
    const swarmflowSessionFrozen = activeSessionId !== NEW_CONVERSATION_ID && hasHistory;
    const swarmflowToggleDisabled = isProcessing || swarmflowSessionFrozen || !swarmflowAllowed;
@@ -1709,7 +1772,7 @@ index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99
    // 会话级调度模式：实验开关「调度模式」打开才展示；团队按首条消息建好后不可再改，
    // 与 swarmflow 开关同一把锁（仅新建对话页可拨）。
    const teamScheduledDispatchEnabled = useTeamScheduledDispatchEnabled();
-@@ -1924,6 +1927,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -2007,6 +2010,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
        : []),
      t('chat.inputAttachment.countLimitTooltip', { limit: MAX_ATTACHMENT_COUNT }),
    ].join('\n');
@@ -1717,7 +1780,7 @@ index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99
    // "+" 触发按钮本身不跟图片/目标的可用性挂钩：菜单以后可能挂其他跟图片/目标无关的功能，
    // 触发按钮只要不在录音就该能点开；具体某一项能不能选，交给菜单里每一项各自的禁用态处理。
    const attachTriggerDisabled = isListening || isTranscribing || composerDisabled;
-@@ -3543,7 +3547,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -3657,7 +3661,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
            const beforeRange = range.cloneRange();
            beforeRange.selectNodeContents(el);
            beforeRange.setEnd(range.endContainer, range.endOffset);
@@ -1726,7 +1789,7 @@ index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99
            const triggerLength = trigger.query.length + 1; // '/' + query
            setRangeStartByTextOffset(range, el, Math.max(0, beforeTextLength - triggerLength));
            range.deleteContents();
-@@ -3810,6 +3814,11 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -3926,6 +3930,11 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
      // 联动 selectedSkills：扫描 contenteditable 现有 chip，移除已不在的技能（backspace 删除等情况）
      const el = inputRef.current;
      if (el) {
@@ -1738,7 +1801,7 @@ index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99
        const existingSkills = new Set<string>();
        el.querySelectorAll('[data-skill]').forEach((chip) => {
          const name = chip.getAttribute('data-skill');
-@@ -4649,7 +4658,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -4765,7 +4774,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                        >
                          <X size={12} strokeWidth={2} />
                        </button>
@@ -1747,7 +1810,7 @@ index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99
                          attachmentMenuAnchor &&
                          createPortal(
                            <div
-@@ -4834,7 +4843,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -4950,7 +4959,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                    </button>
                    {attachTooltipNode}
                    {uploadLimitsTooltipNode}
@@ -1756,7 +1819,7 @@ index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99
                      attachMenuAnchor &&
                      createPortal(
                        <div
-@@ -5635,7 +5644,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -5778,7 +5787,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                      )}
                    </button>
  
@@ -1765,7 +1828,7 @@ index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99
                      modeMenuAnchor &&
                      createPortal(
                        <div
-@@ -5705,7 +5714,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -5848,7 +5857,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                        </div>,
                        document.body,
                      )}
@@ -1774,7 +1837,7 @@ index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99
                      hoveredOptionDesc &&
                      hoveredOptionRect &&
                      createPortal(
-@@ -5979,6 +5988,10 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -6122,6 +6131,10 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                </div>
  
                <div className="chat-input-actions" data-testid="chat-panel-input-actions">
@@ -1785,7 +1848,7 @@ index ec0474642865c822abe24197de1ae8338e392392..f60db50c9b7401ce882dce4c5e4f0d99
                  {startingFirstConversation && (
                    <span className="text-xs text-text-muted" role="status" data-testid="chat-panel-first-message-status">
                      {t('chatUi.turnStarting')}
-@@ -6009,6 +6022,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -6152,6 +6165,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
            )} */}
  
                  {(isAgentMode || isTeamMode) && <ContextUsageIndicator />}
@@ -1950,10 +2013,10 @@ index ca10c6c016aebbba59b7016b0ee65d59a0f02dff..61f7b6e1d4193f6e73a938d2e173079b
  
  function OverflowMenu({ items }: { items: MediaItem[] }) {
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WelcomeBrand.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WelcomeBrand.tsx
-index 6151902d83b540ec38fddc2b12a9cc3f7b381c37..bc545c1f5b22877bca14d31213b6c1e2c79a193d 100644
+index 062b97aa6543ca41f836295e5284da3fc93eb045..a3ab75c81b1769d43f6c9f88486f087f9785e9f4 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WelcomeBrand.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WelcomeBrand.tsx
-@@ -7,8 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
+@@ -15,8 +15,7 @@ import {
  import { useTranslation } from 'react-i18next';
  import { useSplashGateOpen } from '../../features/webui/react/splashGateContext';
  import { useContentActivity } from '../../features/webui/renderer/ContentActivity';
@@ -1963,30 +2026,36 @@ index 6151902d83b540ec38fddc2b12a9cc3f7b381c37..bc545c1f5b22877bca14d31213b6c1e2
  import {
    DEFAULT_BRAND_NAME,
    parseColor,
-@@ -107,7 +106,9 @@ export function WelcomeMascot({
+@@ -169,7 +168,9 @@ export function WelcomeMascot({
    const mascot = useAppearancePart('mascot');
    const [failedMascot, setFailedMascot] = useState<string | null>(null);
    const custom = mascot && failedMascot !== mascot.src ? mascot : null;
--  const hoverMs = custom ? custom.hoverMs ?? 0 : BEE_ANIMATION_DURATION;
+-  const hoverMs = custom ? (custom.hoverMs ?? 0) : BEE_ANIMATION_DURATION;
 +  const hoverMs = custom
 +    ? custom.hoverMs ?? 0
 +    : branding.welcomeImageAnimated ? branding.welcomeImageAnimationMs ?? BEE_ANIMATION_DURATION : 0;
  
    const gateOpen = useSplashGateOpen();
    const contentActive = useContentActivity();
-@@ -134,10 +135,11 @@ export function WelcomeMascot({
+@@ -195,6 +196,7 @@ export function WelcomeMascot({
  
-   const src = custom
-     ? (isPlaying && custom.hoverSrc ? custom.hoverSrc : custom.src)
--    : (isPlaying ? beeFlyingIcon : beeStaticIcon);
-+    : (isPlaying && branding.welcomeImageAnimated ? branding.welcomeImageAnimated : branding.welcomeImage);
-   return (
-     <img
-       className={custom ? `${className} chat-welcome__banner--mascot` : className}
-+      style={custom ? undefined : branding.welcomeImageStyle}
-       src={src}
-       alt={altText}
-       data-testid="chat-panel-welcome-banner"
+   const imageProps = {
+     className: custom ? `${className} chat-welcome__banner--mascot` : className,
++    style: custom ? undefined : branding.welcomeImageStyle,
+     alt: altText,
+     'data-variant': custom ? 'custom' : 'default',
+     onMouseEnter: () => {
+@@ -216,8 +218,8 @@ export function WelcomeMascot({
+     );
+   }
+ 
+-  const still = custom?.src ?? beeStaticIcon;
+-  const animation = custom ? custom.hoverSrc : beeFlyingIcon;
++  const still = custom?.src ?? branding.welcomeImage;
++  const animation = custom ? custom.hoverSrc : branding.welcomeImageAnimated;
+   const src = isPlaying && animation ? animation : still;
+   return <img key={custom?.src} {...imageProps} src={src} data-testid="chat-panel-welcome-banner" />;
+ }
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WorkspaceSelector.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WorkspaceSelector.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..77625af9a6d33a38cf64ac301860d849c4995382
@@ -2493,7 +2562,7 @@ index 4ef423b2549cc8c007f2305265350a82d363f575..694053d86040a7961aebc80d389a7cf0
    box-shadow: none;
  }
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/SessionSidebar.css b/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/SessionSidebar.css
-index 03165a128d0c6caac4640f557c4055844ee535bc..49d2b8eef5ead0aec6858cf617975e88fdbc9c00 100644
+index 37c51f1c11748a68362907ff454085497825a028..dd08752855e6d48dbeb3975310f3a298a8f98045 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/SessionSidebar.css
 +++ b/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/SessionSidebar.css
 @@ -82,7 +82,9 @@
@@ -2531,7 +2600,7 @@ index 03165a128d0c6caac4640f557c4055844ee535bc..49d2b8eef5ead0aec6858cf617975e88
  }
  
  /* 仅"个人上下文"等需要多行换行显示的标签使用（如「我的\n上下文」/「My\nContext」） */
-@@ -153,6 +160,10 @@
+@@ -245,6 +252,10 @@
    min-height: 8px;
  }
  
@@ -2543,68 +2612,33 @@ index 03165a128d0c6caac4640f557c4055844ee535bc..49d2b8eef5ead0aec6858cf617975e88
    margin-top: 8px;
    margin-bottom: 16px;
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/index.tsx b/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/index.tsx
-index 59f432dd5460cb0a6ae97612836eee983d139f9a..783ae68025019bc4596c4fa6539779208f16c7c2 100644
+index 70ffd751735cf4044c2c5f9778fa201ad76209fe..78e75758cd477bf986413e997d68b14a0ffa7a12 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/index.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/index.tsx
 @@ -4,7 +4,7 @@
   * Redesigned sidebar with logo and navigation.
   */
  
--import { useCallback, useMemo } from 'react';
-+import { Fragment, useCallback, useMemo } from 'react';
+-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
++import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
  import { useTranslation } from 'react-i18next';
+ import { Ellipsis } from 'lucide-react';
  import './SessionSidebar.css';
- import PlusIcon from '../../assets/sidebar/plus.svg?react';
-@@ -226,33 +226,35 @@ export function SessionSidebar({
+@@ -230,8 +230,7 @@ export function SessionSidebar({
+     .sort((left, right) => (left.position ?? 0) - (right.position ?? 0));
+   const visibleMainNavItems = availableNavItems.slice(0, MAX_VISIBLE_NAV_ITEMS);
+   const overflowNavItems = availableNavItems.slice(MAX_VISIBLE_NAV_ITEMS);
+-  // Built-in and plugin entries share one budget and one "more" menu.
+-  const webUIVisibleBudget = Math.max(0, MAX_VISIBLE_NAV_ITEMS - visibleMainNavItems.length);
++  // 数据页等插件入口紧跟"任务"完整显示；数量上限只作用于内置入口。
+   const overflowTotal = overflowNavItems.length + webUIOverflowCount;
+   // 定时任务（cron）是"任务"区内与会话同级的视图，没有独立的导航图标，
+   // 因此进入定时任务时"任务"导航项也应保持选中态
+@@ -300,17 +299,21 @@ export function SessionSidebar({
+           </button>
          )}
  
-         {visibleMainNavItems.map((item) => (
--          <button
--            key={item.key}
--            className={`icon-rail-nav-item${isNavItemActive(item) ? ' icon-rail-nav-item--active' : ''}`}
--            onClick={() => handleNavClick(item.key)}
--            onPointerDownCapture={() => onNavItemPointerDownCapture?.(item.key)}
--            onMouseEnter={() => onNavItemHover?.(item.key)}
--            onMouseLeave={() => onNavItemHover?.(null)}
--            data-testid="session-sidebar-nav-item"
--            data-variant={item.key}
--            data-model-setup-guide-target={item.key === 'settings' ? 'settings' : undefined}
--          >
--            <span className="icon-rail-nav-item__icon">{item.icon}</span>
--            <span
--              className={`icon-rail-nav-item__label${item.key === 'personalContext' ? ' icon-rail-nav-item__label--multiline' : ''}`}
-+          <Fragment key={item.key}>
-+            <button
-+              className={`icon-rail-nav-item${isNavItemActive(item) ? ' icon-rail-nav-item--active' : ''}`}
-+              onClick={() => handleNavClick(item.key)}
-+              onPointerDownCapture={() => onNavItemPointerDownCapture?.(item.key)}
-+              onMouseEnter={() => onNavItemHover?.(item.key)}
-+              onMouseLeave={() => onNavItemHover?.(null)}
-+              data-testid="session-sidebar-nav-item"
-+              data-variant={item.key}
-+              data-model-setup-guide-target={item.key === 'settings' ? 'settings' : undefined}
-             >
--              {getNavItemLabel(item)}
--            </span>
--          </button>
-+              <span className="icon-rail-nav-item__icon">{item.icon}</span>
-+              <span
-+                className={`icon-rail-nav-item__label${item.key === 'personalContext' ? ' icon-rail-nav-item__label--multiline' : ''}`}
-+              >
-+                {getNavItemLabel(item)}
-+              </span>
-+            </button>
-+            {item.key === 'chat' ? (
-+              <WebUINavigationHost
-+                slotId="application.menu"
-+                className="min-w-0 w-full items-center"
-+                style={{ gap: 0 }}
-+                instanceClassName="flex min-w-0 w-full flex-col items-center"
-+                styles={pluginNavigationStyles}
-+              />
-+            ) : null}
-+          </Fragment>
-         ))}
+-        {visibleMainNavItems.map((item) => renderNavItem(item))}
 -
 -        <WebUINavigationHost
 -          slotId="application.menu"
@@ -2612,10 +2646,27 @@ index 59f432dd5460cb0a6ae97612836eee983d139f9a..783ae68025019bc4596c4fa653977920
 -          style={{ gap: 0 }}
 -          instanceClassName="flex min-w-0 w-full flex-col items-center"
 -          styles={pluginNavigationStyles}
+-          maxVisible={webUIVisibleBudget}
+-          overflow={webUIOverflow}
 -        />
-         <div className="icon-rail-spacer" />
++        {visibleMainNavItems.map((item) => (
++          <Fragment key={item.key}>
++            {renderNavItem(item)}
++            {item.key === 'chat' ? (
++              <WebUINavigationHost
++                slotId="application.menu"
++                className="min-w-0 w-full items-center"
++                style={{ gap: 0 }}
++                instanceClassName="flex min-w-0 w-full flex-col items-center"
++                styles={pluginNavigationStyles}
++                overflow={webUIOverflow}
++              />
++            ) : null}
++          </Fragment>
++        ))}
  
-         {/* 与 7519 一致：申请入口在底部，文档图标，与上方主导航/工作空间分离 */}
+         {overflowTotal > 0 && (
+           <div className="icon-rail-overflow">
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx b/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx
 index 3d187dc2b265bae1bb5dc9305d0fded98863ba90..e8438f942012233c422d511c242d7cbfce36cb56 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx
@@ -2649,7 +2700,7 @@ index 3d187dc2b265bae1bb5dc9305d0fded98863ba90..e8438f942012233c422d511c242d7cbf
  
      setDeletingSessionId(sessionId);
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/SkillPanel/index.tsx b/jiuwenswarm/channels/web/frontend/src/components/SkillPanel/index.tsx
-index f8ea7f7247cf28b1463312c577db3e6f353bdbdb..be321569758bae50d704c6e295130c01c241cef6 100644
+index 81da27efdde3d523abe62fd56f59c16c25665a06..d00c99ec99b8331615f2b7608eaa10e012f81370 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/SkillPanel/index.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/SkillPanel/index.tsx
 @@ -106,6 +106,7 @@ import type {
@@ -2660,7 +2711,7 @@ index f8ea7f7247cf28b1463312c577db3e6f353bdbdb..be321569758bae50d704c6e295130c01
  
  const REBUILD_POLL_MS = 3000;
  const REBUILD_WAIT_MS = 30 * 60 * 1000;
-@@ -1306,7 +1307,7 @@ export function SkillPanel({
+@@ -1305,7 +1306,7 @@ export function SkillPanel({
    const handleUninstall = useCallback(
      async (pluginName: string) => {
        if (!pluginName || batchSubmitting || batchSelecting) return;
@@ -4883,10 +4934,10 @@ index 6a49679f31104d9130c2149960685e2674453d73..647d6851b564a79c3099480ef45eb5e0
    pinSession: (sessionId: string, pinned: boolean) => webRequest<{ pinned: boolean; pin_order: number }>('session.pin', { session_id: sessionId, pinned }),
    renameSession: (sessionId: string, title: string) => webRequest<{ session_id: string; title: string }>('session.rename', { session_id: sessionId, title }),
 diff --git a/jiuwenswarm/channels/web/frontend/src/hooks/useWebSocket.ts b/jiuwenswarm/channels/web/frontend/src/hooks/useWebSocket.ts
-index 3b53103148cdce6e8836877f0561e9b52cb94446..c84d6ed218b409ad763245dbfde7e6105f290c50 100644
+index 5325388b6fb4bbe9d38a3647f55ec368b2072752..615945e0267b8f6798ab3bc32585897e5bfb8cf5 100644
 --- a/jiuwenswarm/channels/web/frontend/src/hooks/useWebSocket.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/hooks/useWebSocket.ts
-@@ -936,6 +936,7 @@ function getSessionWorkContext(sessionId: string): Record<string, unknown> {
+@@ -937,6 +937,7 @@ function getSessionWorkContext(sessionId: string): Record<string, unknown> {
    // 拼进 mode 字段），后端 resolve_request_mode 不依赖 params.work_mode。
    // work_mode 仅在创建会话时（App.tsx handleSendMessage）作为项目分桶键传给
    // 后端 session 元数据，写入 session/project 绑定，详见 createConversationSession。
@@ -4894,7 +4945,7 @@ index 3b53103148cdce6e8836877f0561e9b52cb94446..c84d6ed218b409ad763245dbfde7e610
    return {
      ...(projectId ? { project_id: projectId } : {}),
      ...(projectDir ? { project_dir: projectDir } : {}),
-@@ -2648,6 +2649,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
+@@ -2657,6 +2658,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
            ...(outgoingFiles ? { files: outgoingFiles } : {}),
            mode: outgoingMode,
            ...useSessionStore.getState().getOutgoingModelParams(sessionId),
@@ -4902,7 +4953,7 @@ index 3b53103148cdce6e8836877f0561e9b52cb94446..c84d6ed218b409ad763245dbfde7e610
            ...workContext,
            skills: selectedSkillsForRequest,
            ...agentSelectionPayload,
-@@ -2809,6 +2811,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
+@@ -2818,6 +2820,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
            content,
            mode: outgoingMode,
            ...currentSessionState.getOutgoingModelParams(sessionId),
@@ -4911,10 +4962,10 @@ index 3b53103148cdce6e8836877f0561e9b52cb94446..c84d6ed218b409ad763245dbfde7e610
            ...buildExtensionSendPayload(sessionId),
            ...agentSelectionPayload,
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
-index 180965dce2ab226bc32905eaa37a7c901f6e6ed5..7d0b9889a176b672554e2e02a7e2dcb638a307ae 100644
+index b02a1273282dc80ccdfcdb844b6ca106374c713c..e8870ece72efa08f32e12fb70376fb2715e8b327 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
-@@ -11,6 +11,18 @@
+@@ -14,6 +14,18 @@
      "packageInUse": "A workspace extension is in use. The change is pending on this page.",
      "retry": "Retry"
    },
@@ -4933,7 +4984,7 @@ index 180965dce2ab226bc32905eaa37a7c901f6e6ed5..7d0b9889a176b672554e2e02a7e2dcb6
    "pluginReplacement": {
      "title": "Plugin already exists",
      "message": "Local plugin {{id}} (version {{localVersion}}) already exists. Replace it with marketplace version {{hubVersion}}? Local changes will be overwritten.",
-@@ -1391,6 +1403,17 @@
+@@ -1396,6 +1408,17 @@
        }
      },
      "models": {
@@ -4951,7 +5002,7 @@ index 180965dce2ab226bc32905eaa37a7c901f6e6ed5..7d0b9889a176b672554e2e02a7e2dcb6
        "affinityCapability": "This service supports Ascend KV-Cache affinity",
        "affinityCapabilityDescription": "Only for custom services implementing the agent_hint protocol. This is a manual declaration; connection tests do not verify affinity support.",
        "affinityAutoDisabled": "Model configuration saved. KV-Cache affinity was automatically disabled because a control model no longer supports it. Restart if required.",
-@@ -1944,7 +1967,7 @@
+@@ -1949,7 +1972,7 @@
          "title": "Model provider"
        },
        "video_gen_protocol": {
@@ -4960,7 +5011,7 @@ index 180965dce2ab226bc32905eaa37a7c901f6e6ed5..7d0b9889a176b672554e2e02a7e2dcb6
        },
        "video_gen_api_base": {
          "title": "API URL",
-@@ -1966,7 +1989,7 @@
+@@ -1971,7 +1994,7 @@
          "title": "Model provider"
        },
        "visual_gen_protocol": {
@@ -4969,7 +5020,7 @@ index 180965dce2ab226bc32905eaa37a7c901f6e6ed5..7d0b9889a176b672554e2e02a7e2dcb6
        },
        "visual_gen_api_base": {
          "title": "API URL",
-@@ -2984,7 +3007,7 @@
+@@ -2992,7 +3015,7 @@
        "description": "Xiaojiu has prepared limited-time free models for you.",
        "claim": "Claim now"
      },
@@ -4978,7 +5029,7 @@ index 180965dce2ab226bc32905eaa37a7c901f6e6ed5..7d0b9889a176b672554e2e02a7e2dcb6
      "groupCreateWelcomeBrand": "JiuwenSwarm",
      "groupCreateWelcomeSuffix": "makes every work problem easier!",
      "groupCreateBannerAlt": "JiuwenSwarm Expert Team creation",
-@@ -3337,6 +3360,7 @@
+@@ -3345,6 +3368,7 @@
      "clearAttachments": "Clear attachments",
      "selectTeamMembers": "Select team members",
      "noTeamMembersAvailable": "No team members available",
@@ -4986,7 +5037,7 @@ index 180965dce2ab226bc32905eaa37a7c901f6e6ed5..7d0b9889a176b672554e2e02a7e2dcb6
      "moaReferenceRunning": "Running reference models…",
      "moaVerifying": "Evaluating task progress…",
      "sessionNotReady": "The session is not ready yet. Try again in a moment.",
-@@ -6520,7 +6544,7 @@
+@@ -6535,7 +6559,7 @@
      }
    },
    "multiSession": {
@@ -4995,7 +5046,7 @@ index 180965dce2ab226bc32905eaa37a7c901f6e6ed5..7d0b9889a176b672554e2e02a7e2dcb6
      "conversations": "Tasks",
      "acp": {
        "label": "ACP",
-@@ -6750,7 +6774,9 @@
+@@ -6765,7 +6789,9 @@
      "nextStep": "Next",
      "confirm": "Confirm",
      "customOption": "Custom",
@@ -5006,7 +5057,7 @@ index 180965dce2ab226bc32905eaa37a7c901f6e6ed5..7d0b9889a176b672554e2e02a7e2dcb6
      "skippedSummary": "Skipped",
      "skippedAnswer": "Skipped. No option selected.",
      "cancelledAnswer": "Cancelled. No answer provided."
-@@ -6764,6 +6790,45 @@
+@@ -6779,6 +6805,45 @@
    "qaSummary": {
      "title": "Clarifications"
    },
@@ -5052,7 +5103,7 @@ index 180965dce2ab226bc32905eaa37a7c901f6e6ed5..7d0b9889a176b672554e2e02a7e2dcb6
    "connectorMarket": {
      "title": "Extensions",
      "subtitle": "Create and manage plugins and connectors",
-@@ -7494,7 +7559,7 @@
+@@ -7509,7 +7574,7 @@
        "paperInfoBar": "Paper optimization produces a LaTeX folder and attempts to generate a PDF. Make sure MiKTeX or TeX Live is installed and latexmk or pdflatex is available; otherwise, PDF generation may fail.",
        "webProxyLabel": "Literature proxy (optional)",
        "webProxyPlaceholder": "For example: http://127.0.0.1:7890",
@@ -5062,10 +5113,10 @@ index 180965dce2ab226bc32905eaa37a7c901f6e6ed5..7d0b9889a176b672554e2e02a7e2dcb6
        "webProxyNotConfigured": "Not configured (proxy recommended)",
        "programLabel": "Program Path",
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
-index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d7417782aafe 100644
+index 70c50ebc4b8cff427bc3f102f2002ec8acff51f2..8b19b8ca4073a26ef31d4c5435dd9357725ade7f 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
-@@ -11,6 +11,18 @@
+@@ -14,6 +14,18 @@
      "packageInUse": "有工作台扩展正在使用，变更尚未在此页面生效。",
      "retry": "重试"
    },
@@ -5084,7 +5135,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
    "pluginReplacement": {
      "title": "插件已存在",
      "message": "本地已存在插件 {{id}}（版本 {{localVersion}}）。是否使用广场版本 {{hubVersion}} 替换？本地修改将被覆盖。",
-@@ -1391,6 +1403,17 @@
+@@ -1396,6 +1408,17 @@
        }
      },
      "models": {
@@ -5102,7 +5153,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
        "affinityCapability": "此服务支持 Ascend KV-Cache 算力亲和",
        "affinityCapabilityDescription": "仅适用于已适配 agent_hint 协议的自定义服务。此项是人工声明，普通连通性测试不验证亲和能力。",
        "affinityAutoDisabled": "模型配置已保存；控制模型不再支持算力亲和，已自动关闭。若提示需要重启，请重启后使用。",
-@@ -1944,7 +1967,7 @@
+@@ -1949,7 +1972,7 @@
          "title": "模型提供商"
        },
        "video_gen_protocol": {
@@ -5111,7 +5162,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
        },
        "video_gen_api_base": {
          "title": "API 地址",
-@@ -1966,7 +1989,7 @@
+@@ -1971,7 +1994,7 @@
          "title": "模型提供商"
        },
        "visual_gen_protocol": {
@@ -5120,7 +5171,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
        },
        "visual_gen_api_base": {
          "title": "API 地址",
-@@ -2984,7 +3007,7 @@
+@@ -2992,7 +3015,7 @@
        "description": "小九特地为大家提供了限时免费的模型，请各位大佬笑纳",
        "claim": "去领取"
      },
@@ -5129,7 +5180,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
      "groupCreateWelcomeBrand": "JiuwenSwarm",
      "groupCreateWelcomeSuffix": "轻松解决工作每个问题！",
      "groupCreateBannerAlt": "JiuwenSwarm 专家团创建",
-@@ -3337,6 +3360,7 @@
+@@ -3345,6 +3368,7 @@
      "clearAttachments": "清空附件",
      "selectTeamMembers": "选择团队成员",
      "noTeamMembersAvailable": "暂无可选择的团队成员",
@@ -5137,7 +5188,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
      "moaReferenceRunning": "正在运行参考模型…",
      "moaVerifying": "正在评估任务执行进展…",
      "sessionNotReady": "会话未就绪，请稍后重试",
-@@ -4240,9 +4264,6 @@
+@@ -4255,9 +4279,6 @@
        "cancelled": "已取消",
        "failed": "下载失败",
        "justNow": "刚刚",
@@ -5147,7 +5198,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
        "close": "关闭下载记录",
        "openFile": "打开",
        "showInFolder": "在文件夹中显示",
-@@ -6517,7 +6538,7 @@
+@@ -6532,7 +6553,7 @@
      }
    },
    "multiSession": {
@@ -5156,7 +5207,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
      "conversations": "任务",
      "acp": {
        "label": "ACP",
-@@ -6747,7 +6768,9 @@
+@@ -6762,7 +6783,9 @@
      "nextStep": "下一步",
      "confirm": "确定",
      "customOption": "自定义",
@@ -5167,7 +5218,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
      "skippedSummary": "已跳过",
      "skippedAnswer": "用户已跳过此题，未选择任何选项。",
      "cancelledAnswer": "用户已取消本次问答，未作答。"
-@@ -6761,6 +6784,45 @@
+@@ -6776,6 +6799,45 @@
    "qaSummary": {
      "title": "问题澄清"
    },
@@ -5213,7 +5264,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
    "connectorMarket": {
      "title": "扩展",
      "subtitle": "创建并管理插件、连接器",
-@@ -7491,7 +7553,7 @@
+@@ -7506,7 +7568,7 @@
        "paperInfoBar": "论文优化将以 LaTeX 文件夹作为产物，并尝试生成 PDF。请确保运行环境已安装 MiKTeX 或 TeX Live，且 latexmk 或 pdflatex 可用，否则 PDF 可能无法生成。",
        "webProxyLabel": "文献检索代理（可选）",
        "webProxyPlaceholder": "例如：http://127.0.0.1:7890",
@@ -5222,7 +5273,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
        "webProxyConfigured": "已配置",
        "webProxyNotConfigured": "未配置（建议配置代理）",
        "programLabel": "程序路径",
-@@ -7950,7 +8012,6 @@
+@@ -7965,7 +8027,6 @@
      "parallelHint": "独立组件按依赖波次并行",
      "baseTitle": "基础能力",
      "baseHint": "这是启动 REA 的最小必需链路；每一步都依赖前一步，避免在未验证 MCP 时提前安装增强组件。",
@@ -5230,7 +5281,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
      "enhancedHint": "按当前操作系统生成计划。Java 完成后，Ghidra 与 JADX 并行；ADB、Apktool 和 PCAP 也会并行安装。",
      "enhancedBlocked": "基础能力就绪后再生成增强能力计划。",
      "enhancedNone": "当前平台没有可用的增强能力。",
-@@ -7980,7 +8041,6 @@
+@@ -7995,7 +8056,6 @@
      "errorTitle": "安装遇到问题",
      "recheck": "重新扫描",
      "elapsed": "已用时 {{count}} 秒",
@@ -5239,7 +5290,7 @@ index f3e73a0e90fd64010c12c13d2d41dad158c814eb..d886225cab873ebd818e73940735d741
      "downloadSource": "下载源",
      "downloaded": "已下载",
 diff --git a/jiuwenswarm/channels/web/frontend/src/index.css b/jiuwenswarm/channels/web/frontend/src/index.css
-index 492bc53d9c8b641679f8c26a19ac0ed6970a8d7b..497f7b551fb47e339086f8482491ca4ff0bd7d8a 100644
+index d64e72c0807305fd1716383d8db4cab323808cbf..afa190e01b355db880777b5ae4c158bed69778bd 100644
 --- a/jiuwenswarm/channels/web/frontend/src/index.css
 +++ b/jiuwenswarm/channels/web/frontend/src/index.css
 @@ -37,6 +37,14 @@ body {
@@ -5273,7 +5324,7 @@ index 492bc53d9c8b641679f8c26a19ac0ed6970a8d7b..497f7b551fb47e339086f8482491ca4f
  /* ===========================================
     Component Layer
     =========================================== */
-@@ -2152,8 +2169,7 @@ body.workspace-resize-active iframe {
+@@ -2160,8 +2177,7 @@ body.workspace-resize-active iframe {
     */
    .timeline-collapse:not(.is-open) {
      position: absolute;
@@ -5283,7 +5334,7 @@ index 492bc53d9c8b641679f8c26a19ac0ed6970a8d7b..497f7b551fb47e339086f8482491ca4f
      height: 0;
      margin: 0;
      padding: 0;
-@@ -2701,6 +2717,7 @@ body.workspace-resize-active iframe {
+@@ -2709,6 +2725,7 @@ body.workspace-resize-active iframe {
  .adaptive-tooltip {
    box-sizing: border-box;
    max-width: 320px;
@@ -5292,17 +5343,17 @@ index 492bc53d9c8b641679f8c26a19ac0ed6970a8d7b..497f7b551fb47e339086f8482491ca4f
    border-radius: 6px;
    background: var(--color-surface-popover);
 diff --git a/jiuwenswarm/channels/web/frontend/src/main.tsx b/jiuwenswarm/channels/web/frontend/src/main.tsx
-index bcd9f42832dda4e601eaf4ce46de19c8201e325c..792998179eb81d00877f178cb19197e7dc5bad53 100644
+index 58dae6cc44a6c6b61a5262a85bf1ee821d4e22a4..fdd5040de7ff34566456ae77a9b5bbbe4bb083d3 100644
 --- a/jiuwenswarm/channels/web/frontend/src/main.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/main.tsx
 @@ -1,4 +1,5 @@
  import './i18n';
 +import './config/branding/install';
+ import { useLayoutEffect } from 'react';
+ import { reportPainted } from './features/webuiExtensionsV2/desktopStartup';
  import ReactDOM from 'react-dom/client';
- import { A2UIProvider } from '@a2ui/react';
- import type { A2UIClientEventMessage } from '@a2ui/react';
 diff --git a/jiuwenswarm/channels/web/frontend/src/multi-session/sidebar/ConversationSidebar.css b/jiuwenswarm/channels/web/frontend/src/multi-session/sidebar/ConversationSidebar.css
-index 76e161cfd6cf0e6b24bd2fbc3497ef110fce4275..ecc5b84a89417e77a1f0dd35fa09e378edfe3efc 100644
+index 692a98288e47a0e0f3687fd47e0644e0af709e12..231276ec18d1d5cf6b5857f4f4ce2fb9b7b2a9da 100644
 --- a/jiuwenswarm/channels/web/frontend/src/multi-session/sidebar/ConversationSidebar.css
 +++ b/jiuwenswarm/channels/web/frontend/src/multi-session/sidebar/ConversationSidebar.css
 @@ -128,6 +128,13 @@
@@ -5599,6 +5650,105 @@ index 728569d9efe02b4f0fadf43798654148daa5039e..49763adce88be3aa442e2f1a57d73f5e
              {onToggleCollapse && !hideCollapseButton && (
                <button
                  type="button"
+diff --git a/jiuwenswarm/channels/web/frontend/src/multi-session/state/createWorkspaceSession.ts b/jiuwenswarm/channels/web/frontend/src/multi-session/state/createWorkspaceSession.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f55dbb347a64639d343d22820535b42b0d2faf29
+--- /dev/null
++++ b/jiuwenswarm/channels/web/frontend/src/multi-session/state/createWorkspaceSession.ts
+@@ -0,0 +1,24 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++/**
++ * 新会话归属当前选中的数据工作空间。
++ *
++ * 归属在创建时写入会话并保持不变：侧栏按它归类，智能体按它选择数据源。
++ */
++import { useDatasourceWorkspaceStore } from '../../stores/datasourceWorkspaceStore';
++import {
++  createConversationSession as requestSession,
++  type CreateConversationSessionOptions,
++  type CreatedConversationSession,
++  type SessionCreateRequestFn,
++} from './createConversationSession';
++
++export async function createConversationSession(
++  request: SessionCreateRequestFn,
++  createParams: Record<string, unknown>,
++  options?: CreateConversationSessionOptions,
++): Promise<CreatedConversationSession & { workspace_id?: string }> {
++  const workspaceId = useDatasourceWorkspaceStore.getState().currentWorkspaceId;
++  if (!workspaceId) return requestSession(request, createParams, options);
++  const created = await requestSession(request, { ...createParams, workspace_id: workspaceId }, options);
++  return { ...created, workspace_id: workspaceId };
++}
+diff --git a/jiuwenswarm/channels/web/frontend/src/multi-session/state/newConversationLifecycle.ts b/jiuwenswarm/channels/web/frontend/src/multi-session/state/newConversationLifecycle.ts
+index 8de1851f280b7ce674f5dba90fc211d0373a3bff..46275c142c2dcbefdffafe7070a564c667bafc2d 100644
+--- a/jiuwenswarm/channels/web/frontend/src/multi-session/state/newConversationLifecycle.ts
++++ b/jiuwenswarm/channels/web/frontend/src/multi-session/state/newConversationLifecycle.ts
+@@ -118,7 +118,7 @@ export function registerCreatedConversation(
+   settings: ConversationRuntimeSettings,
+   createdAt = Date.now(),
+   initialContent = '',
+-  workContext: Partial<Pick<Session, 'project_id' | 'project_dir' | 'work_mode' | 'persist_session' | 'permission_selection'>> = {},
++  workContext: Partial<Pick<Session, 'project_id' | 'project_dir' | 'work_mode' | 'persist_session' | 'permission_selection' | 'workspace_id'>> = {},
+ ): Session {
+   applyRuntimeSettings(sessionId, settings);
+   useChatStore.getState().setProcessing(sessionId, true);
+@@ -132,6 +132,7 @@ export function registerCreatedConversation(
+     persist_session: workContext.persist_session === true,
+     work_mode: workContext.work_mode,
+     permission_selection: workContext.permission_selection,
++    workspace_id: workContext.workspace_id,
+     mode: settings.mode,
+     model_selection: useSessionStore.getState().getRuntime(sessionId)?.selectedModelSelection ?? null,
+     moa_model_enabled: settings.moaModelEnabled !== false,
+diff --git a/jiuwenswarm/channels/web/frontend/src/multi-session/state/useWorkspaceSessions.ts b/jiuwenswarm/channels/web/frontend/src/multi-session/state/useWorkspaceSessions.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7bf61b6059f57807969fd63706d3669e06fea239
+--- /dev/null
++++ b/jiuwenswarm/channels/web/frontend/src/multi-session/state/useWorkspaceSessions.ts
+@@ -0,0 +1,42 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++/** 切换数据工作空间时，会话列表和前台会话随之切换。 */
++import { useEffect, useRef } from 'react';
++import { useDatasourceWorkspaceStore, workspaceBucket } from '../../stores/datasourceWorkspaceStore';
++import { useSessionStore } from '../../stores/sessionStore';
++import { useWorkspaceStore } from '../../stores/workspaceStore';
++import { NEW_CONVERSATION_ID } from './newConversationLifecycle';
++
++interface WorkspaceSessionsOptions {
++  sessionId: string;
++  /** 会话页在前台；停在数据页时保持当前页面，回到会话页再处理前台会话。 */
++  active: boolean;
++  /** 会话和项目的首次加载已经完成。 */
++  ready: boolean;
++  /** 离开前台会话，进入新建任务页。 */
++  leaveSession: () => void;
++}
++
++export function useWorkspaceSessions({ sessionId, active, ready, leaveSession }: WorkspaceSessionsOptions): void {
++  const workspaceId = useDatasourceWorkspaceStore((state) => state.currentWorkspaceId);
++  const session = useSessionStore((state) => (state.currentSession?.session_id === sessionId
++    ? state.currentSession
++    : state.sessions.find((item) => item.session_id === sessionId)));
++  const listedWorkspaceRef = useRef(workspaceId);
++  const openedRef = useRef({ sessionId, workspaceId });
++
++  useEffect(() => {
++    if (listedWorkspaceRef.current === workspaceId) return;
++    listedWorkspaceRef.current = workspaceId;
++    if (ready) void useWorkspaceStore.getState().refreshWorkspaceData();
++  }, [ready, workspaceId]);
++
++  // 没有归属的会话和定时任务的会话可以在任一空间打开，以打开时的空间为准。
++  const ownerId = session?.cron_id ? undefined : session?.workspace_id;
++  useEffect(() => {
++    if (openedRef.current.sessionId !== sessionId || !openedRef.current.workspaceId) {
++      openedRef.current = { sessionId, workspaceId };
++    }
++    if (!ready || !active || !workspaceId || sessionId === NEW_CONVERSATION_ID) return;
++    if (workspaceBucket(ownerId || openedRef.current.workspaceId) !== workspaceBucket(workspaceId)) leaveSession();
++  }, [active, leaveSession, ownerId, ready, sessionId, workspaceId]);
++}
 diff --git a/jiuwenswarm/channels/web/frontend/src/stores/datasourceWorkspaceStore.ts b/jiuwenswarm/channels/web/frontend/src/stores/datasourceWorkspaceStore.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..d3dbb5880d99d44aa9ac11d6001f9a28f4992a69
@@ -5837,10 +5987,10 @@ index 0000000000000000000000000000000000000000..d3dbb5880d99d44aa9ac11d6001f9a28
 +}
 +
 diff --git a/jiuwenswarm/channels/web/frontend/src/stores/sessionStore.ts b/jiuwenswarm/channels/web/frontend/src/stores/sessionStore.ts
-index b528ae8edba8a025738269e6f3087c8f8e15da44..022b17a9e861b29941f05d613169de625d2aa70a 100644
+index 43b065002f08bfaa77d38bfbe2125bd307e686c8..02a62d684f79b4b624238a273f28f467ff39ff93 100644
 --- a/jiuwenswarm/channels/web/frontend/src/stores/sessionStore.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/stores/sessionStore.ts
-@@ -797,6 +797,7 @@ export interface AppMarketPreview {
+@@ -798,6 +798,7 @@ export interface AppMarketPreview {
   * 原 B 类全局字段全部迁移到这里，按 session 隔离。
   */
  export interface SessionRuntime {
@@ -5848,7 +5998,7 @@ index b528ae8edba8a025738269e6f3087c8f8e15da44..022b17a9e861b29941f05d613169de62
    permissionSelection?: PermissionSelection | null;
    appMarketPreview?: AppMarketPreview;
    mode: AgentMode;
-@@ -926,6 +927,13 @@ function createEmptyRuntime(
+@@ -934,6 +935,13 @@ function createEmptyRuntime(
      ? availableModels.find((model) => model.model_id === restoredSelection.id)
      : null;
    const runtime: SessionRuntime = {
@@ -5862,7 +6012,7 @@ index b528ae8edba8a025738269e6f3087c8f8e15da44..022b17a9e861b29941f05d613169de62
      // Only the new-conversation draft inherits the last selected mode.
      // Existing Sessions restore their own mode from backend metadata.
      mode: sessionId === TRANSIENT_NEW_CONVERSATION_ID ? loadModeFromStorage() : DEFAULT_MODE,
-@@ -1068,6 +1076,7 @@ interface SessionState {
+@@ -1080,6 +1088,7 @@ interface SessionState {
    clearSelectedSkills: (sessionId: string) => void;
    /** 设置/清除会话级元数据（skill-creator 统一入口等场景） */
    setSessionMetadata: (sessionId: string, metadata: Record<string, unknown> | null) => void;
@@ -5870,15 +6020,15 @@ index b528ae8edba8a025738269e6f3087c8f8e15da44..022b17a9e861b29941f05d613169de62
    setAppMarketPreview: (sessionId: string, preview: AppMarketPreview | undefined) => void;
    /** 输入栏智能体选择：选择、清空或恢复为不修改 */
    setAgentSelectionIntent: (sessionId: string, intent: AgentSelectionIntent) => void;
-@@ -1340,6 +1349,7 @@ export const useSessionStore = create<SessionState>((rawSet, get) => {
+@@ -1353,6 +1362,7 @@ export const useSessionStore = create<SessionState>((rawSet, get) => {
          selectedModelSelection: Object.prototype.hasOwnProperty.call(normalizedSession, 'model_selection')
            ? parseModelSelection(normalizedSession.model_selection)
            : baseRuntime.selectedModelSelection,
 +        analysisEffort: existingRuntime?.analysisEffort ?? normalizedSession.analysis_effort ?? baseRuntime.analysisEffort,
-         persistSession: normalizedSession.persist_session === true,
-         teamHistoryMessages: baseRuntime.teamHistoryMessages,
-         agentGroupBinding: hasGroupBinding ? nextAgentGroupBinding : baseRuntime.agentGroupBinding,
-@@ -2034,6 +2044,15 @@ export const useSessionStore = create<SessionState>((rawSet, get) => {
+         moaModelEnabled: Object.prototype.hasOwnProperty.call(normalizedSession, 'moa_model_enabled')
+           ? normalizedSession.moa_model_enabled !== false
+           : baseRuntime.moaModelEnabled,
+@@ -2063,6 +2073,15 @@ export const useSessionStore = create<SessionState>((rawSet, get) => {
      });
    },
  
@@ -5895,7 +6045,7 @@ index b528ae8edba8a025738269e6f3087c8f8e15da44..022b17a9e861b29941f05d613169de62
      saveAgentSelectionIntent(sessionId, intent);
      set((state) => {
 diff --git a/jiuwenswarm/channels/web/frontend/src/stores/workspaceStore.ts b/jiuwenswarm/channels/web/frontend/src/stores/workspaceStore.ts
-index 422d99ed5675481b9ed97c3024b6d2c1a3fd6ca4..33f58a135f9a5eecfd55d5ac5d84756bb2102ccc 100644
+index de1530785c1fd41df904e6c8edabe01a42ee4558..3ac7d3e060ba1ed53b76ad1587d3ee056c98e6b0 100644
 --- a/jiuwenswarm/channels/web/frontend/src/stores/workspaceStore.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/stores/workspaceStore.ts
 @@ -2,13 +2,19 @@ import { create } from 'zustand';
@@ -5909,7 +6059,7 @@ index 422d99ed5675481b9ed97c3024b6d2c1a3fd6ca4..33f58a135f9a5eecfd55d5ac5d84756b
 +import { useDatasourceWorkspaceStore, workspaceBucket } from './datasourceWorkspaceStore';
  import { useSessionStore } from './sessionStore';
  import { useCronStore } from './cronStore';
- import { parseChatRoute } from '../multi-session/routing/route';
+ import { chatRoutePath, parseChatRoute } from '../multi-session/routing/route';
  
 +/** 当前数据源工作空间的归桶 id（过滤会话列表用，'default' = 默认空间）。 */
 +function currentWorkspaceBucket(): string {
@@ -5997,7 +6147,7 @@ index 422d99ed5675481b9ed97c3024b6d2c1a3fd6ca4..33f58a135f9a5eecfd55d5ac5d84756b
        // cron 会话由 cronStore 在对应定时任务节点展示。WebSocket / metadata
        // 的增量更新不能把它临时插入项目普通会话列表，否则在下一次全量刷新前
 diff --git a/jiuwenswarm/channels/web/frontend/src/styles/themes/default/light.css b/jiuwenswarm/channels/web/frontend/src/styles/themes/default/light.css
-index c21e17221a71da229813d3a6c96f0584e5f68879..48f8fb2c964d52a7d335e91015b087ee381286ab 100644
+index 60a4bc6e717492c5bd9be7134b33cb4f748cc510..71a35661bc5c49676ce04963e9aa557eed23e5d2 100644
 --- a/jiuwenswarm/channels/web/frontend/src/styles/themes/default/light.css
 +++ b/jiuwenswarm/channels/web/frontend/src/styles/themes/default/light.css
 @@ -89,7 +89,7 @@
@@ -6022,7 +6172,7 @@ index c21e17221a71da229813d3a6c96f0584e5f68879..48f8fb2c964d52a7d335e91015b087ee
    --color-tag-info-surface: #deecff;
    /* 技能版本管理“默认”徽标：2026-09-23 用户指定的精确色值 */
 diff --git a/jiuwenswarm/channels/web/frontend/src/types/index.ts b/jiuwenswarm/channels/web/frontend/src/types/index.ts
-index 8ea909504afd497c5763bfaf4faeab3c1d1743d0..93199b1bce1967b373aa96d3e15fb842ad442773 100644
+index 53beea355883b5beec257dba7df438146e16efd5..9b21d1b2543aa45ff0abf1cd3370408d3e12f452 100644
 --- a/jiuwenswarm/channels/web/frontend/src/types/index.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/types/index.ts
 @@ -37,6 +37,7 @@ export interface Session {
@@ -6033,7 +6183,7 @@ index 8ea909504afd497c5763bfaf4faeab3c1d1743d0..93199b1bce1967b373aa96d3e15fb842
    session_id: string;
    title: string;
    project_id: string;
-@@ -94,6 +95,8 @@ export interface Session {
+@@ -96,6 +97,8 @@ export interface Session {
    last_message_at?: number; // 最近对话时间(Unix时间戳)
    last_user_message_at?: number; // 最后一条用户消息时间(Unix时间戳)
    cron_id?: string; // 定时任务ID；非空表示 cron 触发的会话，侧栏仅归属定时任务分组
@@ -6111,7 +6261,7 @@ index 7d333cbe4e506dd66febf2d6788dfda838cb8eba..410b9d49aa8f2e5fb6e43e09268f600b
        "@webui-resources/*": ["../../../resources/extensions_v2/webui/*"]
      }
 diff --git a/jiuwenswarm/channels/web/frontend/vite.config.ts b/jiuwenswarm/channels/web/frontend/vite.config.ts
-index b292223d9fe97669387f36d47c732b0c62aecd06..d15f1dbb1730f9b3c090da85c79974d92613ce42 100644
+index 2aae5c3b05ff50dd6863f8c30f1545afa0108058..b16ee9b2750793ed18d613a49b6340e11e278b5a 100644
 --- a/jiuwenswarm/channels/web/frontend/vite.config.ts
 +++ b/jiuwenswarm/channels/web/frontend/vite.config.ts
 @@ -1,3 +1,4 @@
@@ -6132,7 +6282,7 @@ index b292223d9fe97669387f36d47c732b0c62aecd06..d15f1dbb1730f9b3c090da85c79974d9
    const secretPath = path.join(workspace, 'config', '.file_download_secret')
    try {
      const secret = fs.readFileSync(secretPath, 'utf8').trim()
-@@ -2067,9 +2072,23 @@ function portFromEnv(name: string, fallback: number): number {
+@@ -2073,9 +2078,23 @@ function portFromEnv(name: string, fallback: number): number {
    return Number.isInteger(value) && value > 0 && value <= 65535 ? value : fallback
  }
  
@@ -6158,7 +6308,7 @@ index b292223d9fe97669387f36d47c732b0c62aecd06..d15f1dbb1730f9b3c090da85c79974d9
  // In Vite development, reuse the Python OAuth receiver instead of maintaining
  // a second in-memory handoff implementation.
  const hubOAuthBroker = process.env.JIUWENSWARM_HUB_OAUTH_BROKER_URL
-@@ -2105,6 +2124,8 @@ export default defineConfig({
+@@ -2111,6 +2130,8 @@ export default defineConfig({
    resolve: {
      dedupe: ['react', 'react-dom'],
      alias: {
@@ -6167,7 +6317,7 @@ index b292223d9fe97669387f36d47c732b0c62aecd06..d15f1dbb1730f9b3c090da85c79974d9
        '@': path.resolve(__dirname, './src'),
        '@webui-resources': webuiResourcesDir,
        'virtual:login-auth-simulate-provider': path.resolve(__dirname, './src/auth/simulate/available.ts'),
-@@ -2141,7 +2162,7 @@ export default defineConfig({
+@@ -2147,7 +2168,7 @@ export default defineConfig({
          '/oauth/hub': { target: hubOAuthBroker },
        } : {}),
        '/api': {
@@ -6212,10 +6362,10 @@ index 01132d01cc14aa0b60e212b6075390bc46d04fd6..7316da17fff07e8a72e000955dc91ea7
 +SETUP_BASE_NAME = 'DataSwarm-0.0.2.beta-windows'
 +SETUP_FILENAME = 'DataSwarm-0.0.2.beta-windows.exe'
 diff --git a/jiuwenswarm/common/config.py b/jiuwenswarm/common/config.py
-index 066fc75510d76af156c18a8fb3180da76b3571a2..709a6c0ff90765fbb0c96c489c982ec83a3c738e 100644
+index b558994d94a3d216708caa9777cc878870e2bfe3..bd036852928a05d057a051492a18a6ccf3ecedf5 100644
 --- a/jiuwenswarm/common/config.py
 +++ b/jiuwenswarm/common/config.py
-@@ -2363,6 +2363,9 @@ def _decrypt_model_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]
+@@ -2549,6 +2549,9 @@ def _decrypt_model_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]
              logger.warning("Ignoring invalid field types in model entry %d; edit the model in Settings", index)
          if entry.get("model_config_obj") is None:
              entry["model_config_obj"] = {}
@@ -6224,8 +6374,8 @@ index 066fc75510d76af156c18a8fb3180da76b3571a2..709a6c0ff90765fbb0c96c489c982ec8
 +            entry["model_config_obj"].setdefault("context_window", 1000000)
          mcc = entry.get("model_client_config")
          if isinstance(mcc, dict):
-             if mcc.get("api_key") and crypto:
-@@ -3045,7 +3048,7 @@ def get_default_models(config: dict[str, Any] | None = None) -> list[dict[str, A
+             if mcc.get("api_key"):
+@@ -3238,7 +3241,7 @@ def get_default_models(config: dict[str, Any] | None = None) -> list[dict[str, A
              "timeout": 1800,
              "verify_ssl": False,
          },
@@ -6234,7 +6384,7 @@ index 066fc75510d76af156c18a8fb3180da76b3571a2..709a6c0ff90765fbb0c96c489c982ec8
      }
      if alias:
          entry["alias"] = alias
-@@ -3264,7 +3267,7 @@ def ensure_defaults_list_in_config() -> list[dict[str, Any]]:
+@@ -3457,7 +3460,7 @@ def ensure_defaults_list_in_config() -> list[dict[str, Any]]:
                      "client_provider": "${MODEL_PROVIDER}",
                      "endpoint_profile": "${ENDPOINT_PROFILE:-openai}",
                  },
@@ -6349,10 +6499,10 @@ index 97fb85a73f5d7d08c9de80530601492009df9a30..78b7608912ce5067504645f43356fdaf
 +        return None, error
 +    return json.dumps(repaired, ensure_ascii=False), error
 diff --git a/jiuwenswarm/common/utils.py b/jiuwenswarm/common/utils.py
-index 59eca16138ce2c8c49974393b1b42adda4773cb2..c3ceeaffb7ddde898334aeaa4f9712dc4056d8bf 100644
+index ab6b05436b77648443eccb4175f834a41407cb66..4c1d3fc2a4cb22b4bca7c5cceb41805e1db7197e 100644
 --- a/jiuwenswarm/common/utils.py
 +++ b/jiuwenswarm/common/utils.py
-@@ -36,6 +36,7 @@ import sys
+@@ -40,6 +40,7 @@ import sys
  import uuid
  import datetime
  import shutil
@@ -6360,7 +6510,7 @@ index 59eca16138ce2c8c49974393b1b42adda4773cb2..c3ceeaffb7ddde898334aeaa4f9712dc
  import socket
  import stat
  import threading
-@@ -540,9 +541,14 @@ def prompt_preferred_language() -> Optional[Literal["zh", "en"]]:
+@@ -476,9 +477,14 @@ def prompt_preferred_language() -> Optional[Literal["zh", "en"]]:
      print("[jiuwenswarm-init]  须明确选择：1 / 2 / zh / en（无默认语言）")
      print("[jiuwenswarm-init]  取消：no / n / q / cancel / 取消")
      print("[jiuwenswarm-init] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
@@ -6378,7 +6528,7 @@ index 59eca16138ce2c8c49974393b1b42adda4773cb2..c3ceeaffb7ddde898334aeaa4f9712dc
      if raw in ("no", "n", "q", "quit", "cancel", "取消"):
          return None
      if raw in ("1", "zh", "中文", "chinese"):
-@@ -2317,6 +2323,138 @@ def _ensure_mcp_builtins(
+@@ -2252,6 +2258,138 @@ def _ensure_mcp_builtins(
          pass  # 仅登记到 diff 摘要，文件已解压就位
  
  
@@ -6517,7 +6667,7 @@ index 59eca16138ce2c8c49974393b1b42adda4773cb2..c3ceeaffb7ddde898334aeaa4f9712dc
  def _migrate_local_gateway_extension_dirs(config_path: Path) -> None:
      """Add Swarm's built-ins to the old stock Gateway search path."""
      from ruamel.yaml.error import YAMLError
-@@ -2407,6 +2545,7 @@ def prepare_runtime_workspace(
+@@ -2342,6 +2480,7 @@ def prepare_runtime_workspace(
      if migrate_config:
          ensure_config_migrated_from_template(workspace_dir)
      ensure_default_builtin_skills()
@@ -6525,7 +6675,7 @@ index 59eca16138ce2c8c49974393b1b42adda4773cb2..c3ceeaffb7ddde898334aeaa4f9712dc
  
  
  def _close_log_handlers() -> None:
-@@ -2499,9 +2638,15 @@ def init_user_workspace(
+@@ -2434,9 +2573,15 @@ def init_user_workspace(
              )
              print("[jiuwenswarm-init] This action cannot be undone.")
              if _is_interactive():
@@ -6544,7 +6694,7 @@ index 59eca16138ce2c8c49974393b1b42adda4773cb2..c3ceeaffb7ddde898334aeaa4f9712dc
  
                  if confirmation not in ("yes", "y"):
                      print("[jiuwenswarm-init] Initialization cancelled. Exiting.")
-@@ -2526,7 +2671,12 @@ def init_user_workspace(
+@@ -2461,7 +2606,12 @@ def init_user_workspace(
                "Incremental init: only adds missing files, preserves existing")
              print("[jiuwenswarm-init] 此操作不可撤销 / This action cannot be undone.")
              if _is_interactive():
@@ -6558,7 +6708,7 @@ index 59eca16138ce2c8c49974393b1b42adda4773cb2..c3ceeaffb7ddde898334aeaa4f9712dc
  
                  if confirmation not in ("yes", "y"):
                      print("[jiuwenswarm-init] Initialization cancelled. Exiting.")
-@@ -3430,6 +3580,14 @@ _KV_SENSITIVE_PATTERN = re.compile(
+@@ -3895,6 +4045,14 @@ _KV_SENSITIVE_PATTERN = re.compile(
      r"amap[_-]?key|map[_-]?ak)"
      r"(?![A-Za-z0-9])(\s*[:=]\s*)([\"']?)([^,\s\"'\]\}]+)([\"']?)"
  )
@@ -6573,7 +6723,7 @@ index 59eca16138ce2c8c49974393b1b42adda4773cb2..c3ceeaffb7ddde898334aeaa4f9712dc
  # 匹配被引号包裹的通用键值对起点；键是否敏感在 Python 代码中判断。
  #
  # 旧实现把两个无界 ``[A-Za-z0-9_.-]*``、关键词分支、``.*?`` 与反向
-@@ -3722,6 +3880,11 @@ def _sanitize_plain_log_text(text: str) -> str:
+@@ -4187,6 +4345,11 @@ def _sanitize_plain_log_text(text: str) -> str:
  
      masked = protected
      masked = _DATA_IMAGE_PATTERN.sub("data:image/*;base64,******", masked)
@@ -7207,7 +7357,7 @@ index 8723b185a2faad64de03f040b5b613001f275d35..19ff7e886e52fad3abda17e5b5001912
      except (OSError, ValueError) as exc:
          logger.warning("Failed to synchronize Runtime request metadata: %s", exc)
 diff --git a/jiuwenswarm/runtime/session_provisioner.py b/jiuwenswarm/runtime/session_provisioner.py
-index bc9449e433c742dc0189bb3e11b9a012f2b7b6ab..17fd9b5699c39aa282d629d73a08d4c9e7810f6b 100644
+index 3e259584098c692120ddb07859dde3d8a3b92b55..013d23f969023d196a41992633b25ddd1085f13e 100644
 --- a/jiuwenswarm/runtime/session_provisioner.py
 +++ b/jiuwenswarm/runtime/session_provisioner.py
 @@ -111,6 +111,17 @@ def _require_optional_bool(name: str, value: object) -> None:
@@ -7228,16 +7378,16 @@ index bc9449e433c742dc0189bb3e11b9a012f2b7b6ab..17fd9b5699c39aa282d629d73a08d4c9
  def _session_fork_error_code(error: ValueError) -> str:
      message = str(error)
      if "not found" in message:
-@@ -169,6 +180,8 @@ class SessionCreateInput:
-     model_mode: str | None = None
+@@ -170,6 +181,8 @@ class SessionCreateInput:
      moa_enabled: bool | None = None
+     moa_model_enabled: bool | None = None
      cron_id: str = ""
 +    # 会话绑定的数据工作空间；空串表示默认工作空间
 +    workspace_id: str = ""
      client_app: str = ""
      execution_profile: str = "default"
      role_instructions: str = ""
-@@ -728,6 +741,7 @@ class RuntimeSessionProvisioner:
+@@ -733,6 +746,7 @@ class RuntimeSessionProvisioner:
                  "user_id": provision_input.user_id,
                  "model_name": provision_input.model_name,
                  "cron_id": provision_input.cron_id,
@@ -7245,9 +7395,9 @@ index bc9449e433c742dc0189bb3e11b9a012f2b7b6ab..17fd9b5699c39aa282d629d73a08d4c9
                  "is_swarm": provision_input.is_swarm,
                  "team": provision_input.team_hint,
                  "previous_mode": provision_input.previous_mode,
-@@ -1081,6 +1095,7 @@ class RuntimeSessionProvisioner:
-                         ),
+@@ -1105,6 +1119,7 @@ class RuntimeSessionProvisioner:
                          moa_enabled=moa_enabled,
+                         moa_model_enabled=moa_model_enabled,
                          cron_id=str(provision_input.cron_id or "").strip(),
 +                        workspace_id=_resolve_create_workspace_id(provision_input),
                          channel_metadata=channel_metadata,
@@ -7374,22 +7524,22 @@ index 2a788d86e9c9f371316dc79d32b4d3c367c4bc58..974d1f0b0b97777ed2f7c27506f5afa3
              session_id = str(session.get("session_id") or "")
              # 兜底：目录名符合 cron_*_{job_id} 约定但元数据缺 cron_id 的存量 team
 diff --git a/jiuwenswarm/server/handlers/bootstrap.py b/jiuwenswarm/server/handlers/bootstrap.py
-index fdae8f10c4282f9344142f2d2ba6067cf8865515..9fafb12b7c938fcc7f651799ddc1f9dac21ad5a8 100644
+index bf133e4ce75fd5322b3bfd7a715cf160049745d8..c824b099f6c74d443569dbc1f85fc97c6d547ea7 100644
 --- a/jiuwenswarm/server/handlers/bootstrap.py
 +++ b/jiuwenswarm/server/handlers/bootstrap.py
-@@ -266,6 +266,7 @@ async def handle_session_create(ctx: RequestContext) -> None:
-                 model_mode=params.get("model_mode"),
+@@ -273,6 +273,7 @@ async def handle_session_create(ctx: RequestContext) -> None:
                  moa_enabled=params.get("moa_enabled"),
+                 moa_model_enabled=params.get("moa_model_enabled"),
                  cron_id=str(params.get("cron_id") or "").strip(),
 +                workspace_id=str(params.get("workspace_id") or "").strip(),
                  client_app=str(params.get("client_app") or "").strip(),
                  execution_profile=params.get("execution_profile", "default"),
                  role_instructions=params.get("role_instructions", ""),
 diff --git a/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py b/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
-index 5d057d414ca2d1af616453b667182c89b5a5aaca..2067cf492100cd29c61eb8a40b5187e755ebbedf 100644
+index f5413efbf76603994368a7837f6fbe7273cdd466..3144d5d712f71f34372c2d4e3e486530dd1039f7 100644
 --- a/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
 +++ b/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
-@@ -12929,7 +12929,7 @@ class JiuWenSwarmDeepAdapter:
+@@ -13450,7 +13450,7 @@ class JiuWenSwarmDeepAdapter:
      def _build_work_agent_mode_rail(self, *, compact: bool = False) -> Any | None:
          """构建 work profile 的 plan rail（只读白名单 + 通用工作计划提示词）。
  
@@ -7398,7 +7548,7 @@ index 5d057d414ca2d1af616453b667182c89b5a5aaca..2067cf492100cd29c61eb8a40b5187e7
          白名单只放调研与计划文件写入，其余会产生业务副作用的工具在 plan 期间
          一律被拦截。
          """
-@@ -15871,7 +15871,8 @@ class JiuWenSwarmDeepAdapter:
+@@ -16412,7 +16412,8 @@ class JiuWenSwarmDeepAdapter:
          # 注入 project_dir 供 cron tool 路由解析任务归属项目（设计文档 §5.1）
          if isinstance(project_dir, str) and project_dir.strip():
              normalized_metadata.setdefault("project_dir", project_dir.strip())
@@ -7440,7 +7590,7 @@ index 7bdd62548858de1a7485b3de12528fc54b483ff1..72383a8188713602ff6787210d1be2c2
  
  
 diff --git a/jiuwenswarm/server/runtime/session/session_info.py b/jiuwenswarm/server/runtime/session/session_info.py
-index cc4cec64fce067c7b3526a7d79dd60b776bdb7d2..7b25db92f3e42542536a3a8ad67d1fc33a95ea77 100644
+index e1015a9a7f2fd6e708f0d8940b2a04e210dd81d5..d0945de6930f97f1b6df439e7cd771921f843f7c 100644
 --- a/jiuwenswarm/server/runtime/session/session_info.py
 +++ b/jiuwenswarm/server/runtime/session/session_info.py
 @@ -1,3 +1,4 @@
@@ -7448,7 +7598,7 @@ index cc4cec64fce067c7b3526a7d79dd60b776bdb7d2..7b25db92f3e42542536a3a8ad67d1fc3
  """会话对外信息（SessionInfo）投影：会话元数据 → 面向 Web/TUI 消费的字段。
  
  中立门面，Gateway（web handlers）与 AgentServer（E2A handler / 适配器）共用，
-@@ -56,10 +57,13 @@ def to_session_info(meta: dict[str, Any]) -> dict[str, Any]:
+@@ -56,11 +57,14 @@ def to_session_info(meta: dict[str, Any]) -> dict[str, Any]:
              else None
          ),
          "model": str(meta.get("model", "")),
@@ -7456,6 +7606,7 @@ index cc4cec64fce067c7b3526a7d79dd60b776bdb7d2..7b25db92f3e42542536a3a8ad67d1fc3
          "model_selection": deepcopy(meta.get("model_selection")),
          **({"model_mode": meta["model_mode"]} if meta.get("model_mode") in ("auto", "manual") else {}),
          "moa_enabled": meta.get("moa_enabled") is True,
+         "moa_model_enabled": meta.get("moa_model_enabled") is not False,
          "work_mode": str(meta.get("work_mode") or DEFAULT_WEB_WORK_MODE),
 +        # 数据源工作空间（决策四）：空串 = 默认工作空间
 +        "workspace_id": str(meta.get("workspace_id") or ""),
@@ -7463,7 +7614,7 @@ index cc4cec64fce067c7b3526a7d79dd60b776bdb7d2..7b25db92f3e42542536a3a8ad67d1fc3
          "lifecycle_operation": meta.get("lifecycle_operation"),
          "execution_blocked": bool(meta.get("execution_blocked", False)),
 diff --git a/jiuwenswarm/server/runtime/session/session_metadata.py b/jiuwenswarm/server/runtime/session/session_metadata.py
-index abab7579c85a6d12a9489cc2800dbe218af5c216..787f8c49282bf215749354e45fd70007991b9b80 100644
+index a4a43b4c2931de4ea6c9f354fd65899c800744cc..83cb1623acc5b747e6a1994464d9e0008d69cb4a 100644
 --- a/jiuwenswarm/server/runtime/session/session_metadata.py
 +++ b/jiuwenswarm/server/runtime/session/session_metadata.py
 @@ -1,3 +1,4 @@
@@ -7471,7 +7622,7 @@ index abab7579c85a6d12a9489cc2800dbe218af5c216..787f8c49282bf215749354e45fd70007
  """会话元数据管理模块"""
  from __future__ import annotations
  
-@@ -707,6 +708,8 @@ def _apply_metadata_defaults_with_inference(
+@@ -714,6 +715,8 @@ def _apply_metadata_defaults_with_inference(
      metadata.setdefault("pinned", False)
      metadata.setdefault("pin_order", 0)
      metadata.setdefault("status", "idle")
@@ -7480,7 +7631,7 @@ index abab7579c85a6d12a9489cc2800dbe218af5c216..787f8c49282bf215749354e45fd70007
      if is_npc_session(metadata):
          metadata["npc_session"] = True
  
-@@ -1280,6 +1283,15 @@ def _write_metadata_unfenced(
+@@ -1287,6 +1290,15 @@ def _write_metadata_unfenced(
                      continue
                  to_write[field] = metadata[field]
  
@@ -7496,15 +7647,15 @@ index abab7579c85a6d12a9489cc2800dbe218af5c216..787f8c49282bf215749354e45fd70007
          # Identity guard: a caller that received an empty/partial dict and
          # writes it back would permanently erase session_id, title, created_at
          # and friends (writes replace the whole file, they do not merge). When
-@@ -1883,6 +1895,7 @@ def init_session_metadata(
-     moa_enabled: bool = False,
+@@ -1906,6 +1918,7 @@ def init_session_metadata(
+     moa_model_enabled: bool | None = None,
      cron_id: str = "",
      work_mode: str = "",
 +    workspace_id: str = "",
      channel_metadata: dict[str, Any] | None = None,
      agent_group_name: str = "",
      client_app: str = "",
-@@ -1934,6 +1947,7 @@ def init_session_metadata(
+@@ -1957,6 +1970,7 @@ def init_session_metadata(
          "pin_order": 0,
          "status": "idle",
          "work_mode": resolved_work_mode,
@@ -7512,7 +7663,7 @@ index abab7579c85a6d12a9489cc2800dbe218af5c216..787f8c49282bf215749354e45fd70007
      }
      from jiuwenswarm.common.model_selection_store import validate_model_mode
  
-@@ -2052,6 +2066,7 @@ def update_session_metadata(
+@@ -2082,6 +2096,7 @@ def update_session_metadata(
      sync: bool = False,
      sync_write: bool = False,
      work_mode: str | None = None,
@@ -7520,7 +7671,7 @@ index abab7579c85a6d12a9489cc2800dbe218af5c216..787f8c49282bf215749354e45fd70007
      session_equipment: dict[str, Any] | None = None,
      session_runtime_binding: dict[str, Any] | None = None,
      session_harness_checkpoint: dict[str, Any] | None = None,
-@@ -2149,6 +2164,7 @@ def update_session_metadata(
+@@ -2182,6 +2197,7 @@ def update_session_metadata(
              "pin_order": pin_order if pin_order is not None else 0,
              "status": "idle",
              "work_mode": resolved_work_mode,
@@ -7528,7 +7679,7 @@ index abab7579c85a6d12a9489cc2800dbe218af5c216..787f8c49282bf215749354e45fd70007
              "is_paused": bool(is_paused) if is_paused is not None else False,
          }
          if session_language is not None:
-@@ -2231,6 +2247,14 @@ def update_session_metadata(
+@@ -2268,6 +2284,14 @@ def update_session_metadata(
              existing_wm = metadata.get("work_mode")
              if not _has_valid_work_mode(existing_wm):
                  metadata["work_mode"] = normalized_wm
@@ -7543,7 +7694,7 @@ index abab7579c85a6d12a9489cc2800dbe218af5c216..787f8c49282bf215749354e45fd70007
          # 显式清除优先级高于 title 入参
          if clear_title:
              metadata["title"] = ""
-@@ -2323,7 +2347,9 @@ def sync_session_request_metadata(
+@@ -2362,7 +2386,9 @@ def sync_session_request_metadata(
      explicit_mode_provided: bool = False,
      explicit_model_provided: bool = False,
      work_mode: str | None = None,
@@ -7553,7 +7704,7 @@ index abab7579c85a6d12a9489cc2800dbe218af5c216..787f8c49282bf215749354e45fd70007
  ) -> str | None:
      """校验请求带来的参数与磁盘 metadata.json 是否需要更新，并按字段语义写入。
  
-@@ -2429,6 +2455,7 @@ def sync_session_request_metadata(
+@@ -2468,6 +2494,7 @@ def sync_session_request_metadata(
              "pin_order": 0,
              "status": "idle",
              "work_mode": resolved_work_mode,
@@ -7561,7 +7712,7 @@ index abab7579c85a6d12a9489cc2800dbe218af5c216..787f8c49282bf215749354e45fd70007
          }
          effective_project_dir = project_dir or None
          if single_use:
-@@ -2506,6 +2533,14 @@ def sync_session_request_metadata(
+@@ -2545,6 +2572,14 @@ def sync_session_request_metadata(
          # 不覆盖用户在该会话用 /model 切换过的模型
          if model is not None and explicit_model_provided:
              metadata["model"] = model
@@ -7576,7 +7727,7 @@ index abab7579c85a6d12a9489cc2800dbe218af5c216..787f8c49282bf215749354e45fd70007
          # last_user_message_at：覆盖式
          if last_user_message_at is not None:
              metadata["last_user_message_at"] = last_user_message_at
-@@ -2547,6 +2582,10 @@ def sync_session_request_metadata(
+@@ -2586,6 +2621,10 @@ def sync_session_request_metadata(
          if is_chat_turn:
              metadata["last_message_at"] = _current_timestamp()
  
@@ -7600,22 +7751,22 @@ index 8aaa536957025de5a95007680df2d11b439eeb88..a7342ce41dba9b634b36ac032294df62
  from jiuwenswarm.server.runtime.skill.skilldev.context import SkillDevContext
  from jiuwenswarm.server.runtime.skill.skilldev.schema import (
 diff --git a/jiuwenswarm/server/worker/execution_requests.py b/jiuwenswarm/server/worker/execution_requests.py
-index e2ebb4228d0dd14bc01f5075e8b46c71c2bc91b7..f3c00f12805b295e693b018be7a01c3ab5499460 100644
+index f3cdb5e878311064c22eac5d955b5b05eeeba71b..11a4a578aa8775357cb88f228272dd35bdfc11a7 100644
 --- a/jiuwenswarm/server/worker/execution_requests.py
 +++ b/jiuwenswarm/server/worker/execution_requests.py
-@@ -3491,6 +3491,7 @@ class ExecutionRequests:
-                     model_mode=params.get("model_mode"),
+@@ -3549,6 +3549,7 @@ class ExecutionRequests:
                      moa_enabled=params.get("moa_enabled"),
+                     moa_model_enabled=params.get("moa_model_enabled"),
                      cron_id=str(params.get("cron_id") or "").strip(),
 +                    workspace_id=str(params.get("workspace_id") or "").strip(),
                      client_app=str(params.get("client_app") or "").strip(),
                      execution_profile=params.get("execution_profile", "default"),
                      role_instructions=params.get("role_instructions", ""),
 diff --git a/jiuwenswarm/server/worker/runtime_backend.py b/jiuwenswarm/server/worker/runtime_backend.py
-index efcafc087171d62803028bb170a7d5b90c33620c..f8a2ca203835a7d31eeb506ed44f842335dc7a15 100644
+index 8f216696e74b7d9dd423420005fd365323afe8ab..9dd9c82815b83c1cae048aab49fd3d00a0be824e 100644
 --- a/jiuwenswarm/server/worker/runtime_backend.py
 +++ b/jiuwenswarm/server/worker/runtime_backend.py
-@@ -186,6 +186,13 @@ def _apply_runtime_entry_patches() -> None:
+@@ -92,6 +92,13 @@ def _apply_runtime_entry_patches() -> None:
      install_shell_tool_safety_hooks()
      install_fs_rwlock_task_affinity_patch()
      apply_provider_compat_patches()
