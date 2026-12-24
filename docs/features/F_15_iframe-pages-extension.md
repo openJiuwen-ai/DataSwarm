@@ -15,7 +15,7 @@
 
 - 系统插件按常规目录放到 `dataswarm/extension/iframe_pages/`，只包含 `manifest.json` 与 `entry.py`，不携带前端构建产物、服务脚本或宿主注入脚本。
 - `manifest.json` 只使用宿主已有槽位与组件：
-  - `application.menu`：贡献每页一个菜单实例，实例键 `ds.page.<page_id>`；
+  - `application.menu`：贡献每页一个 `MenuItem` 菜单实例，实例键 `ds.page.<page_id>`，`order` 取 110–160，由宿主侧栏与内置入口统一排序、渲染；
   - `application.menu.main`：复用宿主上报的实例键渲染宿主受管 `Iframe`；
   - `application.sidebar.footer`：DataSwarm 宿主在此槽位挂载原有工作空间按钮及弹窗。
 - 6 个业务 SPA（数据资产、数据接入、指标语义、业务术语、业务知识、本体工作台）的前端源码作为产品正常源码放在 `dataswarm/frontend/`，不再放在基座 patch 中；由知识引擎 runtime（`dataswarm/knowledge/service/frontend_pages.py`）同源托管构建产物：
@@ -50,6 +50,16 @@ dataswarm/frontend/
 
 dataswarm/knowledge/service/frontend_pages.py
 ```
+
+## 升级已安装的插件
+
+插件在每个实例上只自动安装一次，安装后的副本由宿主管理，重启时保持实例里的版本。`manifest.json` 的版本提高后，已有实例按下面的步骤换成产品包里的版本：
+
+1. 停止实例。
+2. 删除数据目录（默认 `~/.dataswarm`，由 `JIUWENSWARM_DATA_DIR` 指定）下的 `extension_pkgs/dataswarm.iframe.pages/` 和 `.dataswarm-iframe-pages-installed`。配置了 `extensions.install_dir` 或 `EXTENSION_INSTALL_DIR` 时，插件目录在对应的安装目录下。
+3. 启动实例，插件按产品包里的版本重新安装。
+
+1.0.0 的菜单不是 `MenuItem`，`application.menu` 不显示它。实例里装的是 1.0.0 时，左侧栏没有 6 个业务页入口，按上述步骤升级到 1.1.0 后恢复。新实例首次启动直接安装产品包里的版本。
 
 ## 验证
 

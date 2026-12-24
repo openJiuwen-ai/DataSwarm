@@ -43,15 +43,18 @@ MENU_INSTANCE_PREFIX = "ds.page."
 FOOTER_INSTANCE_KEY = "ds.iframe.footer"
 FOOTER_SELECT_CHANGE_ID = "ds.iframe.footer.select.change"
 
-PAGES: tuple[tuple[str, str, str], ...] = (
-    ("data-management", "数据资产", "Data Assets"),
-    ("data-source", "数据接入", "Data Source"),
-    ("metrics-v2", "指标语义", "Metrics Semantics"),
-    ("glossary", "业务术语", "Business Terms"),
-    ("business-knowledge", "业务知识", "Business Knowledge"),
-    ("semantic-browser", "本体工作台", "Ontology Workbench"),
+PAGES: tuple[tuple[str, str, str, str], ...] = (
+    ("data-management", "数据资产", "Data Assets", "database"),
+    ("data-source", "数据接入", "Data Source", "server"),
+    ("metrics-v2", "指标语义", "Metrics Semantics", "chart-column"),
+    ("glossary", "业务术语", "Business Terms", "list"),
+    ("business-knowledge", "业务知识", "Business Knowledge", "file-text"),
+    ("semantic-browser", "本体工作台", "Ontology Workbench", "workflow"),
 )
-PAGE_LABELS = {page_id: (zh, en) for page_id, zh, en in PAGES}
+# Built-in entries sit at multiples of 100; these values place the pages between "Tasks" (100) and "Agents" (200).
+MENU_ORDER_START = 110
+MENU_ORDER_STEP = 10
+PAGE_LABELS = {page_id: (zh, en) for page_id, zh, en, _icon in PAGES}
 PAGE_IDS = frozenset(PAGE_LABELS)
 DEFAULT_PAGE = PAGES[0][0]
 
@@ -186,14 +189,15 @@ class DataSwarmIframePages:
 
             if slot_id == SLOT_MENU:
                 delivered = 0
-                for page_id, label_zh, label_en in PAGES:
+                for index, (page_id, label_zh, label_en, icon) in enumerate(PAGES):
                     instance_key = f"{MENU_INSTANCE_PREFIX}{page_id}"
                     target = replace(request.target, package_id=package_id, instance_key=instance_key)
                     state.menu_targets[instance_key] = target
-                    root = RenderNode(
-                        "Box", {"direction": "column", "gap": "sm", "align": "center"},
-                        children=(RenderNode("Button", {"value": {"zh": label_zh, "en": label_en}, "size": "small"}),),
-                    )
+                    root = RenderNode("MenuItem", {
+                        "title": {"zh": label_zh, "en": label_en},
+                        "icon": icon,
+                        "order": MENU_ORDER_START + index * MENU_ORDER_STEP,
+                    })
                     if await self._render(ops, target, root):
                         delivered += 1
                 if delivered == 0:

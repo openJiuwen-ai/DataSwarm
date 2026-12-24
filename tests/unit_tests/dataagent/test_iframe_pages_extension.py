@@ -96,6 +96,7 @@ async def test_zip_installs_as_real_v2_package(tmp_path):
 async def test_menu_main_footer_render_and_workspace_change(monkeypatch):
     from dataswarm.extension.iframe_pages import entry
     from jiuwenswarm.extensions_v2.webui.models import UiActionInput
+    from jiuwenswarm.extensions_v2.webui.schema import validate_request
 
     monkeypatch.setenv("DATASWARM_ENGINE_PUBLIC_URL", "https://engine.example/")
     monkeypatch.setenv("DATASWARM_ENGINE_URL", "http://127.0.0.1:30099/")
@@ -108,11 +109,13 @@ async def test_menu_main_footer_render_and_workspace_change(monkeypatch):
     ops, renders = _ops()
     await extension._make_ready(entry.SLOT_MENU)(_event(entry.SLOT_MENU), ops, _accept())
     assert [request.target.instance_key for request in renders] == [
-        f"ds.page.{page_id}" for page_id, _, _ in entry.PAGES
+        f"ds.page.{page[0]}" for page in entry.PAGES
     ]
-    assert [request.root.children[0].props["value"]["zh"] for request in renders] == [
-        label_zh for _, label_zh, _ in entry.PAGES
-    ]
+    assert {request.root.component for request in renders} == {"MenuItem"}
+    assert all(validate_request(request).ok for request in renders)
+    assert [request.root.props["title"]["zh"] for request in renders] == [page[1] for page in entry.PAGES]
+    orders = [request.root.props["order"] for request in renders]
+    assert orders == sorted(set(orders)) and 100 < orders[0] and orders[-1] < 200
 
     ops, renders = _ops()
     main_event = _event(entry.SLOT_MENU_MAIN, instance_key="ds.page.glossary")
