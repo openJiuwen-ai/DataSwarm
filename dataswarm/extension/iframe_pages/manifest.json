@@ -3,10 +3,10 @@
   "schemaVersion": 1,
   "package": {
     "id": "dataswarm.iframe.pages",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "domain": "agentserver",
     "displayName": "DataSwarm 业务页面",
-    "description": "在宿主侧栏提供 6 个 DataSwarm 业务页面入口，主区通过受管 Iframe 加载知识引擎服务同源托管的业务页面。"
+    "description": "在宿主侧栏提供 6 个 DataSwarm 业务页面入口，主区通过受管 Iframe 加载知识引擎服务同源托管的业务页面，侧栏底部提供工作空间切换与管理。"
   },
   "extensions": [
     {

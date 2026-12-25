@@ -1,11 +1,11 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""会话按数据源工作空间隔离（chat-workspace-isolation-plan）单元测试。
+"""会话按数据源工作空间隔离单元测试。
 
 覆盖：
 - to_session_info 透出 workspace_id
-- 项目会话列表接口（置顶 / 项目会话）的 workspace 归桶过滤
+- 项目会话列表接口（置顶 / 项目会话）按工作空间过滤，没有记录的会话在默认空间显示
 - 分叉会话继承源会话的工作空间
-- 定时任务与数据工作空间的绑定（绑定、清除、未绑定归默认空间）
+- 定时任务与数据工作空间的绑定（绑定、清除、未绑定的任务在默认空间执行）
 """
 from __future__ import annotations
 
@@ -13,11 +13,11 @@ import json
 
 import pytest
 
+from dataswarm.knowledge.engine.common import workspace_context
+from dataswarm.upstream_patches.cron_workspace import install_cron_default_workspace
 from jiuwenswarm.agents.harness.common import session_ops_service
+from jiuwenswarm.runtime import session_provisioner
 from jiuwenswarm.runtime.cron import workspace_binding
-from jiuwenswarm.server.control.store.project_queries import (
-    _workspace_bucket,
-)
 from jiuwenswarm.server.control.store.project_queries import (
     load_pinned_sessions as _load_pinned_sessions,
 )
@@ -53,21 +53,8 @@ class TestToSessionInfoWorkspace:
 
 
 # ===========================================================================
-# 归桶与过滤辅助
+# 过滤辅助
 # ===========================================================================
-class TestWorkspaceBucket:
-    @staticmethod
-    def test_empty_and_default_normalize():
-        assert _workspace_bucket("") == "default"
-        assert _workspace_bucket(None) == "default"
-        assert _workspace_bucket("default") == "default"
-
-    @staticmethod
-    def test_literal_passthrough():
-        assert _workspace_bucket("bank") == "bank"
-        assert _workspace_bucket(" bank ") == "bank"
-
-
 class TestSessionMatchesWorkspace:
     @staticmethod
     def test_no_request_means_no_filter():
@@ -75,15 +62,17 @@ class TestSessionMatchesWorkspace:
         assert _session_matches_workspace({"workspace_id": "bank"}, "")
 
     @staticmethod
-    def test_legacy_session_falls_into_default_bucket():
-        # 存量会话无 workspace_id 字段 → 默认桶
-        assert _session_matches_workspace({}, "default")
-        assert not _session_matches_workspace({}, "bank")
+    @pytest.mark.parametrize("session", [{}, {"workspace_id": ""}, {"workspace_id": None}])
+    def test_session_without_workspace_is_listed_in_the_default_one(session):
+        assert _session_matches_workspace(session, "default")
+        assert _session_matches_workspace(session, "default-ws")
+        assert not _session_matches_workspace(session, "bank")
 
     @staticmethod
     def test_exact_match():
         assert _session_matches_workspace({"workspace_id": "bank"}, "bank")
         assert not _session_matches_workspace({"workspace_id": "bank"}, "default")
+        assert not _session_matches_workspace({"workspace_id": "bank"}, "default-ws")
         # 'default' 归属的会话请求 default 桶命中
         assert _session_matches_workspace({"workspace_id": "default"}, "default")
 
@@ -259,6 +248,7 @@ def test_fork_inherits_workspace(tmp_path, monkeypatch, workspace_id):
 def binding_file(tmp_path, monkeypatch):
     path = tmp_path / "cron" / "cron_workspaces.json"
     monkeypatch.setattr(workspace_binding, "_binding_path", lambda: path)
+    monkeypatch.setattr(workspace_binding, "_default_workspace", str)
     return path
 
 
@@ -270,7 +260,7 @@ class TestCronWorkspaceBinding:
         assert binding_file.is_file()
 
     @staticmethod
-    def test_unbound_job_belongs_to_default_workspace(binding_file):
+    def test_unbound_job_has_no_record(binding_file):
         assert workspace_binding.get_cron_workspace("j2") == ""
         assert not binding_file.exists()
 
@@ -290,3 +280,46 @@ class TestCronWorkspaceBinding:
         assert workspace_binding.get_cron_workspace("j1") == ""
         workspace_binding.bind_cron_workspace("j1", "bank")
         assert workspace_binding.get_cron_workspace("j1") == "bank"
+
+
+class TestCronSessionWorkspace:
+    """定时任务的执行会话进入哪个工作空间。"""
+
+    @pytest.fixture(autouse=True)
+    def configured(self, monkeypatch, binding_file):
+        def configure(*names):
+            records = [workspace_context.WorkspaceContext(name, name, f"b:{name}", f"m:{name}") for name in names]
+            monkeypatch.setattr(workspace_context, "_workspace_records", lambda: records)
+
+        install_cron_default_workspace()
+        workspace_binding.bind_cron_workspace("bound", "bank")
+        return configure
+
+    @staticmethod
+    def _resolve(**fields):
+        return session_provisioner._resolve_create_workspace_id(session_provisioner.SessionCreateInput(channel_id="web", **fields))
+
+    def test_bound_job_enters_its_workspace(self, configured):
+        configured("default-ws", "bank")
+        assert self._resolve(cron_id="bound") == "bank"
+
+    @pytest.mark.parametrize("names, expected", [
+        (("bank", "default-ws"), "default-ws"),
+        (("default-ws", "default"), "default"),
+        (("bank",), "bank"),
+        (("bank", "risk"), ""),
+    ])
+    def test_unbound_job_enters_the_default_workspace(self, configured, names, expected):
+        configured(*names)
+        assert self._resolve(cron_id="page-job") == expected
+
+    def test_plain_session_without_workspace_stays_unrecorded(self, configured):
+        configured("default-ws", "bank")
+        assert self._resolve() == ""
+
+    def test_missing_configuration_leaves_the_session_unrecorded(self, monkeypatch):
+        def missing():
+            raise workspace_context.WorkspaceNotConfigured("none")
+
+        monkeypatch.setattr(workspace_context, "_workspace_records", missing)
+        assert self._resolve(cron_id="page-job") == ""

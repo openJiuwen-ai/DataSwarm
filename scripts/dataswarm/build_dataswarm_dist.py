@@ -112,7 +112,10 @@ WHL_MUST_EXIST = [
     "dataswarm/extension/graph_settings/assets/index.html",
     "dataswarm/extension/graph_settings/assets/settings.css",
     "dataswarm/extension/graph_settings/assets/settings.js",
+    "dataswarm/extension/cron_workspace/manifest.json",
     "dataswarm/extension/iframe_pages/manifest.json",
+    "dataswarm/extension/iframe_pages/workspaces.py",
+    "dataswarm/extension/workspace_prompt/manifest.json",
 ]
 WHL_MUST_ENTRY_POINTS = ["dataswarm-start", "dataswarm-init", "jiuwenbox", "jiuwenbox-server"]
 

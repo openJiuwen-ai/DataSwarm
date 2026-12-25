@@ -1,0 +1,12 @@
+{
+  "package_type": "extension",
+  "schemaVersion": 1,
+  "package": {
+    "id": "dataswarm.cron.workspace",
+    "version": "1.0.0",
+    "domain": "gateway",
+    "displayName": "DataSwarm 定时任务工作空间",
+    "description": "记录在定时任务页面创建的任务属于哪个数据工作空间，任务执行时进入该空间。"
+  },
+  "extensions": [{"id": "cron-workspace", "runtime": "backend", "module": "entry.py"}]
+}

@@ -14,7 +14,7 @@ i18n
     fallbackLng: 'zh',
     supportedLngs: ['zh', 'en'],
     interpolation: { escapeValue: false },
-    detection: { order: ['localStorage'], caches: ['localStorage'] },
+    detection: { order: ['querystring', 'localStorage'], lookupQuerystring: 'lang', caches: ['localStorage'] },
   });
 
 export default i18n;

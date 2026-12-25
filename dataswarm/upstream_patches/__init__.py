@@ -20,7 +20,9 @@ def install_runtime_patches() -> None:
       （``Copy-Item`` 等），避免被误路由到 cmd.exe 执行失败。
     - 统一 bash 路由：``JIUWENSWARM_SHELL_PREFERENCE=bash`` 时 ``shell_type=auto`` 统一走
       Git Bash，避免 Windows 上按命令形状猜测导致 bash、PowerShell、cmd 来回漂移。
+    - 定时任务的默认工作空间：没有记录工作空间的任务在引擎配置的默认工作空间执行。
     """
+    from dataswarm.upstream_patches.cron_workspace import install_cron_default_workspace
     from dataswarm.upstream_patches.empty_final_guard import install_empty_final_guard
     from dataswarm.upstream_patches.powershell_routing import install_powershell_routing_patch
     from dataswarm.upstream_patches.preferred_shell_routing import install_preferred_shell_routing_patch
@@ -30,6 +32,7 @@ def install_runtime_patches() -> None:
     install_empty_final_guard()
     install_powershell_routing_patch()
     install_preferred_shell_routing_patch()
+    install_cron_default_workspace()
 
 
 __all__ = ["install_runtime_patches"]

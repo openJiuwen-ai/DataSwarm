@@ -41,14 +41,16 @@ async def test_new_workspace_discovers_worker_and_respects_uninstall(tmp_path, m
     reports = await registry.load_installed()
     assert {r.package_id for r in reports} == {"dataswarm.analysis.worker", "dataswarm.analysis.runtime",
                                                         "dataswarm.graph.settings", "dataswarm.embedding.settings",
-                                                        "dataswarm.iframe.pages"}
+                                                        "dataswarm.iframe.pages", "dataswarm.workspace.prompt"}
     for report in reports:
         assert report.status == "SUCCESS", report.error
         await registry.uninstall(report.package_id)
     await registry.begin_shutdown()
     await registry.close()
     ensure_product_extensions(tmp_path)
-    assert not list((tmp_path / "extension_pkgs").glob("*/*/manifest.json"))
+    # The gateway loads its own package; the ones uninstalled above are not deployed again.
+    installed = {path.parents[1].name for path in (tmp_path / "extension_pkgs").glob("*/*/manifest.json")}
+    assert installed == {"dataswarm.cron.workspace"}
 
 
 def test_explicit_runtime_disable_prevents_install(tmp_path):
