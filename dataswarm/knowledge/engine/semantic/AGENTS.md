@@ -10,7 +10,7 @@
 | `model.py`、`fingerprint.py` | 快照的数据结构；表和列的指纹（只看结构，不看数据），用来比较两次采集之间有什么变化 |
 | `repository.py` | 元数据库的读写：采集批次、快照、变更事件、告警、字段画像、维值字典、关联的人工确认、外部索引的清理任务 |
 | `service.py` | 一次采集的完整流程（采集、比较、暂存、发布、影响传播），以及浏览、检索、字段上下文等查询 |
-| `graph_config.py` | 实例级 Neo4j 连接、图投影开关、旧环境迁移、连接测试与版本校验。见 [F12](../../../../docs/features/F_12_graph-settings-extension.md) |
+| `graph_config.py` | 实例级 Neo4j 连接、图投影开关、旧环境迁移、连接测试与版本校验；HTTP 接口在 `../../service/v1/domains/settings.py`（`/v1/settings/graph`）。见 [F12](../../../../docs/features/F_12_graph-settings-extension.md) |
 | `graph.py`、`semantica.py` | 把快照投影成语义图（Semantica/Neo4j）；连接图服务的适配器 |
 | `vector_docs.py`、`vector_store.py` | 把快照里的表和列写成文档并向量化，供按意思检索表和字段 |
 | `impact.py`、`availability_impact.py` | 物理结构发生变化之后，把影响传给绑定它的指标和已经发布的知识 |
@@ -19,7 +19,7 @@
 | `eligibility.py` | 发布之前的资格检查：候选引用的指标、表、列此刻是否仍然有效 |
 | `side_effects.py` | 数据源删除或更换地址之后，清理图和向量里属于它的内容；失败会在后台重试 |
 | `scheduler.py` | 每日画像采集的到期检查，由 `../jobs.py` 驱动 |
-| `browser.py`、`api.py` | 语义浏览页面，以及 `/api/dataagent/semantic/*` 的路由分发 |
+| `browser.py` | 语义浏览的只读视图 `browse`（图、库表、知识等视图），并转出 `analysis.trace_view.sanitize` 给接口层脱敏。HTTP 路由在 `../../service/v1/domains/semantic.py`：工作台、浏览、采集批次、关联、字段上下文、值匹配和向量召回 |
 | `workbench.py`、`workbench_store.py` | 本体工作台：复用规范术语身份的实体结构、物理映射、业务关系和持久化视图；分析用当前映射补充表列种子，关系仅作语义资料 |
 | `workbench_actions.py` | 关系类型/端点和物理关联校验、修改历史、显式非敏感列预览与真实召回检验；被动浏览不执行查询 |
 
@@ -65,6 +65,7 @@ start_run（页面上手动发起；登记数据源之后、每日到期时自�
 | 字段画像、维值字典、关联 | `tests/unit_tests/dataagent/test_semantic_profile_policy.py`、`test_semantic_value_dict.py`、`test_semantic_join_evidence.py` |
 | 向量 | `tests/unit_tests/dataagent/test_semantic_vector_store.py` |
 | 快照结构、指纹、语义浏览 | `tests/unit_tests/dataagent/test_semantic_physical_layer.py` |
+| `/v1` 接口 | `tests/unit_tests/knowledge_engine/v1/test_edke_v1_semantic.py` |
 
 ## 文档同步
 

@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import dw_paths
@@ -59,8 +60,8 @@ def resolve_workspace_id(explicit: str | None = None) -> str:
 class WorkspaceContextError(RuntimeError):
     """workspace 上下文错误（透传服务端错误码）。
 
-    code 可能取 WORKSPACE_CONTEXT_REQUIRED / WORKSPACE_CONTEXT_CONFLICT /
-    DB_REF_NOT_ALLOWED / DUPLICATE_METADATA_DB_REF 等。
+    code 是服务端 /v1 登记的错误码：WORKSPACE_CONTEXT_REQUIRED（没有选定空间）、
+    WORKSPACE_CONTEXT_ERROR / WORKSPACE_BUSINESS_NOT_BOUND / DB_REF_NOT_ALLOWED。
     """
 
     def __init__(self, message: str, code: str = "WORKSPACE_CONTEXT_ERROR"):
@@ -68,22 +69,34 @@ class WorkspaceContextError(RuntimeError):
         self.code = code
 
 
-def dwcli(*args: str, timeout: int | None = None) -> dict:
+#: 服务端用这几个码表示「会话的数据工作空间不对」：要先在前端选定或创建空间，重试没有用
+_WORKSPACE_ERROR_CODES = (
+    "WORKSPACE_CONTEXT_REQUIRED", "WORKSPACE_CONTEXT_ERROR", "WORKSPACE_BUSINESS_NOT_BOUND", "DB_REF_NOT_ALLOWED",
+)
+
+
+def dwcli(*args: str, timeout: int | None = None, stdin: str | None = None) -> dict:
     """公开 CLI 通道（跨 skill 调用入口）：与 `_dwcli` 同一实现，供其它模块/脚本使用。"""
-    return _dwcli(*args, timeout=timeout)
+    return _dwcli(*args, timeout=timeout, stdin=stdin)
 
 
-def _dwcli(*args: str, timeout: int | None = None) -> dict:
-    """subprocess 调 dwcli，返回解析后的 JSON 载荷；业务失败抛 RuntimeError。
+def _dwcli(*args: str, timeout: int | None = None, stdin: str | None = None) -> dict:
+    """subprocess 调 dwcli，返回它输出的 JSON（成功时是 /v1 成功信封里的 data）；业务失败抛 RuntimeError。
 
     连接类瞬时错误（web 服务重启窗口/Doris 连接建立中）自动重试 2 次：
     这些错误语义是"请求未到达服务端"，重试无副作用。5xx/业务错误不重试
     （可能已执行，重复执行有副作用风险），原样抛出大声失败。
+
+    ``stdin`` 是写给 dwcli 标准输入的原文（SQL 走 --sql-file -，不占命令行参数）。
+    几次重试共用同一把幂等键：第一次其实已经执行完时，重试拿到的是引擎重放的结果，
+    不会把写操作再做一遍。
     """
     cmd = dw_cli.command(*args)
+    env = {**os.environ, "DWCLI_IDEMPOTENCY_KEY": uuid.uuid4().hex}
     payload: dict = {}
     for attempt in range(3):
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout or _DWCLI_TIMEOUT)  # noqa: S603
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout or _DWCLI_TIMEOUT, env=env,  # noqa: S603
+                              input=None if stdin is None else stdin.encode("utf-8"))
         try:
             payload = json.loads(proc.stdout.decode("utf-8", errors="replace"))
         except json.JSONDecodeError:
@@ -92,6 +105,7 @@ def _dwcli(*args: str, timeout: int | None = None) -> dict:
         transient = any(m in err_text for m in (
             "connection failed", "10061", "connection refused",
             "connectionreset", "connection reset", "temporarily unavailable",
+            "idempotency_in_progress",
         ))
         if transient and attempt < 2:
             time.sleep(1.0 * (attempt + 1))
@@ -101,9 +115,7 @@ def _dwcli(*args: str, timeout: int | None = None) -> dict:
     # 带出 detail——否则技能侧只能看到 "not_found" / "internal_error" 这类光秃秃
     # 的错误名，hint 指向「查数据库日志」，真实原因全丢。
     code = payload.get("error_code") or payload.get("error")
-    if code in (
-            "WORKSPACE_CONTEXT_REQUIRED", "WORKSPACE_CONTEXT_CONFLICT",
-            "DB_REF_NOT_ALLOWED", "DUPLICATE_METADATA_DB_REF"):
+    if code in _WORKSPACE_ERROR_CODES:
         raise WorkspaceContextError(_err_msg(payload), code)
     if payload.get("status") == "error":
         raise RuntimeError(_err_msg(payload))
@@ -115,13 +127,31 @@ def _dwcli(*args: str, timeout: int | None = None) -> dict:
 
 
 def _err_msg(payload: dict) -> str:
-    """组装可定位的错误消息：error + detail/reason 一起带出（防只留 internal_error）。"""
+    """组装可定位的错误消息：error + detail/reason 一起带出（防只留 internal_error）。
+
+    422 校验失败时把 ``details.fields`` 的字段级原因一并拼进消息（最多 5 条）：
+    同样的请求重发必然同样失败，字段名是修请求的唯一线索，丢在这里就要全链路排查。
+    """
     err = str(payload.get("error") or payload.get("reason") or "dwcli 调用失败")
     detail = payload.get("detail") or payload.get("stderr") or ""
     detail = str(detail).strip()
-    if detail and detail != err:
-        return f"{err}: {detail[:300]}"
-    return err
+    msg = f"{err}: {detail[:300]}" if detail and detail != err else err
+    fields = _validation_fields(payload)
+    if fields:
+        msg += " | " + "; ".join(fields)
+    return msg
+
+
+def _validation_fields(payload: dict) -> list[str]:
+    """提取请求体校验失败的字段明细，渲染成 ``name: reason: message`` 短句。"""
+    items = (payload.get("details") or {}).get("fields") or []
+    rendered = []
+    for item in items[:5]:
+        name = str(item.get("name") or "?")
+        reason = str(item.get("reason") or "")
+        message = str(item.get("message") or "").strip()[:120]
+        rendered.append(f"{name}: {reason}: {message}" if message else f"{name}: {reason}")
+    return rendered
 
 
 def _datasource_config_path() -> Path:
@@ -211,30 +241,46 @@ def quote_ident(db_ref: str, name: str) -> str:
 # ==========================================================================
 # 数据访问（经 dwcli，保留 db_connector 签名）
 # ==========================================================================
-def business_read(operation: str, db_ref: str = "", *, source_id: str = "", **arguments) -> dict:
-    """Call the shared authorized source API without interpreting source types."""
-    import tempfile
+def _optional(name: str, value) -> list[str]:
+    """一个可以不传的命令行参数；值为 None 时不出现在命令行上。"""
+    return [] if value is None else [f"--{name}", str(value)]
 
+
+def business_read(operation: str, db_ref: str = "", *, source_id: str = "", **arguments) -> dict:
+    """Read the catalog, a dataset or a query of the selected source through the authorized source API.
+
+    ``operation`` is one of context, catalog, schema-columns, schema, preview, values, count, query,
+    preflight, validate. Each one is its own ``/v1`` operation behind one dwcli command.
+    ``db_ref`` is kept for signature compatibility and ignored: the source is chosen by ``source_id``.
+    """
     source_id = source_id or os.environ.get("JIUWENSWARM_SOURCE_ID", "").strip()
     if not source_id:
         raise ValueError("source_id is required for business access")
-    body = {"operation": operation, "source_id": source_id, **arguments}
-    if db_ref:
-        body["db_ref"] = db_ref
-    with tempfile.TemporaryDirectory(prefix="dw_read_") as directory:
-        path = Path(directory) / "request.json"
-        path.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
-        return _dwcli("datasource", "read", "--json-file", str(path))
+    table = _optional("table", arguments.get("dataset"))
+    if operation in ("context", "catalog", "schema-columns"):
+        command = ["datasource", operation]
+    elif operation in ("schema", "preview", "count"):
+        command = ["datasource", operation, *table, *_optional("limit", arguments.get("limit"))]
+    elif operation == "values":
+        command = ["datasource", "values", *table, "--columns", ",".join(arguments["columns"]),
+                   *_optional("limit", arguments.get("limit"))]
+    elif operation == "query":
+        command = ["sql", "run", *_optional("limit", arguments.get("limit")), "--sql-file", "-"]
+    elif operation in ("preflight", "validate"):
+        # preflight 要执行计划；validate 只做只读与语法的静态校验
+        command = ["sql", "explain", *(["--mode", "static"] if operation == "validate" else []), "--sql-file", "-"]
+    else:
+        raise ValueError(f"unsupported business read operation: {operation}")
+    return _dwcli(*command, "--source-id", source_id, stdin=arguments.get("sql"))
 
 
 def query(db_ref: str, sql: str, limit: int | None = 10000, role: str = "business") -> dict:
     """Read through the shared service, preserving identity and completeness."""
     if role == "business":
         return {**business_read("query", db_ref, sql=sql, limit=limit), "db": {"ref": db_ref}}
-    args = ["sql", "run", "--db-ref", db_ref, "--sql", sql, "--role", role]
-    if limit is not None:
-        args += ["--limit", str(limit)]
-    return _dwcli(*args)
+    if role != "metadata":
+        raise ValueError("role must be business or metadata")
+    return _dwcli("sql", "run", "--role", "metadata", *_optional("limit", limit), "--sql-file", "-", stdin=sql)
 
 
 def query_dict(db_ref: str, sql: str, limit: int | None = 10000, role: str = "business") -> list[dict]:
@@ -244,62 +290,40 @@ def query_dict(db_ref: str, sql: str, limit: int | None = 10000, role: str = "bu
 
 
 def tables(db_ref: str, role: str = "business") -> dict:
-    """表清单。经 dwcli databases tables（db 名从 db_ref 解析）。
+    """表清单：经 dwcli datasource catalog 读选定数据源的目录。
 
-    API 返回 DAO 格式 dict 列表（name/row_count/...）；db_connector 原契约是
+    目录里的每个数据集带 sql_identifier（拼 SQL 用的规范表名）；db_connector 原契约是
     表名字符串列表（各 skill 调用方 set()/lower()/startswith() 均按字符串处理），
-    此处归一化回字符串列表，保持 db_connector 签名兼容。
-    metadata role 经 sql run（SQLite 用 sqlite_master，MySQL/Doris 用 SHOW TABLES）。
+    此处归一化成字符串列表，保持 db_connector 签名兼容。
+    metadata role 经 dwcli sql run --role metadata（SQLite 用 sqlite_master，MySQL/Doris 用 SHOW TABLES）。
     """
     if role == "business":
         payload = business_read("catalog", db_ref)
         names = [item["sql_identifier"] for item in payload["datasets"]]
         return {**payload, "tables": names, "table_count": len(names)}
+    if role != "metadata":
+        raise ValueError("role must be business or metadata")
     spec = parse_db_ref(db_ref)
-    if role == "metadata":
-        if spec.get("type") == "sqlite":
-            sql = ("SELECT name FROM sqlite_master WHERE type='table' "
-                   "AND name NOT LIKE 'sqlite_%' ORDER BY name")
-        else:
-            sql = "SHOW TABLES"
-        payload = _dwcli("sql", "run", "--db-ref", db_ref,
-                         "--role", "metadata", "--sql",
-                         sql, "--limit", "10000")
-        rows = payload.get("rows", [])
-        columns = payload.get("columns", [])
-        names = [str(row[0]) for row in rows if row]
-        if columns and not names:
-            name_index = next(
-                (i for i, c in enumerate(columns)
-                 if str(c).lower() in {"tables_in_" + str(spec.get("database", "")).lower(), "table_name", "name"}),
-                0)
-            names = [str(row[name_index]) for row in rows if len(row) > name_index]
-        return {"tables": names, "table_count": len(names), "db": {"type": spec.get("type"), "ref": db_ref}}
-    db_name = spec.get("database") or ""
-    payload = _dwcli("databases", "tables", "--db", db_name, "--db-ref", db_ref)
-    raw = payload.get("tables", [])
-    names = [t if isinstance(t, str) else str(t.get("name") or t.get("table_name") or "")
-             for t in raw if isinstance(t, (str, dict))]
-    return {"tables": names, "table_count": payload.get("table_count", len(names)),
-            "db": {"type": spec.get("type"), "ref": db_ref}}
+    if spec.get("type") == "sqlite":
+        sql = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    else:
+        sql = "SHOW TABLES"
+    payload = query(db_ref, sql, limit=10000, role="metadata")
+    rows = payload.get("rows", [])
+    columns = payload.get("columns", [])
+    names = [str(row[0]) for row in rows if row]
+    if columns and not names:
+        wanted = {"tables_in_" + str(spec.get("database", "")).lower(), "table_name", "name"}
+        name_index = next((i for i, column in enumerate(columns) if str(column).lower() in wanted), 0)
+        names = [str(row[name_index]) for row in rows if len(row) > name_index]
+    return {"tables": names, "table_count": len(names), "db": {"type": spec.get("type"), "ref": db_ref}}
 
 
 def schema(db_ref: str, table: str, role: str = "business") -> dict:
-    """表结构。经 dwcli databases table。
-
-    ``resolved_table`` 是服务端目录里的规范表名：带 schema 的目录（DuckDB
-    原生库 / SQL Server）接受裸表名后返回全限定名，调用方据此拼后续 SQL。
-    """
-    if role == "business":
-        return business_read("schema", db_ref, dataset=table)
-    spec = parse_db_ref(db_ref)
-    db_name = spec.get("database") or ""
-    payload = _dwcli("databases", "table", "--db", db_name, "--table", table,
-                     "--db-ref", db_ref)
-    return {"table": table,
-            "resolved_table": payload.get("name") or table,
-            "columns": payload.get("columns", payload.get("fields", [])),
-            "db": {"type": spec.get("type"), "ref": db_ref}}
+    """表结构：经 dwcli datasource schema 读选定数据源里这张表的列。"""
+    if role != "business":
+        raise ValueError("role must be business or metadata")
+    return business_read("schema", db_ref, dataset=table)
 
 
 def schema_columns(db_ref: str) -> dict:

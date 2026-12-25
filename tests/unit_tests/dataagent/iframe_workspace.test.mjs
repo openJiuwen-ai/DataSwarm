@@ -64,9 +64,11 @@ async function footer({ remembered, loaded = ['default-ws', 'sales', 'finance'] 
   if (remembered) localStorage.setItem('dw.workspace', remembered);
   let lists = 0;
   globalThis.fetch = async (url) => {
-    assert.equal(url, 'http://127.0.0.1:30003/api/dataagent/workspaces');
+    assert.equal(url, 'http://127.0.0.1:30003/v1/workspaces?page_size=500');
     lists += 1;
-    return Response.json({ workspaces: loaded.map((id) => ({ workspace_id: id, name: id })) });
+    return Response.json({ request_id: 'r', trace_id: 't', data: {
+      items: loaded.map((id) => ({ workspace_id: id, name: id })), next_page_token: '',
+    } });
   };
   const { WebUIInstanceView, componentCatalog, componentRendererRegistry, createMockTransport, createWebUIRuntime, store } = bundle(`
     export { WebUIInstanceView } from './src/features/webui/react/WebUIInstanceView';
@@ -144,10 +146,11 @@ test('first data request uses URL workspace and actual knowledge service origin'
   let requested;
   globalThis.fetch = async (url) => {
     requested = url;
-    return Response.json({ ok: true, datasources: [] });
+    return Response.json({ request_id: 'r', trace_id: 't', data: { items: [], next_page_token: '' } });
   };
-  await api.list(store.getState().currentWorkspaceId);
-  assert.equal(requested, 'https://engine.example:31003/api/dataagent/datasource/list?workspace_id=sales');
+  const result = await api.list(store.getState().currentWorkspaceId);
+  assert.equal(requested, 'https://engine.example:31003/v1/workspaces/sales/data-sources?page_size=1000');
+  assert.deepEqual(result, { ok: true, datasources: [], yaml_workspace: false });
   window.close();
 });
 

@@ -18,6 +18,7 @@ _DW_COMMON_DIR = Path(__file__).resolve().parents[3] / "_dw_common" / "scripts"
 if str(_DW_COMMON_DIR) not in sys.path:
     sys.path.insert(0, str(_DW_COMMON_DIR))
 import dw_cli  # noqa: E402
+from dw_client import _err_msg
 
 
 
@@ -34,14 +35,14 @@ def _dwcli(args: list[str], *, json_body: dict | None = None) -> dict:
     except subprocess.TimeoutExpired as e:
         raise RuntimeError(f"dwcli 超时（{DWCLI_TIMEOUT}s）") from e
     if proc.returncode != 0:
-        # The structured stdout carries the server error, stderr may contain environment notes.
+        # dwcli 把引擎的拒绝写成一行 JSON：稳定码在 error，422 的字段明细在
+        # details.fields。分析动作的请求体带字段声明，明细是修 payload 的唯一线索。
         try:
             err = json.loads(proc.stdout)
-            parts = [str(err.get(k)) for k in ("error", "detail") if err.get(k)]
-            raise RuntimeError("dwcli: " + (" | ".join(parts) or f"exit {proc.returncode}"))
         except json.JSONDecodeError as exc:
             lines = (proc.stderr or proc.stdout or "").strip().splitlines()
             raise RuntimeError(lines[-1] if lines else f"dwcli exit {proc.returncode}") from exc
+        raise RuntimeError("dwcli: " + _err_msg(err))
     try:
         return json.loads(proc.stdout)
     except json.JSONDecodeError as e:

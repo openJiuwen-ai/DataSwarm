@@ -40,6 +40,12 @@ class WorkspaceNotConfigured(WorkspaceContextError):
     """No workspace exists; standalone references may remain self-contained."""
 
 
+class WorkspaceNotFound(WorkspaceContextError):
+    """No declared workspace has the requested id."""
+
+    code = "WORKSPACE_NOT_FOUND"
+
+
 class WorkspaceContextRequired(WorkspaceContextError):
     code = "WORKSPACE_CONTEXT_REQUIRED"
 
@@ -264,7 +270,7 @@ def resolve(workspace_id: str | None = None) -> WorkspaceContext:
     for record in records:
         if record.workspace_id == requested:
             return record
-    raise WorkspaceContextError(
+    raise WorkspaceNotFound(
         f"unknown workspace_id {requested!r} (available: {', '.join(r.workspace_id for r in records)})"
     )
 

@@ -1,53 +1,19 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """databases schema-snapshot 批量探测单测（方案批次 2 / G18）。
 
-新功能档 TDD：POST /api/dataagent/databases/schema-snapshot 一次返回全表
-schema/索引/DDL，消除 schema-inspector 快照 33 表×4-5 查询的 150+ 次 HTTP 往返。
-跑前应为红（端点未建），实现后转绿。
+POST /api/dataagent/databases/schema-snapshot 一次返回全表 schema/索引/DDL，消除 schema-inspector 快照
+33 表×4-5 查询的 150+ 次 HTTP 往返。接口层的用例经 ``/v1`` 路由：
+``POST /v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog/tables:schema-snapshot``。
 """
 from __future__ import annotations
 
-import json
-from urllib.parse import urlparse
-
 import pytest
 
-from dataswarm.knowledge.engine.databases import controller as ctrl
+from dataswarm.knowledge.engine.common import workspace_context
 from dataswarm.knowledge.engine.databases import service as svc
-
-
-class FakeResponse:
-    def __init__(self):
-        self.status = None
-        self.payload = None
-
-    def capture(self, status, payload):
-        self.status = status
-        self.payload = payload
-
-
-class FakeHandler:
-    def __init__(self, path: str, body: dict | None = None):
-        self.parsed = urlparse(path)
-        self.path = self.parsed.path
-        raw = json.dumps(body).encode() if body else b""
-        self.rfile = _FakeRfile(raw)
-        self.headers = {"Content-Length": str(len(raw))}
-        self._resp = FakeResponse()
-
-    def _write_json(self, status, payload):
-        self._resp.capture(status, payload)
-
-    def _query_arg(self, parsed, name):
-        return None
-
-
-class _FakeRfile:
-    def __init__(self, data: bytes):
-        self._data = data
-
-    def read(self, n):
-        return self._data[:n]
+from dataswarm.knowledge.engine.datasource import access
+from dataswarm.knowledge.service.v1.domains import data_sources  # noqa: F401 —— 导入即登记接口
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of
 
 
 class _FakeConnector:
@@ -139,39 +105,35 @@ def test_schema_snapshot_tables_failure(patch_connector, monkeypatch):
 
 
 # --------------------------------------------------------------------------
-# controller 层
+# 接口层（/v1 路由）
 # --------------------------------------------------------------------------
-def test_controller_post_schema_snapshot(patch_connector, monkeypatch):
-    monkeypatch.setattr(ctrl, "svc", svc)
-    # 请求带 source_id，controller 先把它解析成连接串（数据源 orders 对应 doris://h/d）
-    from dataswarm.knowledge.engine.datasource import access
+SNAPSHOT = "/v1/workspaces/ws1/data-sources/orders/catalog/tables:schema-snapshot"
 
+
+@pytest.fixture
+def workspace(monkeypatch):
+    """/v1 路由分发前会解析路径里的工作空间：让它认可 ``ws1``。"""
+    context = workspace_context.WorkspaceContext("ws1", "ws1", "", "sqlite:///unused.db")
+    monkeypatch.setattr(workspace_context, "resolve", lambda workspace_id=None: context)
+
+
+def test_controller_post_schema_snapshot(patch_connector, workspace, monkeypatch):
+    # 数据源编号在路径里，接口先把它解析成连接串（数据源 orders 对应 doris://h/d）
     resolved = access.ResolvedSource("ws1", {"source_id": "orders", "db_ref": "doris://h/d"})
     monkeypatch.setattr(access, "resolve_source", lambda *args, **kwargs: resolved)
-    h = FakeHandler("/api/dataagent/databases/schema-snapshot",
-                    {"source_id": "orders", "tables": ["ods_a"]})
-    ctrl.handle_post(h, h.parsed)
-    assert h._resp.status == 200
-    assert h._resp.payload["ok"] is True
-    assert h._resp.payload["table_count"] == 1
+    status, payload = call("POST", SNAPSHOT, {"tables": ["ods_a"]})
+    assert status == 200
+    snapshot = data_of(payload)
+    assert snapshot["table_count"] == 1 and "ok" not in snapshot
 
 
-def test_controller_post_schema_snapshot_without_source_returns_400(patch_connector, monkeypatch):
-    from dataswarm.knowledge.engine.access.connectors.errors import QueryValidationError
-    from dataswarm.knowledge.engine.datasource import access
-
-    def missing(*args, **kwargs):
-        raise QueryValidationError("source_id is required for business access")
-
-    monkeypatch.setattr(ctrl, "svc", svc)
-    monkeypatch.setattr(access, "resolve_source", missing)
-    h = FakeHandler("/api/dataagent/databases/schema-snapshot", {"tables": ["ods_a"]})
-    ctrl.handle_post(h, h.parsed)
-    assert h._resp.status == 400
+def test_controller_post_schema_snapshot_without_source_returns_404(patch_connector, workspace, monkeypatch):
+    """路径里没有数据源编号：匹配不到接口，不会去探测任何表（旧接口是 400）。"""
+    monkeypatch.setattr(access, "resolve_source", lambda *args, **kwargs: pytest.fail("source resolved"))
+    status, _payload = call("POST", "/v1/workspaces/ws1/data-sources/catalog/tables:schema-snapshot",
+                            {"tables": ["ods_a"]})
+    assert status == 404 and patch_connector.calls == []
 
 
-def test_controller_post_unknown_route_404(patch_connector, monkeypatch):
-    monkeypatch.setattr(ctrl, "svc", svc)
-    h = FakeHandler("/api/dataagent/databases/unknown", {})
-    ctrl.handle_post(h, h.parsed)
-    assert h._resp.status == 404
+def test_controller_post_unknown_route_404(patch_connector, workspace):
+    assert call("POST", "/v1/workspaces/ws1/data-sources/orders/catalog/tables:unknown", {})[0] == 404

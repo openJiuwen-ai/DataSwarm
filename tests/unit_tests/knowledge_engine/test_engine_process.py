@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 import urllib.error
@@ -15,7 +16,11 @@ from typing import Any
 
 import pytest
 
+from dataswarm.knowledge.engine.common import workspace_context
 from dataswarm.knowledge.service import __main__ as service
+from dataswarm.knowledge.service.v1 import router
+from dataswarm.knowledge.service.v1.request import V1Request
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import memory_store
 
 
 @pytest.fixture
@@ -31,9 +36,10 @@ def engine_url():
     thread.join(timeout=5)
 
 
-def _request(url: str, method: str = "GET", body: dict | None = None) -> tuple[int, Any]:
+def _request(url: str, method: str = "GET", body: dict | None = None,
+            headers: dict[str, str] | None = None) -> tuple[int, Any]:
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    request = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
+    request = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json", **(headers or {})})
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
             raw, status = response.read().decode("utf-8"), response.status
@@ -77,103 +83,145 @@ def test_unknown_path_is_a_json_404(engine_url):
     assert payload == {"error": "not_found"}
 
 
-def test_data_requests_reach_the_engine_controllers(engine_url, monkeypatch):
-    """数据域的请求交给引擎里对应的模块处理；工作空间标识在请求上，不在进程里。"""
-    from dataswarm.knowledge.service import dispatch
+def _one_workspace(monkeypatch, workspace_id: str = "ws-1") -> list[str]:
+    """测试进程的数据目录是空的：替身出唯一的工作空间 ``workspace_id``，并记下工作空间上下文的进入和恢复。"""
+    context = workspace_context.WorkspaceContext(workspace_id, workspace_id, "", "sqlite:///unused.db")
+    events: list[str] = []
+    real_set, real_reset = workspace_context.set_current, workspace_context.reset
 
+    def resolve(requested=None):
+        if requested not in (None, workspace_id):
+            raise workspace_context.WorkspaceNotFound(f"unknown workspace_id {requested!r} (available: {workspace_id})")
+        return context
+
+    monkeypatch.setattr(workspace_context, "resolve", resolve)
+    monkeypatch.setattr(workspace_context, "set_current",
+                        lambda requested: events.append(f"set {requested}") or real_set(requested))
+    monkeypatch.setattr(workspace_context, "reset", lambda token: events.append("reset") or real_reset(token))
+    return events
+
+
+def _serve_with(monkeypatch, method: str, path: str, handler) -> None:
+    """把一个已登记接口的处理函数换成 ``handler``：请求经过 HTTP 和路由之后到达它。"""
+    for operation, pattern, count in router.ROUTER._routes:
+        if (operation.method, operation.path) == (method, path):
+            replacement = dataclasses.replace(operation, handler=handler)
+            routes = [(replacement if item is operation else item, *rest) for item, *rest in router.ROUTER._routes]
+            monkeypatch.setattr(router.ROUTER, "_routes", routes)
+            return
+    raise AssertionError(f"{method} {path} 没有登记")
+
+
+def test_data_requests_reach_the_registered_handlers(engine_url, monkeypatch):
+    """数据域的请求交给登记的接口处理；工作空间标识取自地址，不在进程里。"""
     seen = []
 
-    def handle(handler, parsed):
-        seen.append((parsed.path, handler._query_arg(parsed, "workspace_id")))
-        handler._write_json(200, {"ok": True, "handled_by": "engine", "body": handler._read_body_json()})
+    def read(req: V1Request) -> dict:
+        seen.append(("read", req.path_params["workspace_id"], req.params["include_sources"]))
+        return {"handled_by": "engine"}
 
-    monkeypatch.setattr(dispatch.workspace_ctrl, "handle_get", handle)
-    monkeypatch.setattr(dispatch.workspace_ctrl, "handle_post", handle)
+    def write(req: V1Request) -> dict:
+        seen.append(("write", req.path_params["workspace_id"], dict(req.body)))
+        return {"handled_by": "engine", "body": dict(req.body)}
 
-    status, payload = _request(f"{engine_url}/api/dataagent/workspaces?workspace_id=ws-1")
-    assert status == 200 and payload["handled_by"] == "engine"
-    assert seen == [("/api/dataagent/workspaces", "ws-1")]
+    _one_workspace(monkeypatch)
+    _serve_with(monkeypatch, "GET", "/v1/workspaces/{workspace_id}:context", read)
+    _serve_with(monkeypatch, "POST", "/v1/workspaces/{workspace_id}:select", write)
+    with memory_store():
+        status, payload = _request(f"{engine_url}/v1/workspaces/ws-1:context?include_sources=false")
+        assert status == 200 and payload["data"] == {"handled_by": "engine", "workspace_id": "ws-1"}
 
-    status, payload = _request(f"{engine_url}/api/dataagent/workspaces", "POST", {"name": "订单"})
-    assert status == 200 and payload["body"] == {"name": "订单"}
-
-
-def test_delete_requests_reach_the_engine_controllers(engine_url, monkeypatch):
-    """需要工作空间的请求：分发之前按请求上的标识设置工作空间，处理完之后恢复。"""
-    from dataswarm.knowledge.service import dispatch
-
-    events = []
-    context = dispatch.workspace_context.WorkspaceContext("ws-1", "ws-1", "", "")
-    monkeypatch.setattr(dispatch.workspace_context, "resolve", lambda workspace_id=None: context)
-    monkeypatch.setattr(
-        dispatch.workspace_context, "set_current", lambda workspace_id: events.append(f"set {workspace_id}") or "token"
-    )
-    monkeypatch.setattr(dispatch.workspace_context, "reset", lambda token: events.append("reset"))
-
-    def handle_delete(handler, parsed):
-        events.append(f"handle {parsed.path}")
-        handler._write_json(200, {"ok": True})
-
-    monkeypatch.setattr(dispatch.knowledge_api, "handle_delete", handle_delete)
-    status, payload = _request(f"{engine_url}/api/dataagent/knowledge/documents/x?workspace_id=ws-1", "DELETE")
-    assert status == 200 and payload == {"ok": True}
-    assert events == ["set ws-1", "handle /api/dataagent/knowledge/documents/x", "reset"]
+        status, payload = _request(f"{engine_url}/v1/workspaces/ws-1:select", "POST", {"session_id": "s-1"})
+        assert status == 200
+        assert payload["data"] == {"handled_by": "engine", "body": {"session_id": "s-1"}, "workspace_id": "ws-1"}
+    assert seen == [("read", "ws-1", False), ("write", "ws-1", {"session_id": "s-1"})]
 
 
-def test_unexpected_controller_failure_becomes_a_500_and_the_engine_keeps_serving(engine_url, monkeypatch):
-    """控制器意外出错：返回 500，工作空间的上下文仍然被恢复，引擎继续处理后面的请求。"""
-    from dataswarm.knowledge.service import dispatch
+def test_workspace_context_is_taken_from_the_path_and_restored(engine_url, monkeypatch):
+    """需要工作空间的请求：分发之前按地址里的标识设置工作空间，处理完之后恢复。"""
+    events = _one_workspace(monkeypatch)
+    seen = []
 
-    events = []
-    context = dispatch.workspace_context.WorkspaceContext("ws-1", "ws-1", "", "")
-    monkeypatch.setattr(dispatch.workspace_context, "resolve", lambda workspace_id=None: context)
-    monkeypatch.setattr(dispatch.workspace_context, "set_current", lambda workspace_id: "token")
-    monkeypatch.setattr(dispatch.workspace_context, "reset", lambda token: events.append("reset"))
+    def delete(req: V1Request) -> dict:
+        seen.append((req.path_params["workspace_id"], workspace_context.current_workspace().workspace_id))
+        return {"version_id": req.path_params["version_id"]}
 
-    def broken(handler, parsed):
+    _serve_with(monkeypatch, "DELETE", "/v1/workspaces/{workspace_id}/knowledge/documents/{version_id}", delete)
+    status, payload = _request(f"{engine_url}/v1/workspaces/ws-1/knowledge/documents/dv-1", "DELETE")
+    assert status == 200 and payload["data"] == {"version_id": "dv-1", "workspace_id": "ws-1"}
+    assert seen == [("ws-1", "ws-1")] and events == ["set ws-1", "reset"]
+
+
+def test_workspace_comes_from_the_path_never_from_an_earlier_request(engine_url, monkeypatch):
+    """地址里的工作空间不存在时由引擎报告原因，不会去读别的请求留下的状态。"""
+    events = _one_workspace(monkeypatch)
+    status, payload = _request(f"{engine_url}/v1/workspaces/ws-other:context")
+    assert status == 404 and payload["error"]["code"] == "WORKSPACE_NOT_FOUND"
+    assert "ws-1" not in json.dumps(payload)  # 说明里不列出别的工作空间
+    assert events == ["set ws-other"]  # 没有进入成功，也就没有东西要恢复
+
+
+def test_unexpected_handler_failure_becomes_a_500_and_the_engine_keeps_serving(engine_url, monkeypatch):
+    """接口意外出错：返回 500，工作空间的上下文仍然被恢复，引擎继续处理后面的请求。"""
+    events = _one_workspace(monkeypatch)
+
+    def broken(req: V1Request) -> dict:
         raise RuntimeError("controller failed api_key=sk-abcdef123456")
 
-    monkeypatch.setattr(dispatch.knowledge_api, "handle_get", broken)
-    status, payload = _request(f"{engine_url}/api/dataagent/knowledge/assets?workspace_id=ws-1")
+    _serve_with(monkeypatch, "GET", "/v1/workspaces/{workspace_id}:context", broken)
+    status, payload = _request(f"{engine_url}/v1/workspaces/ws-1:context")
     assert status == 500
-    assert payload["error"] == "internal_error"
+    assert payload["error"]["code"] == "INTERNAL_ERROR"
     assert "sk-abcdef123456" not in json.dumps(payload)  # 出错的原因写进日志，不回给调用方
-    assert events == ["reset"]
+    assert events == ["set ws-1", "reset"]
     # 之后引擎照常处理请求
-    status, _ = _request(f"{engine_url}/healthz")
+    status, _payload = _request(f"{engine_url}/healthz")
     assert status == 200
 
 
-def test_methods_the_engine_does_not_serve_are_rejected(engine_url):
-    """引擎只提供 GET、POST、DELETE；其他方法得到「不支持」。"""
-    status, _ = _request(f"{engine_url}/api/dataagent/workspaces", "PUT", {})
+def test_methods_outside_the_formal_api_are_rejected(engine_url):
+    """/v1 以外的地址只提供 GET、POST、DELETE；/v1 地址上没有登记的方法得到 405。"""
+    status, _payload = _request(f"{engine_url}/embed", "PUT", {})
     assert status == 501
-    status, payload = _request(f"{engine_url}/api/inspection/runs", "DELETE")
-    assert status == 405 and payload["error"] == "method_not_allowed"
+
+    status, payload = _request(f"{engine_url}/v1/settings/graph", "DELETE")
+    assert status == 405 and payload["error"]["code"] == "METHOD_NOT_ALLOWED"
 
 
-def test_missing_workspace_is_reported_as_400(engine_url):
-    """需要工作空间却没有提供的请求，由引擎报告原因，不会去读别的请求留下的状态。"""
-    status, payload = _request(f"{engine_url}/api/dataagent/knowledge/documents", "POST", {})
-    assert status == 400
-    assert payload["error"] == "WORKSPACE_CONTEXT_ERROR"
-
-
-def test_fix_execution_is_not_offered(engine_url, tmp_path):
+def test_fix_execution_is_not_offered(engine_url, monkeypatch):
     """产品对用户的数据库只读：引擎不提供「执行修复」，请求会得到说明。"""
-    run_dir = tmp_path / "runs" / "run-1"
-    run_dir.mkdir(parents=True)
+    _one_workspace(monkeypatch)
     status, payload = _request(
-        f"{engine_url}/api/inspection/fix/execute",
+        f"{engine_url}/v1/workspaces/ws-1/inspection-fix-plans/run-1:execute",
         "POST",
-        {"run_id": "run-1", "confirm_item_uids": ["a"], "plan_path": "p.json"},
+        {"confirm_item_uids": ["a"], "plan_path": "p.json"},
     )
     assert status == 403
-    assert payload["error"] == "read_only"
-    assert "只读" in payload["detail"]
+    assert payload["error"]["code"] == "ACCESS_DENIED"
+    assert "只读" in payload["error"]["message"]
 
 
-def test_inspection_routes_are_handled_by_the_engine(engine_url):
-    status, payload = _request(f"{engine_url}/api/inspection/fix/plan")
-    assert status == 400  # 缺少 run_id：请求到达了引擎里巡检的处理代码
-    assert payload["error"] == "run_id_required"
+def test_inspection_routes_are_handled_by_the_engine(engine_url, monkeypatch):
+    """巡检的请求带着地址里的工作空间和批次号到达引擎里巡检的处理代码。"""
+    from dataswarm.knowledge.engine.governance import inspection_api
+
+    _one_workspace(monkeypatch)
+    seen = []
+    monkeypatch.setattr(inspection_api, "fix_plan", lambda run_id: seen.append(run_id) or {"run_id": run_id})
+    status, payload = _request(f"{engine_url}/v1/workspaces/ws-1/inspection-fix-plans/run-1")
+    assert status == 200  # 请求到达了引擎里巡检的处理代码
+    assert payload["data"]["fix_plan"] == {"run_id": "run-1"} and seen == ["run-1"]
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("GET", "/api/dataagent/workspaces", None),
+    ("POST", "/api/dataagent/datasource/create", {"name": "orders"}),
+    ("GET", "/api/dataagent/metrics/v2/health", None),
+    ("GET", "/api/inspection/runs", None),
+    ("POST", "/internal/analysis/session", {}),
+], ids=["workspaces", "datasource", "metrics", "inspection", "analysis_session"])
+def test_old_unversioned_addresses_are_gone(engine_url, method, path, body):
+    """旧的未版本化地址已经下线：引擎回答 404，请求不会到达任何处理代码。"""
+    status, payload = _request(f"{engine_url}{path}", method, body)
+    assert status == 404 and payload == {"error": "not_found"}
+

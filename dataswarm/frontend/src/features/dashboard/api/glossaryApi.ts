@@ -1,13 +1,9 @@
 // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-/** 业务术语库 REST API（/api/dataagent/glossary/*，方案 docs/archive/delivered/dataagent-glossary-p0-design.md §4.2）。 */
+/** 业务术语库 REST API（`/v1/workspaces/{workspace_id}/glossary/*`）。 */
 
 import type { TermDef } from '../types/dashboard';
-import {
-  getCurrentDatasourceWorkspaceId,
-  responseBelongsToCurrentWorkspace,
-} from '../../../stores/datasourceWorkspaceStore';
+import { EngineApiError, engineRequest, fetchAllPages, pickDeclared } from '../../../utils/engineApi';
 import type { DisambiguationMode } from './glossaryDisambiguation';
-import { toDataApiUrl } from '../../../utils/dataEngineUrl';
 
 export type {
   CreateTermOutcome,
@@ -15,31 +11,12 @@ export type {
   DisambiguationWarning,
 } from './glossaryDisambiguation';
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  // 与 metricsApi 相同的 workspace 注入约定
-  const wsId = getCurrentDatasourceWorkspaceId();
-  const requestAt = wsId;
-  const target = wsId ? `${url}${url.includes('?') ? '&' : '?'}workspace_id=${encodeURIComponent(wsId)}` : url;
-  const response = await fetch(toDataApiUrl(target), {
-    ...init,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers },
-  });
-  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
-  if (!response.ok) {
-    const detail = typeof payload.error === 'string' ? payload.error
-      : typeof payload.detail === 'string' ? payload.detail
-      : `${response.status} ${response.statusText}`;
-    throw new Error(detail);
-  }
-  if (!responseBelongsToCurrentWorkspace(payload, requestAt)) {
-    throw new Error('workspace_changed');
-  }
-  return payload as T;
-}
+const GLOSSARY = '/v1/workspaces/{workspace_id}/glossary';
+const TERMS = `${GLOSSARY}/terms`;
 
 /**
- * 术语创建专用 request：返回 status + payload，不丢 409 suggestions / 503 reason。
- * 与共享 request 的 workspace 注入约定一致，但不抛业务状态错误（由调用方分类）。
+ * 术语创建专用请求的结果：状态码和信封，不丢 409 的 suggestions / 503 的 reason。
+ * 成功时 payload 是 `{data}`，失败时是 `{error}`，由 classifyCreateTermResponse 归类。
  */
 export interface DetailedApiResponse {
   status: number;
@@ -48,41 +25,8 @@ export interface DetailedApiResponse {
   workspaceChanged: boolean;
 }
 
-async function requestDetailed(url: string, init?: RequestInit): Promise<DetailedApiResponse> {
-  const wsId = getCurrentDatasourceWorkspaceId();
-  const requestAt = wsId;
-  const target = wsId ? `${url}${url.includes('?') ? '&' : '?'}workspace_id=${encodeURIComponent(wsId)}` : url;
-  const response = await fetch(toDataApiUrl(target), {
-    ...init,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers },
-  });
-  const raw = await response.json().catch(() => ({}));
-  const payload = (typeof raw === 'object' && raw !== null && !Array.isArray(raw))
-    ? raw as Record<string, unknown>
-    : {};
-  return {
-    status: response.status,
-    payload,
-    workspaceChanged: response.ok && !responseBelongsToCurrentWorkspace(payload, requestAt),
-  };
-}
-
 /** 语义消歧（auto）最长等待时间，与设计 §3.2.1 的 200s 约定对齐。 */
 export const CREATE_TERM_TIMEOUT_MS = 200_000;
-
-const enc = encodeURIComponent;
-
-/** 与 knowledgeApi.buildQuery 同款：跳过 undefined / 空串 / 非正数，产出 ?a=b&c=d */
-function buildQuery(params: Record<string, string | number | undefined>): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value === undefined || value === '') continue;
-    if (typeof value === 'number' && value <= 0) continue;
-    search.set(key, String(value));
-  }
-  const query = search.toString();
-  return query ? `?${query}` : '';
-}
 
 /** 单术语写操作的投影同步结果（失败不影响写成功语义，仅透出状态） */
 export interface TermSyncStatus {
@@ -110,17 +54,36 @@ export interface TermImportResult {
 }
 
 export const glossaryApi = {
-  list: (params?: { keyword?: string; page?: number; pageSize?: number }) =>
-    request<{ terms: TermDef[]; total: number; page: number; page_size: number }>(
-      `/api/dataagent/glossary/terms${buildQuery({ keyword: params?.keyword, page: params?.page, page_size: params?.pageSize })}`),
-  get: (id: string) => request<TermDef>(`/api/dataagent/glossary/terms/${enc(id)}`),
-  create: (input: { name: string; definition: string; synonyms?: string | string[]; owner?: string; tags?: string }) =>
-    request<{ term: TermDef; sync: TermSyncStatus }>('/api/dataagent/glossary/terms', {
+  /** 列表接口是游标分页的（每页最多 500 条）：这里取完所有页，再按 page/pageSize 切出要的那一页。 */
+  list: async (params?: { keyword?: string; page?: number; pageSize?: number }): Promise<{
+    terms: TermDef[]; total: number; page: number; page_size: number;
+  }> => {
+    const { items, pages } = await fetchAllPages<TermDef>(TERMS, {
+      pageSize: 500,
+      query: pickDeclared({ keyword: params?.keyword }, ['keyword']),
+    });
+    const page = params?.page && params.page > 0 ? params.page : 1;
+    const pageSize = params?.pageSize && params.pageSize > 0 ? params.pageSize : Math.max(items.length, 1);
+    return {
+      terms: items.slice((page - 1) * pageSize, page * pageSize),
+      total: pages[0]?.total ?? items.length,
+      page,
+      page_size: pageSize,
+    };
+  },
+  get: (id: string) => engineRequest<TermDef>(`${TERMS}/{term_id}`, { path: { term_id: id } }),
+  create: async (input: {
+    name: string; definition: string; synonyms?: string | string[]; owner?: string; tags?: string;
+  }): Promise<{ term: TermDef; sync: TermSyncStatus }> => {
+    const data = await engineRequest<{ term: TermDef; sync: TermSyncStatus }>(TERMS, {
       method: 'POST',
-      body: JSON.stringify(input),
-    }),
+      body: input,
+    });
+    return { term: data.term, sync: data.sync };
+  },
   /**
    * 带消歧开关的创建（详细响应，不丢 409 suggestions / 503 reason）。
+   * 失败信封原样放进 payload，由 classifyCreateTermResponse 按 error.code 归类。
    * 未传 signal 时内置 200s AbortController，超时由调用方按错误处理。
    */
   createDetailed: (
@@ -136,29 +99,57 @@ export const glossaryApi = {
   ): Promise<DetailedApiResponse> => {
     const controller = options?.signal ? null : new AbortController();
     const timer = controller ? globalThis.setTimeout(() => controller.abort(), CREATE_TERM_TIMEOUT_MS) : undefined;
-    return requestDetailed('/api/dataagent/glossary/terms', {
-      method: 'POST',
-      body: JSON.stringify(input),
-      signal: options?.signal ?? controller?.signal,
-    }).finally(() => {
-      if (timer !== undefined) globalThis.clearTimeout(timer);
-    });
+    const attempt = async (): Promise<DetailedApiResponse> => {
+      try {
+        const data = await engineRequest(TERMS, {
+          method: 'POST',
+          body: input,
+          signal: options?.signal ?? controller?.signal,
+        });
+        return { status: 201, payload: { data }, workspaceChanged: false };
+      } catch (error) {
+        if (error instanceof EngineApiError) {
+          const failure: Record<string, unknown> = {
+            code: error.code, message: error.message, retryable: error.retryable,
+          };
+          if (Object.keys(error.details).length > 0) failure.details = error.details;
+          return { status: error.status, payload: { error: failure }, workspaceChanged: false };
+        }
+        throw error;
+      }
+    };
+    return attempt()
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.message === 'workspace_changed') {
+          return { status: 200, payload: {}, workspaceChanged: true };
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (timer !== undefined) globalThis.clearTimeout(timer);
+      });
   },
-  update: (id: string, input: { name?: string; definition?: string; synonyms?: string | string[]; owner?: string; tags?: string }) =>
-    request<{ term: TermDef; sync: TermSyncStatus }>(`/api/dataagent/glossary/terms/${enc(id)}/update`, {
-      method: 'POST',
-      body: JSON.stringify(input),
-    }),
-  remove: (id: string) =>
-    request<{ term: TermDef; sync: TermSyncStatus }>(`/api/dataagent/glossary/terms/${enc(id)}/delete`, {
-      method: 'POST',
-    }),
+  update: async (id: string, input: {
+    name?: string; definition?: string; synonyms?: string | string[]; owner?: string; tags?: string;
+  }): Promise<{ term: TermDef; sync: TermSyncStatus }> => {
+    const data = await engineRequest<{ term: TermDef; sync: TermSyncStatus }>(`${TERMS}/{term_id}`, {
+      method: 'PATCH',
+      path: { term_id: id },
+      body: input,
+    });
+    return { term: data.term, sync: data.sync };
+  },
+  /** 退役（软删除）：记录还在，状态变为 deprecated */
+  remove: async (id: string): Promise<{ term: TermDef; sync: TermSyncStatus }> => {
+    const data = await engineRequest<{ term: TermDef; sync: TermSyncStatus }>(`${TERMS}/{term_id}`, {
+      method: 'DELETE',
+      path: { term_id: id },
+    });
+    return { term: data.term, sync: data.sync };
+  },
   importTerms: (items: TermImportItem[]) =>
-    request<TermImportResult>('/api/dataagent/glossary/terms/import', {
-      method: 'POST',
-      body: JSON.stringify({ items }),
-    }),
+    engineRequest<TermImportResult>(`${TERMS}:import`, { method: 'POST', body: { items } }),
   reindex: () =>
-    request<{ workspace: string; terms: number; graph: { status: string }; vector: { status: string; rebuilt?: number } }>(
-      '/api/dataagent/glossary/reindex', { method: 'POST' }),
+    engineRequest<{ workspace: string; terms: number; graph: { status: string }; vector: { status: string; rebuilt?: number } }>(
+      `${GLOSSARY}:reindex`, { method: 'POST', body: {} }),
 };

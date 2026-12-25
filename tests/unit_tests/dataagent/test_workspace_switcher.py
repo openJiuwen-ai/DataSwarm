@@ -1,39 +1,45 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""Drive the sidebar workspace switcher against the engine's real workspace API."""
+"""Drive the sidebar workspace switcher against the engine's real ``/v1`` workspace API."""
 from __future__ import annotations
 
 import io
 import json
 from types import SimpleNamespace
 from urllib.error import HTTPError
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
 from dataswarm.extension.iframe_pages import workspaces as switcher
 from dataswarm.knowledge.engine.access import db_connector
 from dataswarm.knowledge.engine.common import workspace_store
-from dataswarm.knowledge.engine.workspace import controller
+from dataswarm.knowledge.service.v1 import registry
+from dataswarm.knowledge.service.v1.idempotency import MemoryIdempotencyStore
+from dataswarm.knowledge.service.v1.request import V1Request
+from dataswarm.knowledge.service.v1.router import dispatch, set_store
 
 
 @pytest.fixture
 def api(monkeypatch, tmp_path):
-    """Serve the client's HTTP calls with the engine controller on temporary storage."""
+    """Serve the client's HTTP calls with the engine's ``/v1`` router on temporary storage."""
+    registry.load()
     monkeypatch.setattr(db_connector, "_datasource_config_path", lambda: tmp_path / "datasource.yaml")
     monkeypatch.setattr(workspace_store, "_config_dir", lambda: tmp_path)
+    set_store(MemoryIdempotencyStore())
 
     def urlopen(request, timeout):
-        body = request.data
-        reply: dict = {}
-        handler = SimpleNamespace(
-            headers={"Content-Length": str(len(body or b""))}, rfile=io.BytesIO(body or b""),
-            _write_json=lambda status, payload: reply.update(status=status, body=json.dumps(payload).encode()),
-        )
         parsed = urlparse(request.full_url)
-        (controller.handle_get if body is None else controller.handle_post)(handler, parsed)
-        if reply["status"] >= 400:
-            raise HTTPError(request.full_url, reply["status"], "error", {}, io.BytesIO(reply["body"]))
-        return io.BytesIO(reply["body"])
+        response = dispatch(V1Request(
+            method=request.get_method(),
+            path=parsed.path,
+            query=dict(parse_qs(parsed.query, keep_blank_values=True)),
+            headers={str(name).lower(): str(value) for name, value in request.header_items()},
+            raw_body=request.data or b"",
+        ))
+        body = json.dumps(response.body, ensure_ascii=False).encode("utf-8")
+        if response.status >= 400:
+            raise HTTPError(request.full_url, response.status, "error", {}, io.BytesIO(body))
+        return io.BytesIO(body)
 
     monkeypatch.setattr(switcher.urllib.request, "urlopen", urlopen)
     return switcher.WorkspaceApi(lambda: "http://engine")

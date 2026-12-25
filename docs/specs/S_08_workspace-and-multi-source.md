@@ -6,7 +6,7 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/{workspace,datasource}`、`semantic/{source_changes,impact,associations,side_effects}.py`、`jobs.py` |
-| 最近一次修订日期 | 2026-12-20 |
+| 最近一次修订日期 | 2026-12-24 |
 | 关联 feature | [F_03](../features/F_03_standalone-dwcli.md)、[F_10](../features/F_10_analysis-worker-extension.md)、[F_11](../features/F_11_analysis-host-dialogue.md)、[F_12](../features/F_12_graph-settings-extension.md)、[F_13](../features/F_13_backend-system-extensions.md)、[F_14](../features/F_14_settings-plugin-pages.md)、[F_15](../features/F_15_iframe-pages-extension.md) |
 
 ## 范围 / 边界
@@ -25,7 +25,7 @@
 
 ### 业务 iframe 页面托管
 
-6 个业务 SPA 页面（数据资产、数据接入、指标语义、业务术语、业务知识、本体工作台）的前端源码位于 `dataswarm/frontend/`，并与知识引擎服务同源托管：知识服务提供 `GET /embed` 与 `/data-management`、`/data-source`、`/dataagent/*` 等 SPA 路由（返回产品前端 `index.html`）和发布产物静态资产（`/assets/*` 等）；dist 目录可用 `DATASWARM_FRONTEND_DIST` 指定，默认读取包内 `dataswarm/frontend/dist`。页面与 `/api/dataagent/*` 同源，不需要跨域；与宿主 `app_web` 不同 origin，满足宿主 `Iframe` 来源隔离。系统插件 `dataswarm.iframe.pages` 只贡献菜单、`Iframe` URL 和工作空间切换，不携带前端构建产物、不启动独立服务。DataSwarm 宿主使用已有的工作空间 store，通过知识服务 `GET /api/dataagent/workspaces` 列出、`POST /api/dataagent/workspaces` 新建工作空间。宿主跨源访问需允许宿主来源，非默认部署的 `VITE_DATASWARM_ENGINE_URL` 应指向同一知识服务。iframe URL 使用浏览器可达的 `DATASWARM_ENGINE_PUBLIC_URL`（未设置时回落 `DATASWARM_ENGINE_URL`），默认 `http://127.0.0.1:30003`。见 [F15](../features/F_15_iframe-pages-extension.md)。
+6 个业务 SPA 页面（数据资产、数据接入、指标语义、业务术语、业务知识、本体工作台）的前端源码位于 `dataswarm/frontend/`，并与知识引擎服务同源托管：知识服务提供 `GET /embed` 与 `/data-management`、`/data-source`、`/dataagent/*` 等 SPA 路由（返回产品前端 `index.html`）和发布产物静态资产（`/assets/*` 等）；dist 目录可用 `DATASWARM_FRONTEND_DIST` 指定，默认读取包内 `dataswarm/frontend/dist`。页面与 `/v1/*` 同源，不需要跨域；与宿主 `app_web` 不同 origin，满足宿主 `Iframe` 来源隔离。系统插件 `dataswarm.iframe.pages` 只贡献菜单、`Iframe` URL 和工作空间切换，不携带前端构建产物、不启动独立服务。DataSwarm 宿主使用已有的工作空间 store，通过知识服务 `GET /v1/workspaces` 列出、`POST /v1/workspaces` 新建工作空间。接口契约见 S17。宿主跨源访问需允许宿主来源，非默认部署的 `VITE_DATASWARM_ENGINE_URL` 应指向同一知识服务。iframe URL 使用浏览器可达的 `DATASWARM_ENGINE_PUBLIC_URL`（未设置时回落 `DATASWARM_ENGINE_URL`），默认 `http://127.0.0.1:30003`。见 [F15](../features/F_15_iframe-pages-extension.md)。
 
 ### 智能体的工作空间提示
 
@@ -33,14 +33,14 @@
 
 ### 向量模型管理接口
 
-知识服务通过 GET /api/dataagent/metrics/embedding-config 脱敏读取，通过 POST 保存或停用，/test 子路径只探测连接。配置含版本，启用前验证，密钥加密保存。
+知识服务通过 `GET /v1/settings/embedding` 脱敏读取，通过 `PUT /v1/settings/embedding` 保存，`POST /v1/settings/embedding:test` 只探测连接。配置含版本，启用前验证，密钥加密保存。
 
 ### 图谱管理接口
 
 图谱连接对实例内全部工作空间生效。
 
-- `GET /api/dataagent/semantic/graph-config` 返回 `enabled/uri/username/database/password_set/revision`，密码及凭据密文均不回显。
-- 同路径 POST 按 `revision` 保存。POST 到其 `/test` 子路径只测试草稿，不持久化。
+- `GET /v1/settings/graph` 返回 `enabled/uri/username/database/password_set/revision`，密码及凭据密文均不回显。
+- `PUT /v1/settings/graph` 按 `revision` 保存，`POST /v1/settings/graph:test` 只测试草稿，不持久化。
 - 禁止访问、版本冲突、连接失败分别返回 403、409、422。新连接读取新版本，在途任务沿用自己的连接。
 
 ## 不变量
@@ -66,9 +66,9 @@
 
 ## CLI 公共上下文
 
-`GET /api/dataagent/datasource/current` 返回选中空间的 `workspace_id`、`sources`、
-`source_count`、`metadata` 和脱敏 `summary`；`GET /api/dataagent/datasource/meta`
-返回 `workspace_id`、`metadata` 和 `summary`。`metadata` 为 `{type, database, dialect}`，
+`GET /v1/workspaces/{workspace_id}:context` 返回指定空间的 `workspace_id`、`sources`、
+`source_count`、`metadata` 和脱敏 `summary`；`GET /v1/workspaces:current` 返回调用方当前
+生效空间的同一份内容（`include_sources=false` 时省略 `sources/source_count/summary`）。`metadata` 为 `{type, database, dialect}`，
 `sources` 每项为 `{source_id, type, dialect, database}`。源目录读取失败必须返回错误，
 不能把不可读伪装成没有源。缺少/无效空间沿用工作空间错误协议。
 
@@ -79,7 +79,7 @@
 
 - 请求入口通过 `workspace_context.set_current` 解析并校验工作空间一次；作用域内的 `current_workspace` 及同空间 `metadata_db_ref` 复用该结果，不在每次元库访问时重读登记表或校验所有空间。嵌套作用域退出后恢复外层结果，下一个作用域重新解析；显式 `resolve`、空间列表与配置写入后的读取仍即时校验。未知空间、重复元库和跨空间引用仍拒绝，源代际及快照有效性检查不缓存。空间列表汇总各空间的源摘要时，基于同一次解析得到的 `metadata_db_ref` 直接读取各空间登记表，不再对每个空间重新解析和校验全部元库引用。
 - `datasource/access.py`：`resolve_source(source_id)` 归属校验与连接解析；`read` 只读执行。
-- `workspace/controller.py`：创建或切换工作空间的请求带 `session_id` 时，在后台经 `knowledge/service/gateway_notify.py` 向本机 Gateway 的 `/internal/struct-change/notify` 发送 `workspace.changed`（`kind=workspace_change`，含工作空间 ID、动作和名称），Gateway 转成该会话连接上的 `chat.struct_change` 事件。请求带每实例内部令牌；Gateway 地址取 `GATEWAY_URL`，否则取 `WEB_PORT` / `JIUWENSWARM_WEB_PORT`，都没有时不发送。推送结果不影响接口响应。
+- `service/v1/domains/workspaces.py`（`_notify`）：创建或切换工作空间的请求（`POST /v1/workspaces`、`POST /v1/workspaces/{workspace_id}:select`）带 `session_id` 时，在后台经 `knowledge/service/gateway_notify.py` 向本机 Gateway 的 `/internal/struct-change/notify` 发送 `workspace.changed`（`kind=workspace_change`，含工作空间 ID、动作和名称），Gateway 转成该会话连接上的 `chat.struct_change` 事件。请求带每实例内部令牌；Gateway 地址取 `GATEWAY_URL`，否则取 `WEB_PORT` / `JIUWENSWARM_WEB_PORT`，都没有时不发送。推送结果不影响接口响应。
 - 页面直连引擎（F05）：数据域接口由页面直接请求知识引擎，web 入口不转发。引擎地址默认是「与页面同一台主机、端口 30003」，构建变量 `VITE_DATASWARM_ENGINE_URL` 可覆盖。引擎默认允许所有页面来源跨域访问，需要限制时用环境变量 `DATASWARM_ENGINE_CORS_ORIGINS` 指定名单；监听地址默认是本机，环境变量 `DATASWARM_ENGINE_HOST` 可以改成其他地址。接口没有登录校验，引擎对外开放之前要先补上身份校验。
 - `semantic/source_changes.py`：删源/改址的源级事件、旧快照归档、指标/知识/术语/Verified SQL 失效及源状态写入同一元库事务。
 - `semantic/impact.py`：表列事件事务内传播旧物理影响。

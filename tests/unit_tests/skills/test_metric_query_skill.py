@@ -48,7 +48,7 @@ def _run_cmd(mq, monkeypatch, capsys, stub_response, argv: list[str]) -> tuple[i
 # list / releases / health / queries：JSON 直出
 # --------------------------------------------------------------------------
 def test_list_compacts_to_cards(mq, monkeypatch, capsys):
-    payload = {"metrics": [
+    payload = {"items": [
         {"metric_key": "commerce.gmv", "name": "gmv", "status": "active",
          "has_published": True,
          "current_revision": {"display_name": "支付成交额", "unit": "CNY",
@@ -68,7 +68,7 @@ def test_list_compacts_to_cards(mq, monkeypatch, capsys):
 def test_list_excludes_outdated_but_keeps_pointer(mq, monkeypatch, capsys):
     """回归：outdated 指标的 current_revision 指针保留但 has_published=false，
     默认清单必须排除它，不能因指针非空误报 published。"""
-    payload = {"metrics": [
+    payload = {"items": [
         {"metric_key": "repro.gmv", "name": "成交额", "status": "active",
          "has_published": False,
          "current_revision": {"display_name": "成交额", "status": "outdated"}},
@@ -80,7 +80,7 @@ def test_list_excludes_outdated_but_keeps_pointer(mq, monkeypatch, capsys):
 
 
 def test_list_include_history_shows_outdated(mq, monkeypatch, capsys):
-    payload = {"metrics": [
+    payload = {"items": [
         {"metric_key": "repro.gmv", "name": "成交额", "status": "active",
          "has_published": False,
          "current_revision": {"display_name": "成交额", "status": "outdated"}},
@@ -99,7 +99,7 @@ def test_health_passthrough(mq, monkeypatch, capsys):
 
 
 def test_queries_compacts_trace_rows(mq, monkeypatch, capsys):
-    payload = {"queries": [
+    payload = {"items": [
         {"query_id": "mq_1", "question": "8月客单价", "path": "compiler",
          "authoritative": 1, "row_count": 3, "error_code": None,
          "feedback": "none", "created_at": "2026-10-08T12:00:00"},
@@ -159,6 +159,43 @@ def test_query_server_error_exit_2(mq, monkeypatch, capsys):
                        ["query", "--key", "commerce.aov"])
     assert rc == 2
     assert out["error"] == "QUERY_PLAN_INVALID"
+
+
+# --------------------------------------------------------------------------
+# _dwcli 失败消息：稳定码 + 422 字段明细不丢（/v1 协议同步）
+# --------------------------------------------------------------------------
+def test_dwcli_failure_surfaces_code_and_field_details(mq, monkeypatch):
+    failed = {"status": "error", "http_code": 422, "error": "VALIDATION_FAILED",
+              "detail": "请求体校验失败",
+              "details": {"fields": [{"name": "body.metric_keys", "reason": "missing",
+                                      "message": "缺少必填字段"}]}}
+    monkeypatch.setattr(mq.dw_cli, "command", lambda *args: ["dwcli"])
+
+    class _Proc:
+        returncode = 1
+        stdout = json.dumps(failed, ensure_ascii=False)
+        stderr = ""
+
+    monkeypatch.setattr(mq.subprocess, "run", lambda *a, **k: _Proc())
+    with pytest.raises(RuntimeError) as excinfo:
+        mq._dwcli(["metric-v2", "query", "--json-file", "-"], json_body={})
+    text = str(excinfo.value)
+    assert "VALIDATION_FAILED" in text
+    assert "body.metric_keys" in text
+
+
+def test_dwcli_failure_without_json_falls_back_to_stderr(mq, monkeypatch):
+    monkeypatch.setattr(mq.dw_cli, "command", lambda *args: ["dwcli"])
+
+    class _Proc:
+        returncode = 1
+        stdout = ""
+        stderr = "连接失败\nconnection refused\n"
+
+    monkeypatch.setattr(mq.subprocess, "run", lambda *a, **k: _Proc())
+    with pytest.raises(RuntimeError) as excinfo:
+        mq._dwcli(["metric-v2", "list"])
+    assert "connection refused" in str(excinfo.value)
 
 
 # ask 子命令随 V2 ask 退场移除（CLI 子命令表无 ask，服务端无 metric-v2 ask）：
@@ -299,19 +336,20 @@ def test_bind_term_sends_term_id(mq, monkeypatch, capsys):
     assert out["mapping"]["status"] == "confirmed"
 
 
-def test_unbind_term_sends_action(mq, monkeypatch, capsys):
+def test_unbind_term_uses_its_own_operation(mq, monkeypatch, capsys):
+    """解绑在 /v1 里是独立接口 terms:unbind，不再是 bind 请求体里的 action。"""
     captured: dict = {}
 
     def stub(args, *, json_body=None):
-        captured["body"] = json_body
+        captured["args"], captured["body"] = args, json_body
         return {"removed": True, "reproject_required": False}
 
     monkeypatch.setattr(mq, "_dwcli", stub)
     rc = mq.main(["bind-term", "--key", "commerce.gmv", "--term-id", "t1", "--unbind"])
     json.loads(capsys.readouterr().out)
     assert rc == 0
-    assert captured["body"]["action"] == "unbind"
-    assert "bound_by" not in captured["body"]
+    assert captured["args"] == ["metric-v2", "unbind-term", "--key", "commerce.gmv", "--json-file", "-"]
+    assert captured["body"] == {"term_id": "t1"}
 
 
 def test_bind_term_error_maps_to_exit_2(mq, monkeypatch, capsys):

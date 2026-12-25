@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""API-dispatch acceptance for source lifecycle, browsing, queries and knowledge.
+"""API acceptance for source lifecycle, browsing, queries and knowledge.
 
 Use --fixture-dir and --sources; Redis requires --redis-server or redis-server
 on PATH. Workspaces and SQLite metadata are temporary. The optional Redis peer
@@ -8,16 +8,9 @@ is owned by this invocation. No browser, HTTP listener or LLM is exercised.
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
-from contextlib import ExitStack, contextmanager
 import csv
-from datetime import date, datetime, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from functools import partial
-import io
 import json
 import os
-from pathlib import Path
 import secrets
 import shutil
 import socket
@@ -25,8 +18,14 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import defaultdict
+from contextlib import ExitStack, contextmanager
+from datetime import UTC, date, datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from functools import partial
+from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import parse_qs, quote, urlencode, urlparse
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
@@ -104,28 +103,19 @@ def questions(table):
                             "FROM facts")}
 
 
-class Handler:
-    def __init__(self, body, workspace):
-        raw = json.dumps(body or {}).encode("utf-8")
-        self.rfile = io.BytesIO(raw)
-        self.headers = {"Content-Length": str(len(raw)), "X-Workspace-Id": workspace}
-        self.response = None
-
-    @staticmethod
-    def _query_arg(parsed, key):
-        return (parse_qs(parsed.query).get(key) or [""])[0]
-
-    def _write_json(self, status, body):
-        self.response = (status, body)
-
-
 class Harness:
     def __init__(self, temp, fixture, records):
-        from dataswarm.knowledge.service import dispatch as api
-        from dataswarm.knowledge.engine.datasource import store
+        from dataswarm.knowledge.client.engine_client import EngineError, KnowledgeEngineClient
         from dataswarm.knowledge.engine.access import db_connector
         from dataswarm.knowledge.engine.common import workspace_context, workspace_store
-        self.api, self.store, self.dbc, self.wc, self.ws = api, store, db_connector, workspace_context, workspace_store
+        from dataswarm.knowledge.engine.datasource import store
+        from dataswarm.knowledge.service.v1 import registry
+        from dataswarm.knowledge.service.v1.local import LocalTransport
+        registry.load()
+        self.error = EngineError
+        # 经统一客户端调 /v1：不经过网络，但身份、校验、幂等和 envelope 与 HTTP 调用是同一套逻辑
+        self.client = KnowledgeEngineClient(LocalTransport())
+        self.store, self.dbc, self.wc, self.ws = store, db_connector, workspace_context, workspace_store
         self.temp, self.fixture, self.records = temp, fixture, records
         self.sources, self.secrets = {}, []
 
@@ -140,27 +130,44 @@ class Harness:
             detail, status = function(), "passed"
         except Blocked as exc:
             detail, status = self.safe(exc), "blocked"
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — 验收门禁要把任何异常记成 failed 并继续跑后续门禁
             detail, status = self.safe(f"{type(exc).__name__}: {exc}"), "failed"
         self.records.append({"gate": name, "status": status, "detail": detail})
         print(f"[{status.upper()}] {name}: {self.safe(detail)}", flush=True)
         return status == "passed"
 
-    def request(self, method, route, workspace, body=None, expected=200):
-        handler = Handler(body, workspace)
-        getattr(self.api, "handle_" + method)(handler, urlparse("/api/dataagent/" + route))
-        require(handler.response is not None, "HTTP dispatch produced no response")
-        status, result = handler.response
-        require(status == expected, f"HTTP {status}: {self.safe(result)}")
+    def _path(self, workspace, route):
+        return "/v1/workspaces/" + quote(workspace, safe="") + route
+
+    def request(self, method, route, workspace, body=None, expected=200, query=None):
+        """Call one ``/v1`` operation; returns the envelope ``data`` (or the error for a refusal)."""
+        try:
+            result = self.client.call(method, self._path(workspace, route), query=query or None, body=body)
+        except self.error as error:
+            raw = error.code + ": " + error.message
+            serialized = json.dumps(error.details, default=str)
+            require(not any(secret in raw + serialized for secret in self.secrets),
+                    "HTTP error exposed credentials")
+            require(expected >= 400 and error.status == expected,
+                    f"HTTP {error.status} {error.code}: {self.safe(raw)}")
+            return error
+        require(expected in (200, 201), f"Expected HTTP {expected} but the call succeeded")
         serialized = json.dumps(result, default=str)
         require(not any(secret in serialized for secret in self.secrets), "HTTP response exposed credentials")
-        if expected == 200:
-            require(result.get("ok") is not False, f"HTTP operation rejected: {self.safe(result)}")
         return result
+
+    def rejection(self, method, route, workspace, body=None):
+        """Call an operation the engine must refuse; returns the :class:`EngineError` it raised."""
+        try:
+            self.client.call(method, self._path(workspace, route), body=body)
+        except self.error as error:
+            return error
+        raise AssertionError(f"The engine accepted {method} {route} in {workspace}")
 
     @contextmanager
     def scope(self, kind):
-        token = self.wc.set_current(self.sources[kind]["consumer"])
+        # 数据源只属于登记它的工作空间，引擎层的后续读取都在这个空间里进行
+        token = self.wc.set_current(self.sources[kind]["owner"])
         try:
             yield
         finally:
@@ -188,67 +195,73 @@ class Harness:
             initial, update = {"path": str(initial_file)}, {"path": str(self.fixture / "fact_orders.csv")}
         else:
             initial, update = dict(config), {"max_keys": 60000, "password": ""}
-        body = {"source_id": source_id, "type": kind, "workspace_id": owner, **initial}
-        created = self.request("post", "datasource/create", owner, body)
-        require(created.get("bound") is True, "Create did not bind owner workspace")
+        body = {"source_id": source_id, "type": kind, **initial}
+        created = self.request("POST", "/data-sources", owner, body, expected=201)
+        require(created.get("source_id") == source_id and created.get("workspace_id") == owner,
+                "Create did not register the owner source")
         require(created.get("schema_derivation") == {"status": "queued"}, "Create did not schedule schema enrichment")
         require(created.get("semantic_collection", {}).get("status") == "queued"
                 and created["semantic_collection"].get("run_id"), "Create did not return a semantic task")
-        updated = self.request("post", "datasource/update", owner,
-                               {"source_id": source_id, "workspace_id": owner, **update})
+        source_path = "/data-sources/" + quote(source_id, safe="")
+        updated = self.request("PATCH", source_path, owner, update)
         ref = updated["db_ref"]
-        bound = self.request("post", "datasource/bind", consumer, {"source_id": source_id, "workspace_id": consumer})
-        require(bound["db_ref"] == ref and bound["bound"] is True, "Cross-workspace bind used stale reference")
-        require(bound.get("schema_derivation") == {"status": "queued"}, "Binding did not schedule schema enrichment")
-        require(bound.get("semantic_collection", {}).get("status") == "queued"
-                and bound["semantic_collection"].get("run_id"), "Binding did not return a semantic task")
-        require(self.scheduled_semantic_runs[-2:] == [
-            {"workspace_id": workspace, "source_id": source_id, "trigger_type": "binding"}
-            for workspace in (owner, consumer)], "Semantic scheduling lost bound source arguments")
-        require(self.wc.validate_ref_in_workspace(consumer, "business", ref) == ref, "Bound ref was not authorized")
+        # 跨工作空间绑定已退役：没有 /v1 接口，数据源只属于登记它的工作空间
+        retired = self.rejection("POST", "/data-sources:bind", consumer, {"source_id": source_id})
+        require(retired.status == 404 and retired.code == "NOT_FOUND", "Retired bind still has a /v1 operation")
+        refused = self.rejection("GET", source_path, consumer)
+        require(refused.status == 404 and refused.code == "SOURCE_NOT_FOUND",
+                "Another workspace could read the source")
+        require(self.scheduled_semantic_runs[-1:] == [
+            {"workspace_id": owner, "source_id": source_id, "trigger_type": "binding"}],
+            "Semantic scheduling lost registered source arguments")
         stored = self.store.get_source(source_id, workspace_id=owner)
         if kind == "redis":
             require(stored["config"]["password"] == initial["password"], "Blank update lost Redis password")
         else:
             require(ref != created["db_ref"], "Update did not change the source reference")
         require(self.store.get_source(source_id, workspace_id=consumer) is None,
-                "Binding unexpectedly copied source ownership")
+                "Other workspace unexpectedly owns a copy of the source")
         self.sources[kind] = {"ref": ref, "owner": owner, "consumer": consumer, "source_id": source_id}
-        return "In-process API create/update/cross-space bind persisted and restored the latest source settings"
+        return "In-process /v1 create/update and retired cross-space bind persisted and restored source settings"
 
     def browse(self, kind):
         entry = self.sources[kind]
-        workspace, ref = entry["consumer"], entry["ref"]
-        databases = self.request("get", "databases", workspace)["databases"]
-        require(len(databases) == 1, "Expected one bound logical database")
+        workspace, source_id = entry["owner"], entry["source_id"]
+        source_path = "/data-sources/" + quote(source_id, safe="")
+        databases = self.request("GET", source_path + "/catalog/schemas", workspace)["items"]
+        require(len(databases) == 1, "Expected one logical database for the source")
         name = databases[0]["name"]
-        prefix = "databases/" + quote(name, safe="") + "/tables"
-        tables = self.request("get", prefix, workspace)["tables"]
+        tables_path = source_path + "/catalog/tables"
+        tables = self.request("GET", tables_path, workspace)["items"]
         require(len(tables) == 1, "Expected one fixture table")
         table = tables[0]["name"]
         entry["table"] = table
-        # Exercise both the logical name and a complete percent-encoded ref.
-        full = "databases/" + quote(ref, safe="") + "/tables"
-        require(self.request("get", full, workspace)["tables"][0]["name"] == table, "Encoded full ref route disagrees")
-        detail = self.request("get", prefix + "/" + quote(table, safe=""), workspace)
+        # 选源只认 source_id：把完整连接引用编码后填进编号段查不到源。
+        refused = self.rejection("GET", "/data-sources/" + quote(entry["ref"], safe="") + "/catalog/tables",
+                                 workspace)
+        require(refused.status == 404 and refused.code == "SOURCE_NOT_FOUND",
+                "Encoded full ref still selected a source")
+        table_path = tables_path + "/" + quote(table, safe="")
+        detail = self.request("GET", table_path, workspace)["table"]
         fixture_columns = {"order_id", "order_date", "region_id", "category_id", "order_amt", "order_qty",
                            "channel_name"}
         require(fixture_columns <= {column["name"] for column in detail["columns"]},
                 "Table detail lost fixture columns")
-        preview_route = prefix + "/" + quote(table, safe="") + "/preview?" + urlencode({"limit": 3, "offset": 1})
+        preview_route = table_path + "/page"
+        preview_query = {"limit": 3, "offset": 1}
         if kind == "ddl":
             require(detail.get("preview_supported") is False, "DDL preview capability advertised incorrectly")
-            rejected = self.request("get", preview_route, workspace, expected=400)
-            require("metadata-only" in rejected.get("detail", ""), "DDL preview rejection is not explicit")
+            rejected = self.request("GET", preview_route, workspace, expected=400, query=preview_query)
+            require("metadata-only" in rejected.message, "DDL preview rejection is not explicit")
         else:
-            preview = self.request("get", preview_route, workspace)
+            preview = self.request("GET", preview_route, workspace, query=preview_query)
             require(len(preview["rows"]) == 3 and len(preview["columns"]) >= 7, "HTTP preview shape incorrect")
             if kind == "redis":
                 require(preview["total"] is None and preview["has_more"] is True,
                         "Sampled preview falsely reported a complete total")
         return {"database": name, "table": table, "columns": len(detail["columns"]),
                 "preview": "metadata-only rejection" if kind == "ddl" else "3 rows / offset 1",
-                "encoded_full_ref": True, "encoded_table_slash": "/" in table}
+                "source_id_selected": True, "db_ref_not_a_selector": True, "encoded_table_slash": "/" in table}
 
     def analysis(self, kind):
         entry = self.sources[kind]
@@ -264,9 +277,14 @@ class Harness:
         return {"questions": 5, "baseline": "CSV/std-library Decimal", "answers": EXPECTED}
 
     def knowledge(self, kind):
-        from dataswarm.knowledge.engine.knowledge import schema_candidates, store as knowledge
+        from dataswarm.knowledge.engine.knowledge import schema_candidates
+        from dataswarm.knowledge.engine.knowledge import store as knowledge
         entry = self.sources[kind]
-        snapshot = self.request("post", "databases/schema-snapshot", entry["consumer"], {"db_ref": entry["ref"]})
+        snapshot = self.request(
+            "POST",
+            "/data-sources/" + quote(entry["source_id"], safe="") + "/catalog/tables:schema-snapshot",
+            entry["owner"], {},
+        )
         require(snapshot["table_count"] == 1 and len(snapshot["tables"][0].get("columns", [])) >= 7,
                 "Snapshot lost table schema")
         optional_error = snapshot["tables"][0].get("error", "")
@@ -277,7 +295,7 @@ class Harness:
             require(not derived["failed_tables"] and derived["created_count"] > 0, "No schema candidates were derived")
             assets = knowledge.list_assets()
             require(len(assets) == derived["created_count"] and all(a["status"] == "candidate" for a in assets),
-                    "Candidates were not persisted in consumer SQLite")
+                    "Candidates were not persisted in owner SQLite")
             require(all(a["scope"]["source_ids"] == [entry["source_id"]] for a in assets),
                     "Candidate source scope incorrect")
             repeat = schema_candidates.derive_candidates(entry["ref"], source_id=entry["source_id"])
@@ -348,10 +366,10 @@ def main(argv=None):
             or set(selected) - {"ddl", "parquet", "csv", "json", "redis"}):
         parser.error("--sources must contain unique ddl,parquet,csv,json,redis values")
     records = []
-    report = {"batch": 17, "started_at_utc": datetime.now(timezone.utc).isoformat(), "sources": selected,
+    report = {"batch": 17, "started_at_utc": datetime.now(UTC).isoformat(), "sources": selected,
               "checks": records,
-              "boundaries": [("Actual api.handle_get/post/controller/service dispatch; "
-                              "no browser or network HTTP transport is exercised."),
+              "boundaries": [("Actual /v1 operations through KnowledgeEngineClient(LocalTransport()); "
+                              "no browser or network HTTP listener is exercised."),
                              ("Deterministic SQL and persisted schema candidates are verified; "
                               "no LLM-generated analysis is claimed."),
                              ("DDL is metadata-only. Redis uses an owned Windows 5.0 peer; "
@@ -367,7 +385,7 @@ def main(argv=None):
         report["totals"] = {name: sum(item["status"] == name for item in records)
                             for name in ("passed", "failed", "blocked")}
         report["successful"] = not report["totals"]["failed"] and not report["totals"]["blocked"]
-        report["finished_at_utc"] = datetime.now(timezone.utc).isoformat()
+        report["finished_at_utc"] = datetime.now(UTC).isoformat()
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         print("GATE_TOTALS: " + json.dumps({**report["totals"], "boundaries": len(report["boundaries"])}))
@@ -392,8 +410,9 @@ def main(argv=None):
         os.environ.update(JIUWENSWARM_DATA_ROOTS=os.pathsep.join((str(temp), str(fixture))),
                           JIUWENSWARM_DEPLOY_SCHEMA_DIR=str(ROOT / "deploy" / "schema"))
         from dataswarm.knowledge.engine.access import db_connector as dbc
-        from dataswarm.knowledge.engine.common import workspace_context as wc, workspace_store as ws
         from dataswarm.knowledge.engine.access.connectors import duckdb_connector
+        from dataswarm.knowledge.engine.common import workspace_context as wc
+        from dataswarm.knowledge.engine.common import workspace_store as ws
         from dataswarm.knowledge.engine.knowledge import schema_enrichment
         from dataswarm.knowledge.engine.semantic import service as semantic_service
         blank = temp / "datasource.yaml"
@@ -423,6 +442,11 @@ def main(argv=None):
                                              side_effect=AssertionError("Unexpected network access")))
         stack.callback(dbc.close_all)
         stack.callback(duckdb_connector.close_warehouses)
+        # 登记数据源有副作用，必须带幂等键；幂等记录放内存，不写任何数据目录
+        from dataswarm.knowledge.service.v1 import router
+        from dataswarm.knowledge.service.v1.idempotency import MemoryIdempotencyStore
+        stack.callback(router.set_store, None)
+        router.set_store(MemoryIdempotencyStore())
         token = wc.set_current(None)
         stack.callback(wc.reset, token)
         harness = Harness(temp, fixture, records)
@@ -438,7 +462,7 @@ def main(argv=None):
                 if kind == "redis":
                     try:
                         config = start_redis(stack, args.redis_server, temp, rows, harness, report)
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 — 启动失败记为一条 failed 门禁后继续
                         harness.check("redis setup", lambda exc=exc: (_ for _ in ()).throw(exc))
                         continue
 

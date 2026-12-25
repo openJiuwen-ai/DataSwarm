@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlparse
 
 import pytest
 
-from dataswarm.knowledge.engine.databases import controller
 from dataswarm.knowledge.engine.access import db_connector as dbc
 from dataswarm.knowledge.engine.common import workspace_context as wc
+from dataswarm.knowledge.engine.databases import service as svc
+from dataswarm.knowledge.service.v1.domains import data_sources  # noqa: F401 —— 导入即登记接口
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call
 
 
 @pytest.fixture(autouse=True)
@@ -91,64 +92,36 @@ def test_normalized_identity_excludes_connection_secrets(monkeypatch, ref):
     assert not any(key in normalized for key in ("password", "access_key"))
 
 
-class Handler:
-    def __init__(self):
-        self.response = None
-
-    @staticmethod
-    def _query_arg(parsed, name):
-        return (parse_qs(parsed.query).get(name) or [""])[0]
-
-    def _write_json(self, status, body):
-        self.response = status, body
-
-
+TABLES = "/v1/workspaces/bound/data-sources/src/catalog/tables"
 ROUTES = [
-    ("tables", "list_tables"),
-    ("tables/orders", "get_table_detail"),
-    ("tables/orders/preview", "preview_table"),
+    (TABLES, "list_tables"),
+    (f"{TABLES}/orders", "get_table_detail"),
+    (f"{TABLES}/orders/page", "preview_table"),
 ]
 
 
 @pytest.mark.parametrize("bound,requested", DIFFERENT_TARGETS[:5])
-@pytest.mark.parametrize("suffix,operation", ROUTES)
-def test_controller_rejects_unbound_identity_before_data_io(monkeypatch, bound, requested, suffix, operation):
+@pytest.mark.parametrize("path,operation", ROUTES)
+def test_route_rejects_unbound_identity_before_data_io(monkeypatch, bound, requested, path, operation):
+    """连接串不是选源通道：请求里自带 db_ref 的在参数校验时就被拒绝（旧接口是 400 bad_request）。"""
     workspace(monkeypatch, bound)
-    monkeypatch.setattr(controller.svc, operation, lambda *a, **k: pytest.fail("unbound datasource I/O"))
-    handler = Handler()
-    query = urlencode({"workspace_id": "bound", "db_ref": requested})
-    controller.handle_get(handler, urlparse(f"/api/dataagent/databases/selector/{suffix}?{query}"))
-    assert handler.response[0] == 400
-    assert handler.response[1]["error"] == "bad_request"
+    monkeypatch.setattr(svc, operation, lambda *a, **k: pytest.fail("unbound datasource I/O"))
+    status, payload = call("GET", f"{path}?db_ref={requested}")
+    assert status == 422 and payload["error"]["code"] == "VALIDATION_FAILED"
+    assert payload["error"]["details"]["fields"][0]["name"] == "db_ref"
 
 
-@pytest.mark.parametrize("suffix,operation", ROUTES)
-def test_controller_passes_validated_saved_ref_to_data_io(monkeypatch, suffix, operation):
-    bound, requested = "redis://HOST.invalid:6379/0", "redis://host.invalid/00"
+@pytest.mark.parametrize("path,operation", ROUTES)
+def test_route_passes_validated_saved_ref_to_data_io(monkeypatch, path, operation):
+    # 调用方只给数据源编号，不再传连接串的等价写法；交给数据访问的是登记时保存的那个连接串
+    bound = "redis://HOST.invalid:6379/0"
     workspace(monkeypatch, bound)
     called = []
 
     def service(ref, *args):
         called.append(ref)
         return [] if operation == "list_tables" else {}
-    monkeypatch.setattr(controller.svc, operation, service)
-    handler = Handler()
-    query = urlencode({"workspace_id": "bound", "source_id": "src"})
-    controller.handle_get(handler, urlparse(f"/api/dataagent/databases/selector/{suffix}?{query}"))
-    assert handler.response[0] == 200
+    monkeypatch.setattr(svc, operation, service)
+    status, _payload = call("GET", path)
+    assert status == 200
     assert called == [bound]
-
-
-@pytest.mark.parametrize("suffix,operation", ROUTES)
-def test_controller_keeps_bare_database_selector_contract(monkeypatch, suffix, operation):
-    workspace(monkeypatch, "redis://host.invalid:6379/0")
-    called = []
-
-    def service(ref, *args):
-        called.append(ref)
-        return [] if operation == "list_tables" else {}
-    monkeypatch.setattr(controller.svc, operation, service)
-    handler = Handler()
-    controller.handle_get(handler, urlparse(f"/api/dataagent/databases/src/{suffix}?workspace_id=bound&source_id=src"))
-    assert handler.response[0] == 200
-    assert called == ["redis://host.invalid:6379/0"]

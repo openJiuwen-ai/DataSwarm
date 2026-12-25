@@ -2,11 +2,11 @@
 /**
  * 术语创建消歧响应解析（纯函数，node --test 覆盖）。
  *
- * 后端契约（knowledge-schema-remediation-plan §3.2.1 v4）：
- * - 200 `{term, sync, disambiguation:{mode, decision:"created", warnings}}`
- * - 409 `{error:"disambiguation_conflict", mode, decision:"blocked", detail, suggestions}`
- * - 503 `{error:"semantic_unavailable", reason:"embedding"|"llm", detail}`
- * - 400 `{error, detail}`（非法 mode / DB 唯一性校验）
+ * 后端契约（`POST /v1/workspaces/{workspace_id}/glossary/terms`，统一信封）：
+ * - 201 `{request_id, trace_id, data:{term, sync, disambiguation:{mode, decision:"created", warnings}}}`
+ * - 409 `{error:{code:"DISAMBIGUATION_CONFLICT", message, details:{mode, decision:"blocked", suggestions}}}`
+ * - 503 `{error:{code:"SEMANTIC_UNAVAILABLE", message, details:{reason:"embedding"|"llm"}}}`
+ * - 422 `{error:{code:"VALIDATION_FAILED", message}}`（业务层校验：名称重复、别名冲突等）
  */
 
 import type { TermDef } from '../types/dashboard';
@@ -122,14 +122,15 @@ export function classifyCreateTermResponse(
   const body = isRecord(payload) ? payload : {};
 
   if (status >= 200 && status < 300) {
-    const disambiguation = isRecord(body.disambiguation) ? body.disambiguation : null;
-    if (!isRecord(body.term)) {
+    const data = isRecord(body.data) ? body.data : {};
+    const disambiguation = isRecord(data.disambiguation) ? data.disambiguation : null;
+    if (!isRecord(data.term)) {
       return { kind: 'error', message: 'invalid_response', status };
     }
     return {
       kind: 'created',
-      term: body.term as unknown as TermDef,
-      sync: parseSync(body.sync),
+      term: data.term as unknown as TermDef,
+      sync: parseSync(data.sync),
       disambiguation: disambiguation
         ? {
             mode: parseMode(disambiguation.mode, requestedMode),
@@ -140,35 +141,32 @@ export function classifyCreateTermResponse(
     };
   }
 
+  const failure = isRecord(body.error) ? body.error : {};
+  const details = isRecord(failure.details) ? failure.details : {};
+  const code = textValue(failure.code) ?? '';
+  const message = textValue(failure.message) ?? '';
+
   if (status === 409) {
     return {
       kind: 'conflict',
-      mode: parseMode(body.mode, requestedMode),
+      mode: parseMode(details.mode, requestedMode),
       decision: 'blocked',
-      detail: textValue(body.detail) ?? '',
-      suggestions: parseDisambiguationWarnings(body.suggestions),
+      detail: message,
+      suggestions: parseDisambiguationWarnings(details.suggestions),
     };
   }
 
   if (status === 503) {
     return {
       kind: 'semantic_unavailable',
-      reason: textValue(body.reason) ?? 'embedding',
-      detail: textValue(body.detail) ?? '',
+      reason: textValue(details.reason) ?? 'embedding',
+      detail: message,
     };
   }
 
-  if (status === 400) {
-    return {
-      kind: 'invalid',
-      error: textValue(body.error) ?? 'invalid_request',
-      detail: textValue(body.detail) ?? textValue(body.error) ?? '',
-    };
+  if (status === 400 || status === 422) {
+    return { kind: 'invalid', error: code || 'invalid_request', detail: message || code };
   }
 
-  return {
-    kind: 'error',
-    message: textValue(body.detail) ?? textValue(body.error) ?? `HTTP ${status}`,
-    status,
-  };
+  return { kind: 'error', message: message || code || `HTTP ${status}`, status };
 }

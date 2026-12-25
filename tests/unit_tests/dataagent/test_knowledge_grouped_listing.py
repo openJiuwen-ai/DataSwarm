@@ -6,7 +6,7 @@
 - ``grouped=1``：同标题（``store.normalize`` 归一化）∪ 同义判定链（relation ∈
   exact/close/conflict 且 action ∈ alert/block，other_id 经 asset_id 与
   ``term_knowledge_<asset_id>`` 两形态匹配到池内候选）相连的候选聚合为组，
-  按组分页（page/page_size = 每页组数），组序按组内最新 ``updated_at`` 降序；
+  按组分页（``page_size`` 是每页组数，``page_token`` 翻页），组序按组内最新 ``updated_at`` 降序；
   glossary 术语 id 不连组，narrow/broad/allow/independent 判定不连组；
 - ``resolution_pending=1``：所有有前置流程未完成的候选——判定链
   ``pending = a OR (NOT clarify_done AND (a' OR b OR c))``：a. 同名冲突存在评审阶段的
@@ -24,8 +24,12 @@
   两目录按标记互斥分区）；total/status_counts/pending_count 仍按排除前口径
   （页签角标与计数语义不变）。与 ``resolution_pending=1`` 互斥，同传以
   ``exclude_pending`` 为准。
-- ``grouped``/``resolution_pending``/``exclude_pending`` 均不传时响应形态与
-  既有逐候选分页一致（新增 pending_count / resolution_pending / scope_issues）。
+- ``grouped``/``resolution_pending``/``exclude_pending`` 均不传时走逐候选的游标分页，
+  响应多了 pending_count / resolution_pending / scope_issues。
+
+接口是 ``/v1/workspaces/{workspace_id}/knowledge/assets``：四种形态都返回
+``{items, next_page_token, total, ...}``，逐候选形态的 ``items`` 是候选，分组形态的 ``items``
+是组（``members`` 是组内候选）。
 """
 from __future__ import annotations
 
@@ -34,19 +38,25 @@ from typing import Any
 
 import pytest
 
-from dataswarm.knowledge.engine.knowledge import api, store
-from tests.unit.channel._dataagent_test_helpers import make_handler
+from dataswarm.knowledge.engine.common import workspace_context
+from dataswarm.knowledge.engine.knowledge import store
+from dataswarm.knowledge.service.v1.domains import knowledge  # noqa: F401  登记 /v1 知识接口
 from tests.unit_tests.dataagent.fixtures.knowledge_fixture import (
     WORKSPACE,
     prepare_metadata_db,
     seed_candidate,
     seed_terms,
 )
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of
+
+_ASSETS = f"/v1/workspaces/{WORKSPACE}/knowledge/assets"
 
 
 @pytest.fixture()
 def metadata_env(monkeypatch, tmp_path):
     """tmp 元库 + workspace 桩 + glossary 缓存复位（契约见 fixtures/knowledge_fixture）。
+
+    ``/v1`` 的路由按路径里的工作空间解析上下文，所以 ``resolve`` 也指向同一个桩。
 
     保留期清理走模块自带的 env 关闭开关（``KNOWLEDGE_RETIRED_RETENTION_DAYS=0``）：
     列表惰性触发的后台清理线程跨 monkeypatch 边界执行时会在 fixture 拆卸后
@@ -54,6 +64,10 @@ def metadata_env(monkeypatch, tmp_path):
     """
     monkeypatch.setenv("KNOWLEDGE_RETIRED_RETENTION_DAYS", "0")
     prepare_metadata_db(monkeypatch, tmp_path)
+    context = workspace_context.current_workspace()
+    monkeypatch.setattr(workspace_context, "resolve", lambda workspace_id=None: context)
+    monkeypatch.setattr(workspace_context, "set_current", lambda workspace_id=None: None)
+    monkeypatch.setattr(workspace_context, "reset", lambda token: None)
     return tmp_path
 
 
@@ -90,14 +104,14 @@ def _verdict(other_id: str, *, relation: str, action: str) -> dict[str, Any]:
 
 
 def _get_assets(query: str = "") -> dict[str, Any]:
-    handler, response = make_handler(f"/api/dataagent/knowledge/assets{query}")
-    api.handle_get(handler, handler.parsed)
-    assert response.status == 200
-    return response.payload
+    """调 ``/v1`` 的候选列表，返回成功 envelope 里的 ``data``。"""
+    status, payload = call("GET", f"{_ASSETS}{query}")
+    assert status == 200
+    return data_of(payload)
 
 
 def _group_member_ids(payload: dict[str, Any]) -> list[set[str]]:
-    return [{member["asset_id"] for member in group["members"]} for group in payload["groups"]]
+    return [{member["asset_id"] for member in group["members"]} for group in payload["items"]]
 
 
 def test_same_title_candidates_form_one_group(metadata_env):
@@ -109,14 +123,13 @@ def test_same_title_candidates_form_one_group(metadata_env):
     latin_b = _candidate("ｒｅｆｕｎｄ ｐｏｌｉｃｙ", "退款按支付渠道原路退回", asset_type="rule")
 
     payload = _get_assets("?grouped=1")
-    assert payload["ok"] is True
     assert payload["total_groups"] == 3
     assert payload["total"] == 5
     groups = _group_member_ids(payload)
     assert {first["asset_id"], second["asset_id"]} in groups
     assert {latin_a["asset_id"], latin_b["asset_id"]} in groups  # 全角/大小写差异归一化后同组
     assert {unrelated["asset_id"]} in groups
-    titled = next(group for group in payload["groups"] if group["title"] == "订单状态")
+    titled = next(group for group in payload["items"] if group["title"] == "订单状态")
     assert titled["member_count"] == 2
     for member in titled["members"]:
         assert "conflicts" in member and "alignment" in member
@@ -134,7 +147,7 @@ def test_conflict_verdict_chain_connects_groups(metadata_env):
 
     payload = _get_assets("?grouped=1")
     assert payload["total_groups"] == 1
-    [group] = payload["groups"]
+    [group] = payload["items"]
     assert group["member_count"] == 2
     assert {member["asset_id"] for member in group["members"]} == {left["asset_id"], right["asset_id"]}
 
@@ -178,7 +191,7 @@ def test_glossary_term_ids_do_not_link_but_projection_form_does(metadata_env):
     ]}})
     payload = _get_assets("?grouped=1")
     assert payload["total_groups"] == 1
-    assert {member["asset_id"] for member in payload["groups"][0]["members"]} == {
+    assert {member["asset_id"] for member in payload["items"][0]["members"]} == {
         left["asset_id"],
         right["asset_id"],
     }
@@ -213,8 +226,9 @@ def test_resolution_pending_covers_name_conflict_verdict_and_unbound_scope(metad
     plain = _candidate("物流单号", "运单的物流编号")
 
     payload = _get_assets("?resolution_pending=1")
-    assert set(payload) == {"assets", "total", "page", "page_size", "status_counts", "type_counts", "pending_count"}
-    pending_ids = {row["asset_id"] for row in payload["assets"]}
+    assert set(payload) == {"workspace_id", "items", "next_page_token", "total", "status_counts", "type_counts",
+                             "pending_count"}
+    pending_ids = {row["asset_id"] for row in payload["items"]}
     assert pending_ids == {
         name_a["asset_id"],
         name_b["asset_id"],
@@ -229,8 +243,8 @@ def test_resolution_pending_covers_name_conflict_verdict_and_unbound_scope(metad
     assert unbound_term["asset_id"] not in pending_ids
     assert plain["asset_id"] not in pending_ids
     assert payload["total"] == 6
-    paged = _get_assets("?resolution_pending=1&page=1&page_size=2")
-    assert len(paged["assets"]) == 2 and paged["total"] == 6
+    paged = _get_assets("?resolution_pending=1&page_size=2")
+    assert len(paged["items"]) == 2 and paged["total"] == 6 and paged["next_page_token"]
 
 
 def test_pending_entries_leave_after_decision(metadata_env):
@@ -243,7 +257,7 @@ def test_pending_entries_leave_after_decision(metadata_env):
         _verdict(verdict_peer["asset_id"], relation="close_match", action="alert"),
     ]}})
     unbound_rule = _candidate("日期边界", "使用支付日期作为订单日期边界", asset_type="rule", scope={})
-    assert {row["asset_id"] for row in _get_assets("?resolution_pending=1")["assets"]} == {
+    assert {row["asset_id"] for row in _get_assets("?resolution_pending=1")["items"]} == {
         name_a["asset_id"],
         name_b["asset_id"],
         verdict_owner["asset_id"],
@@ -253,20 +267,20 @@ def test_pending_entries_leave_after_decision(metadata_env):
     store.transition(name_b["asset_id"], "retire")
     store.transition(verdict_peer["asset_id"], "retire")
     pending = _get_assets("?resolution_pending=1")
-    assert [row["asset_id"] for row in pending["assets"]] == [unbound_rule["asset_id"]]
+    assert [row["asset_id"] for row in pending["items"]] == [unbound_rule["asset_id"]]
 
 
 def test_grouped_pagination_slices_groups_per_page(metadata_env):
-    """按组分页：page/page_size 为每页组数；total_groups/total 恒为全量，翻页无缺漏。"""
+    """按组分页：page_size 为每页组数；total_groups/total 恒为全量，翻页无缺漏。"""
     first = _candidate("指标甲", "指标甲的定义")
     second = _candidate("指标乙", "指标乙的定义")
     third = _candidate("指标丙", "指标丙的定义")
 
-    page_one = _get_assets("?grouped=1&page=1&page_size=2")
+    page_one = _get_assets("?grouped=1&page_size=2")
     assert page_one["total_groups"] == 3 and page_one["total"] == 3
-    assert len(page_one["groups"]) == 2
-    page_two = _get_assets("?grouped=1&page=2&page_size=2")
-    assert len(page_two["groups"]) == 1
+    assert len(page_one["items"]) == 2 and page_one["next_page_token"]
+    page_two = _get_assets(f"?grouped=1&page_size=2&page_token={page_one['next_page_token']}")
+    assert len(page_two["items"]) == 1 and page_two["next_page_token"] == ""
 
     seen = _group_member_ids(page_one) + _group_member_ids(page_two)
     assert len(seen) == 3 and all(len(ids) == 1 for ids in seen)
@@ -291,32 +305,33 @@ def test_groups_ordered_by_latest_member_update(metadata_env, tmp_path):
     payload = _get_assets("?grouped=1")
     assert payload["total_groups"] == 2
     # 同标题组的组内最新成员（pair_new）代表该组参与排序，单成员组随后
-    assert [group["members"][0]["asset_id"] for group in payload["groups"]] == [
+    assert [group["members"][0]["asset_id"] for group in payload["items"]] == [
         pair_new["asset_id"],
         single["asset_id"],
     ]
-    titled = payload["groups"][0]
+    titled = payload["items"][0]
     assert [member["asset_id"] for member in titled["members"]] == [pair_new["asset_id"], pair_old["asset_id"]]
 
 
 def test_plain_listing_response_shape_unchanged(metadata_env):
-    """不传 grouped/resolution_pending 时响应形态与现状一致（逐候选分页路径不动）。"""
+    """不传 grouped/resolution_pending 时走逐候选的游标分页（库里分页的路径不动）。"""
     first = _candidate("订单状态", "源 A 的订单状态定义")
     second = _candidate("客户姓名", "客户的姓名")
 
-    payload = _get_assets("?status=candidate&page=1&page_size=1")
-    assert set(payload) == {"assets", "total", "page", "page_size", "status_counts", "type_counts", "pending_count"}
-    assert payload["total"] == 2 and payload["page"] == 1 and payload["page_size"] == 1
-    assert len(payload["assets"]) == 1
+    payload = _get_assets("?status=candidate&page_size=1")
+    assert set(payload) == {"workspace_id", "items", "next_page_token", "total", "status_counts", "type_counts",
+                             "pending_count"}
+    assert payload["total"] == 2 and len(payload["items"]) == 1 and payload["next_page_token"]
     direct = store.list_assets_page(status="candidate", page=1, page_size=1)
     assert payload["total"] == direct["total"]
     assert payload["status_counts"] == direct["status_counts"]
     assert payload["type_counts"] == direct["type_counts"]
 
     full = _get_assets()
-    assert set(full) == {"assets", "total", "page", "page_size", "status_counts", "type_counts", "pending_count"}
-    assert {row["asset_id"] for row in full["assets"]} == {first["asset_id"], second["asset_id"]}
-    for row in full["assets"]:
+    assert set(full) == {"workspace_id", "items", "next_page_token", "total", "status_counts", "type_counts",
+                          "pending_count"}
+    assert {row["asset_id"] for row in full["items"]} == {first["asset_id"], second["asset_id"]}
+    for row in full["items"]:
         assert "conflicts" in row and "alignment" in row
 
 
@@ -328,10 +343,9 @@ def test_grouped_with_pending_filter_combines_both(metadata_env):
     plain = _candidate("物流单号", "运单的物流编号")
 
     payload = _get_assets("?grouped=1&resolution_pending=1")
-    assert payload["ok"] is True
     assert payload["total_groups"] == 2
     assert payload["total"] == 2
-    assert all(group["member_count"] == 1 for group in payload["groups"])
+    assert all(group["member_count"] == 1 for group in payload["items"])
     group_ids = {next(iter(ids)) for ids in _group_member_ids(payload)}
     assert group_ids == {pending_a["asset_id"], pending_b["asset_id"]}
     assert plain["asset_id"] not in group_ids
@@ -359,7 +373,6 @@ def test_pending_grouped_listing_keeps_verdict_anchor_as_group_member(metadata_e
     review_plain = _candidate("物流单号", "运单的物流编号")
 
     payload = _get_assets("?grouped=1&resolution_pending=1")
-    assert payload["ok"] is True
     assert payload["total_groups"] == 2
     assert payload["total"] == 4
     groups = _group_member_ids(payload)
@@ -370,7 +383,7 @@ def test_pending_grouped_listing_keeps_verdict_anchor_as_group_member(metadata_e
     assert review_plain["asset_id"] not in {mid for ids in groups for mid in ids}
     # 锚点成员自身非待决策：随组返回但逐行标记保持 False
     linked = next(
-        group for group in payload["groups"]
+        group for group in payload["items"]
         if anchor["asset_id"] in {member["asset_id"] for member in group["members"]}
     )
     markers = {member["asset_id"]: member["resolution_pending"] for member in linked["members"]}
@@ -393,7 +406,7 @@ def test_clarify_done_suppresses_verdict_and_scope_pending(metadata_env):
     marked_rule = _candidate("日期边界", "使用支付日期作为订单日期边界", asset_type="rule", scope={})
     store.update_candidate(marked_rule["asset_id"], {"source": {"clarify_done": True}})
 
-    pending = {row["asset_id"] for row in _get_assets("?resolution_pending=1")["assets"]}
+    pending = {row["asset_id"] for row in _get_assets("?resolution_pending=1")["items"]}
     assert marked["asset_id"] not in pending  # b 口径被决策完成标记抑制
     assert marked_rule["asset_id"] not in pending  # c 口径被决策完成标记抑制
     assert control["asset_id"] in pending  # 无标记对照：alert 判定指向活跃对方仍待决策
@@ -406,7 +419,7 @@ def test_clarify_done_does_not_override_name_conflict_gate(metadata_env):
     for asset in (name_a, name_b):
         store.update_candidate(asset["asset_id"], {"source": {"clarify_done": True}})
 
-    pending = {row["asset_id"] for row in _get_assets("?resolution_pending=1")["assets"]}
+    pending = {row["asset_id"] for row in _get_assets("?resolution_pending=1")["items"]}
     assert pending == {name_a["asset_id"], name_b["asset_id"]}
 
 
@@ -423,7 +436,7 @@ def test_review_stage_peer_keeps_name_conflict_pending(metadata_env):
     assert published["status"] == "published"
     store.update_candidate(marked["asset_id"], {"source": {"clarify_done": True}})
 
-    pending = {row["asset_id"] for row in _get_assets("?resolution_pending=1")["assets"]}
+    pending = {row["asset_id"] for row in _get_assets("?resolution_pending=1")["items"]}
     assert marked["asset_id"] in pending  # 评审阶段 peer（reviewing）拉起
     assert reviewing["asset_id"] in pending
 
@@ -441,12 +454,12 @@ def test_clarify_done_releases_published_peer_name_conflict(metadata_env):
     assert published["status"] == "published"
     store.update_candidate(marked["asset_id"], {"source": {"clarify_done": True}})
 
-    rows = {row["asset_id"]: row for row in _get_assets()["assets"]}
+    rows = {row["asset_id"]: row for row in _get_assets()["items"]}
     assert any(
         conflict["kind"] == "document_definition_conflict" and conflict["status"] == "published"
         for conflict in rows[marked["asset_id"]]["conflicts"]
     ), "前置：marked 与已发布同名 peer 的冲突条目在列（触发源真实存在）"
-    pending = {row["asset_id"] for row in _get_assets("?resolution_pending=1")["assets"]}
+    pending = {row["asset_id"] for row in _get_assets("?resolution_pending=1")["items"]}
     assert marked["asset_id"] not in pending
 
 
@@ -462,16 +475,16 @@ def test_published_peer_name_conflict_pends_until_clarify_done(metadata_env):
     published = store.transition(settled["asset_id"], "publish", resolution="发布既有口径")
     assert published["status"] == "published"
 
-    rows = {row["asset_id"]: row for row in _get_assets()["assets"]}
+    rows = {row["asset_id"]: row for row in _get_assets()["items"]}
     assert any(
         conflict["kind"] == "document_definition_conflict" and conflict["status"] == "published"
         for conflict in rows[unmarked["asset_id"]]["conflicts"]
     ), "前置：unmarked 与已发布同名 peer 的冲突条目在列（触发源真实存在）"
-    pending = {row["asset_id"] for row in _get_assets("?resolution_pending=1")["assets"]}
+    pending = {row["asset_id"] for row in _get_assets("?resolution_pending=1")["items"]}
     assert unmarked["asset_id"] in pending
 
     store.update_candidate(unmarked["asset_id"], {"source": {"clarify_done": True}})
-    pending = {row["asset_id"] for row in _get_assets("?resolution_pending=1")["assets"]}
+    pending = {row["asset_id"] for row in _get_assets("?resolution_pending=1")["items"]}
     assert unmarked["asset_id"] not in pending
 
 
@@ -486,10 +499,10 @@ def test_clarify_done_releases_glossary_name_conflict(metadata_env):
     marked = _candidate("退款口径", "按下单渠道原路退回的口径")
     store.update_candidate(marked["asset_id"], {"source": {"clarify_done": True}})
 
-    row = next(r for r in _get_assets()["assets"] if r["asset_id"] == marked["asset_id"])
+    row = next(r for r in _get_assets()["items"] if r["asset_id"] == marked["asset_id"])
     assert any(conflict["kind"] == "existing_term_conflict" for conflict in row["conflicts"]), \
         f"前置：与术语 {term['term_id']} 的同名冲突条目在列（触发源真实存在）"
-    pending = {r["asset_id"] for r in _get_assets("?resolution_pending=1")["assets"]}
+    pending = {r["asset_id"] for r in _get_assets("?resolution_pending=1")["items"]}
     assert marked["asset_id"] not in pending
 
 
@@ -525,7 +538,7 @@ def test_scope_issues_flags_unresolvable_scope_refs(metadata_env, monkeypatch):
     )
     pinned = _candidate("订单状态口径", "订单状态的取值口径", scope={"column_ids": ["col:postgresql:src:sales.orders.amount"]})
 
-    rows = {row["asset_id"]: row for row in _get_assets()["assets"]}
+    rows = {row["asset_id"]: row for row in _get_assets()["items"]}
     assert rows[good["asset_id"]]["scope_issues"] == []
     assert rows[bad["asset_id"]]["scope_issues"] == [
         {"kind": "column", "ref": "refunds.missing_col"},
@@ -539,11 +552,11 @@ def test_scope_issues_flags_unresolvable_scope_refs(metadata_env, monkeypatch):
         raise RuntimeError("snapshot catalog unavailable")
 
     monkeypatch.setattr(semantic_link, "current_snapshots", _boom)
-    rows = {row["asset_id"]: row for row in _get_assets()["assets"]}
+    rows = {row["asset_id"]: row for row in _get_assets()["items"]}
     assert rows[good["asset_id"]]["scope_issues"] == []
     assert rows[bad["asset_id"]]["scope_issues"] == [{"kind": "metric", "ref": "commerce.lost_metric"}]
     monkeypatch.setattr(semantic_link, "current_snapshots", lambda *args, **kwargs: ([], {}))
-    rows = {row["asset_id"]: row for row in _get_assets()["assets"]}
+    rows = {row["asset_id"]: row for row in _get_assets()["items"]}
     assert rows[bad["asset_id"]]["scope_issues"] == [{"kind": "metric", "ref": "commerce.lost_metric"}]
 
 
@@ -554,11 +567,11 @@ def test_pending_count_is_full_set_regardless_of_filters(metadata_env):
     _candidate("金额上限", "单笔金额不超过限额", asset_type="rule", scope={"workspace_wide": True})
 
     pending = _get_assets("?resolution_pending=1")
-    assert {row["asset_id"] for row in pending["assets"]} == {pending_a["asset_id"]}
+    assert {row["asset_id"] for row in pending["items"]} == {pending_a["asset_id"]}
     assert pending["pending_count"] == 1
     # 分页只切行窗，角标仍为全集计数；筛选与分组路径同值
-    paged = _get_assets("?page=1&page_size=1")
-    assert len(paged["assets"]) == 1
+    paged = _get_assets("?page_size=1")
+    assert len(paged["items"]) == 1
     assert paged["pending_count"] == 1
     assert _get_assets("?grouped=1&status=candidate")["pending_count"] == 1
     assert _get_assets()["pending_count"] == 1
@@ -573,12 +586,12 @@ def test_rows_carry_resolution_pending_marker_in_both_modes(metadata_env):
     pending = _candidate("日期边界", "使用支付日期作为订单日期边界", asset_type="rule", scope={})
     plain = _candidate("物流单号", "运单的物流编号")
 
-    rows = {row["asset_id"]: row["resolution_pending"] for row in _get_assets()["assets"]}
+    rows = {row["asset_id"]: row["resolution_pending"] for row in _get_assets()["items"]}
     assert rows == {pending["asset_id"]: True, plain["asset_id"]: False}
     grouped = _get_assets("?grouped=1")
     marked = {
         member["asset_id"]: member["resolution_pending"]
-        for group in grouped["groups"]
+        for group in grouped["items"]
         for member in group["members"]
     }
     assert marked == {pending["asset_id"]: True, plain["asset_id"]: False}
@@ -590,13 +603,13 @@ def test_exclude_pending_removes_pending_rows_keeps_pre_exclude_counts(metadata_
     plain = _candidate("物流单号", "运单的物流编号")
 
     payload = _get_assets("?exclude_pending=1")
-    assert [row["asset_id"] for row in payload["assets"]] == [plain["asset_id"]]
-    assert payload["assets"][0]["resolution_pending"] is False
+    assert [row["asset_id"] for row in payload["items"]] == [plain["asset_id"]]
+    assert payload["items"][0]["resolution_pending"] is False
     # 计数仍为排除前全量：total=2（含被排除的待决策行）、页签角标=1
     assert payload["total"] == 2
     assert payload["status_counts"]["candidate"] == 2
     assert payload["pending_count"] == 1
-    assert pending_a["asset_id"] not in {row["asset_id"] for row in payload["assets"]}
+    assert pending_a["asset_id"] not in {row["asset_id"] for row in payload["items"]}
 
 
 def test_exclude_pending_pages_over_remaining_rows(metadata_env):
@@ -604,18 +617,18 @@ def test_exclude_pending_pages_over_remaining_rows(metadata_env):
     _candidate("日期边界", "使用支付日期作为订单日期边界", asset_type="rule", scope={})
     plain = _candidate("物流单号", "运单的物流编号")
 
-    payload = _get_assets("?exclude_pending=1&page=1&page_size=1")
-    assert [row["asset_id"] for row in payload["assets"]] == [plain["asset_id"]]
+    payload = _get_assets("?exclude_pending=1&page_size=1")
+    assert [row["asset_id"] for row in payload["items"]] == [plain["asset_id"]]
     assert payload["total"] == 2  # total 仍按排除前口径
 
 
 def test_exclude_pending_reports_filtered_total(metadata_env):
-    """exclude_pending=1 响应携带 filtered_total（过滤后行数）：分页窗口口径的页数基准。
+    """exclude_pending=1 响应携带 filtered_total（过滤后行数）：与分页窗口同口径。
 
-    total 是排除前全量（页签计数语义，不动），但分页窗口切在过滤后行集上——前端
-    若用 total 算页数会出现尾部空页。filtered_total = 过滤后行数，与分页窗口同
-    口径；pending_only 路径 total 本就是过滤后行数，字段同值不新增语义；grouped
-    路径 total 随组内成员走，不携带本字段。
+    total 是排除前全量（页签计数语义，不动），分页窗口切在过滤后行集上，页数须按
+    filtered_total 算。filtered_total = 过滤后行数，与分页窗口同口径；pending_only
+    路径 total 本就是过滤后行数，字段同值不新增语义；grouped 路径 total 随组内
+    成员走，不携带本字段。
     """
     pending_a = _candidate("日期边界", "使用支付日期作为订单日期边界", asset_type="rule", scope={})
     _candidate("物流单号", "运单的物流编号")
@@ -623,10 +636,11 @@ def test_exclude_pending_reports_filtered_total(metadata_env):
     payload = _get_assets("?exclude_pending=1")
     assert payload["total"] == 2, "total 口径不变（排除前全量，页签计数语义）"
     assert payload["filtered_total"] == 1, "filtered_total = 过滤后行数（与分页窗口同口径）"
-    assert pending_a["asset_id"] not in {row["asset_id"] for row in payload["assets"]}
+    assert pending_a["asset_id"] not in {row["asset_id"] for row in payload["items"]}
 
-    paged = _get_assets("?exclude_pending=1&page=2&page_size=1")
-    assert paged["filtered_total"] == 1 and paged["assets"] == [], "过滤后只有 1 行：第 2 页为空窗口，页数由 filtered_total 收敛"
+    paged = _get_assets("?exclude_pending=1&page_size=1")
+    assert paged["filtered_total"] == 1 and paged["next_page_token"] == "", \
+        "过滤后只有 1 行：第一页就是最后一页，游标到底，不会再翻出空窗口"
 
     # pending_only / grouped 路径无此问题（total 本就是过滤后行数 / 随组内成员走），
     # 响应形态不变：不携带 filtered_total
@@ -642,11 +656,10 @@ def test_exclude_pending_with_grouped_drops_pending_members(metadata_env):
     plain = _candidate("物流单号", "运单的物流编号")
 
     payload = _get_assets("?grouped=1&exclude_pending=1")
-    assert payload["ok"] is True
     assert payload["total_groups"] == 1
-    members = {member["asset_id"] for group in payload["groups"] for member in group["members"]}
+    members = {member["asset_id"] for group in payload["items"] for member in group["members"]}
     assert members == {plain["asset_id"]}
-    assert all(member["resolution_pending"] is False for group in payload["groups"] for member in group["members"])
+    assert all(member["resolution_pending"] is False for group in payload["items"] for member in group["members"])
 
 
 def test_exclude_pending_takes_precedence_over_pending_only(metadata_env):
@@ -655,4 +668,4 @@ def test_exclude_pending_takes_precedence_over_pending_only(metadata_env):
     plain = _candidate("物流单号", "运单的物流编号")
 
     payload = _get_assets("?resolution_pending=1&exclude_pending=1")
-    assert {row["asset_id"] for row in payload["assets"]} == {plain["asset_id"]}
+    assert {row["asset_id"] for row in payload["items"]} == {plain["asset_id"]}

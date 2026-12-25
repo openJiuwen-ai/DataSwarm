@@ -87,4 +87,4 @@ python $S bind-term --key commerce.gmv --term-id term_xxx --unbind  # 解绑
 
 ## 红线
 
-指标定义（`dw_metric_*` 表）**只经 `/api/dataagent/metrics/v2/` API 读写**。严禁直连元数据库写 INSERT。Ossie 导入产物是 candidate 修订——**格式合法不等于口径正确**，发布前必须让用户确认候选映射。
+指标定义（`dw_metric_*` 表）**只经知识引擎的正式接口 `/v1/workspaces/{workspace_id}/metrics/` 读写**（技能脚本和 `dwcli metric-v2` 都走这里）。严禁直连元数据库写 INSERT。Ossie 导入产物是 candidate 修订——**格式合法不等于口径正确**，发布前必须让用户确认候选映射。

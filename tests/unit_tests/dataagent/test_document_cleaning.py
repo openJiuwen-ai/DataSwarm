@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import urlparse
 
 import pytest
 
+from dataswarm.knowledge.engine.common import workspace_context
 from dataswarm.knowledge.engine.knowledge.document_cleaning import DocumentQualityError, clean_parsed_document
+from dataswarm.knowledge.service.v1.domains import knowledge  # noqa: F401  登记 /v1 知识接口
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, memory_store
 
 
 def _clean(parsed: dict, suffix: str = ".pdf", raw_bytes: bytes | None = None):
@@ -134,37 +136,30 @@ def test_unreliable_text_encoding_is_rejected():
 
 
 def test_document_api_returns_structured_quality_error(monkeypatch):
-    from dataswarm.knowledge.engine.knowledge import api, documents
+    """文档质量拒绝走稳定错误：对外的码是业务层码的大写形式，说明和质量结论分开给。"""
+    from types import SimpleNamespace
 
-    class _Handler:
-        def __init__(self):
-            self.headers = {}
-            self.response = None
+    from dataswarm.knowledge.engine.knowledge import documents
 
-        def _write_json(self, status, payload):
-            self.response = (status, payload)
+    def reject(*_args, **_kwargs):
+        raise DocumentQualityError("document_encoding_ambiguous", "无法可靠识别文档编码", {"status": "block"})
 
-    monkeypatch.setattr(api, "_body", lambda _handler: {"file_name": "broken.txt", "content_base64": "AA=="})
-    monkeypatch.setattr(
-        documents,
-        "upload_and_parse",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            DocumentQualityError(
-                "document_encoding_ambiguous",
-                "无法可靠识别文档编码",
-                {"status": "block"},
-            )
-        ),
-    )
-    handler = _Handler()
+    monkeypatch.setattr(documents, "upload_and_parse", reject)
+    # /v1 的地址里带工作空间，路由会先解析它；这里只需要它解析得出编号
+    monkeypatch.setattr(workspace_context, "resolve",
+                        lambda _workspace_id=None: SimpleNamespace(workspace_id="ws-test"))
+    monkeypatch.setattr(workspace_context, "set_current", lambda _workspace_id=None: None)
+    monkeypatch.setattr(workspace_context, "reset", lambda _token: None)
 
-    api.handle_post(handler, urlparse("/api/dataagent/knowledge/documents/upload"))
+    with memory_store():
+        status, payload = call("POST", "/v1/workspaces/ws-test/knowledge/documents:upload",
+                               {"file_name": "broken.txt", "content_base64": "AA=="},
+                               {"Idempotency-Key": "upload-broken"})
 
-    assert handler.response == (
-        422,
-        {
-            "error": "document_encoding_ambiguous",
-            "detail": "无法可靠识别文档编码",
-            "quality": {"status": "block"},
-        },
-    )
+    assert status == 422
+    assert payload["error"] == {
+        "code": "DOCUMENT_ENCODING_AMBIGUOUS",
+        "message": "无法可靠识别文档编码",
+        "retryable": False,
+        "details": {"quality": {"status": "block"}},
+    }

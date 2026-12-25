@@ -1,6 +1,6 @@
 # 批 17：本地 API 分发、分析与知识候选验收
 
-[verify_gates.py](verify_gates.py) 直接调用产品 `api.handle_get/handle_post`，经 controller/service 完成创建、更新、跨空间绑定、目录、详情和预览，再用 `db_connector.query` 比较五题并实际派生、持久化知识候选。
+[verify_gates.py](verify_gates.py) 用 `KnowledgeEngineClient` + `LocalTransport` 进程内调用 `/v1` 接口，完成数据源创建、更新、目录、详情和预览，并核对跨空间访问与已退役的绑定入口被拒绝，再用 `db_connector.query` 比较五题并实际派生、持久化知识候选。
 
 默认选择 DDL、Parquet、CSV、JSON、认证 Redis，共 15 项检查。本脚本验证进程内 API 分发，不启动网络 HTTP 或浏览器，不调用 LLM。
 
@@ -51,7 +51,7 @@ python tests/acceptance/datasource/batch17/verify_gates.py --sources ddl,parquet
 
 ## 已有 PostgreSQL 实例补验
 
-[verify_postgres_browsing.py](verify_postgres_browsing.py) 使用已有专用 PostgreSQL 实例和批 2 的 `dataswarm_batch2.fact_orders`。在临时 SQLite 保存配置，清除测试进程中的 `POSTGRES_*` 后经实际 API 分发，检查元数据不触发分析查询、列结构、预览首末窗口、原表行数/金额与五题，共 9 项。
+[verify_postgres_browsing.py](verify_postgres_browsing.py) 使用已有专用 PostgreSQL 实例和批 2 的 `dataswarm_batch2.fact_orders`。在临时 SQLite 保存配置，清除测试进程中的 `POSTGRES_*` 后经进程内 `/v1` 接口调用，检查元数据不触发分析查询、列结构、预览首末窗口、原表行数/金额与五题，共 9 项。
 
 ```sh
 python tests/acceptance/datasource/batch17/verify_postgres_browsing.py --pg-root "<postgres-test-root>" --pg-config "<private-pg-config.json>" --output artifact/datasource-validation/postgres-browsing-result.json

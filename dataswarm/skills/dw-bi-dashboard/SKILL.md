@@ -1,6 +1,6 @@
 ---
 name: dw-bi-dashboard
-description: BI 看板管理 skill——通过 HTTP API 读写看板（维度 / 看板 / 卡片），支持从 dw-report 产出的 dashboard spec 直接导入固化为持久化看板。严禁直连元数据库写表，所有写入必须走 /api/dataagent/dashboard/ REST API。指标定义/口径请用指标语义层（dw-metrics，/api/dataagent/metrics/v2/）——看板侧不再有独立指标表。
+description: BI 看板管理 skill——通过知识引擎的正式接口读写看板（维度 / 看板 / 卡片），支持从 dw-report 产出的 dashboard spec 直接导入固化为持久化看板。严禁直连元数据库写表，所有写入必须走 /v1/workspaces/{workspace_id}/dashboards 接口。指标定义/口径请用指标语义层（dw-metrics，/v1/workspaces/{workspace_id}/metrics）——看板侧不再有独立指标表。
 allowed_tools: [bash, read_file]
 ---
 
@@ -19,15 +19,15 @@ allowed_tools: [bash, read_file]
 
 ## ⚠️ 红线：禁止直接写库
 
-看板数据（`dw_bi_dashboards` / `dw_bi_dimensions` / `dw_bi_dashboard_cards` 三张表；`dw_bi_metrics` 已随旧指标体系退役）**必须**通过 `/api/dataagent/dashboard/` HTTP API 读写，**严禁**：
+看板数据（`dw_bi_dashboards` / `dw_bi_dimensions` / `dw_bi_dashboard_cards` 三张表；`dw_bi_metrics` 已随旧指标体系退役）**必须**通过知识引擎的 `/v1/workspaces/{workspace_id}/dashboards`、`/dimensions` 接口读写，**严禁**：
 
 - 用 `sqlite3` 模块直接连 `~/.dataswarm/metadata.db` 写 INSERT
 - 用 `pymysql` 直连 Doris bigdata 写 INSERT
 - 用 `code` 工具手写 SQL 语句绕过 API
 
 **唯一允许的写入路径**：
-1. 调 `dashboard_tool.py` CLI（内部走 HTTP）
-2. 直接 curl/Python requests 调 `/api/dataagent/dashboard/` REST API
+1. 调 `dashboard_tool.py` CLI（内部走 `dwcli dashboard`）
+2. 直接调 `dwcli dashboard` 子命令
 
 ## 调用方式
 
@@ -47,34 +47,42 @@ python scripts/dashboard_tool.py import-report \
 用 `dwcli datasource current` 列出当前空间的源。为含 SQL 的卡片选择 `sources` 中的 `source_id`。
 导入后用 `dwcli dashboard cards --id <id>` 检查卡片绑定。
 
-### 通过 HTTP API 操作
+### 通过接口操作
 
-所有操作通过 `/api/dataagent/dashboard/` REST API 执行，可使用 curl 或 Python requests：
+优先用 `dwcli dashboard` 子命令（工作空间取自当前会话，写入自动带幂等键）：
 
 ```bash
-# 新建看板
-curl -X POST http://127.0.0.1:16173/api/dataagent/dashboard/dashboards \
-  -H 'Content-Type: application/json' \
+dwcli dashboard dashboards                                  # 看板清单：{"items": [...], "total": N, ...}
+dwcli dashboard dimensions                                  # 维度清单
+dwcli dashboard dashboards-create --json-file body.json     # 新建看板，body 例：{"name": "经营看板"}
+dwcli dashboard import-from-report --json-file body.json    # 从报告导入
+dwcli dashboard cards --id <dash_id>                        # 看板下的卡片
+dwcli dashboard render --dashboard-id <dash_id> --card-id <card_id> --json-file body.json   # 渲染一张卡片
+```
+
+直接调用 HTTP 时，地址是知识引擎的 `/v1/workspaces/<workspace_id>/dashboards...`，请求体只接受接口声明过的字段；
+成功返回 `{"request_id", "trace_id", "data"}`，失败返回 `{"request_id", "trace_id", "error": {"code", "message", "retryable"}}`，按 `error.code` 分支：
+
+```bash
+# 新建看板（有副作用的 POST 必须带 Idempotency-Key；同一把键重发返回同一结果）
+curl -X POST http://127.0.0.1:30003/v1/workspaces/<workspace_id>/dashboards \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: <本次请求的唯一键>' \
   -d '{"name":"经营看板"}'
 
-# 添加卡片（source_id 必填已注册数据源 ID，sql_query 在该库执行）
-curl -X POST http://127.0.0.1:16173/api/dataagent/dashboard/dashboards/<dash_id>/cards \
-  -H 'Content-Type: application/json' \
+# 添加卡片（source_id 必须是已登记数据源的编号，sql_query 在该库执行）
+curl -X POST http://127.0.0.1:30003/v1/workspaces/<workspace_id>/dashboards/<dash_id>/cards \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: <本次请求的唯一键>' \
   -d '{"title":"GMV趋势","card_type":"chart","sql_query":"SELECT ...","chart_spec":{"type":"line","x":"month","y":"gmv"},"source_id":"<source_id>"}'
-
-# 渲染看板
-curl -X POST http://127.0.0.1:16173/api/dataagent/dashboard/dashboards/<dash_id>/render
 ```
 
 ## 故障排查：dashboard_tool.py 失败时
 
 **不要**在调用失败后改用 `sqlite3`/`pymysql` 直写库。按以下顺序排查：
 
-1. **验证 web 后端存活**：
+1. **验证知识引擎存活**：
    ```bash
-   curl -s http://127.0.0.1:16173/api/dataagent/dashboard/dashboards
-   # 期望: {"dashboards": [...]} 或 {"dashboards": []}
-   # 失败（连接拒绝）→ web 后端没起，先启动它（restart.sh）
+   dwcli dashboard dashboards
+   # 期望: {"items": [...], "total": N, ...}；连接被拒绝 → 知识引擎没起，先启动它（restart-dev.sh）
    ```
 2. **验证子命令语法**：必须是 `import-report`，不是 `--action import-report`
 3. **验证 spec_path 存在且是合法 JSON**：
@@ -88,7 +96,7 @@ curl -X POST http://127.0.0.1:16173/api/dataagent/dashboard/dashboards/<dash_id>
 
 1. AI agent 使用 dw-report 生成 `shape=dashboard` 报告
 2. dw-report 产出 spec JSON + data JSON 到 `~/.dataswarm/artifact/analysis/`
-3. AI agent 调用 `/api/dataagent/dashboard/import-from-report`，传入 spec_path
+3. AI agent 调用 `POST /v1/workspaces/{workspace_id}/dashboards:import-from-report`，传入 spec_path
 4. 后端解析 spec，提取每个 section 为卡片，创建看板
 5. 用户在侧栏点击"BI看板"查看固化的看板
 

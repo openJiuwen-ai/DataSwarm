@@ -6,7 +6,8 @@
 
 | 关注点 | 入口 |
 |---|---|
-| 接口 | `api.py`：`/api/dataagent/knowledge/*` 的路由分发（文档、候选、审核、派生任务、抽取配置、检索） |
+| 接口 | HTTP 路由在 `../../service/v1/domains/knowledge.py`：候选的列出与评审、文档入库与抽取、已退役条目清理、派生任务；抽取模型设置是实例级的 `PUT /v1/settings/knowledge-extraction`（在 `../../service/v1/domains/settings.py`） |
+| 评审列表投影 | `review_projection.py`：冲突、待决策标记、语义对齐建议、适用范围失效和分组的纯计算，不读请求、不写响应；`/v1` 知识接口和测试调用 |
 | 候选的保存与审核 | `store.py`：候选的增删改查、状态流转、审计事件。表是 `dw_business_knowledge` 和 `dw_knowledge_events`。`payload.py` 规定规则和映射的内容结构，`names.py` 统一候选的检索名称 |
 | 已退役知识的清理 | `retention.py`：按保留天数清理已退役的候选，默认保留 90 天 |
 | 发布之前的检查 | `publication.py`：证据是否仍然有效，引用的表、列和指标是否存在；把发布的内容投影到图 |
@@ -64,6 +65,7 @@
 | 改动 | 主要验证位置 |
 |---|---|
 | 候选的保存、审核、发布 | `tests/unit_tests/dataagent/test_business_knowledge.py` |
+| `/v1` 接口 | `tests/unit_tests/knowledge_engine/v1/test_edke_v1_knowledge.py` |
 | 文档上传、解析、大小限制 | `tests/unit_tests/dataagent/test_document_import_guardrails.py`、`test_document_cleaning.py` |
 | 后台抽取、成本确认 | `tests/unit_tests/dataagent/test_knowledge_extraction_jobs.py`、`test_knowledge_extraction_retry.py` |
 | 调用模型的客户端 | `tests/unit_tests/dataagent/test_extraction_llm.py` |

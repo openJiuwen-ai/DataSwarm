@@ -20,7 +20,8 @@
 
 1. 先绑定端口。绑定之后到达的请求会排队等待，不会因为连不上而得到 502。
 2. 初始化引擎自己的日志，读取引擎自己的配置文件。
-3. 加载各个业务模块，组装请求处理器。
+3. 加载 ``/v1`` 的各个业务域，组装请求处理器。正式接口只有 ``/v1``；旧的未版本化地址
+   （``/api/dataagent/*``、``/api/inspection/*``、``/internal/analysis/session``）已经下线，回答 404。
 4. 执行启动任务（校验工作空间、建表、启动后台定时循环），然后开始处理请求。
 """
 
@@ -33,6 +34,7 @@ import os
 import signal
 import sys
 import threading
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -130,15 +132,19 @@ class _NotReadyHandler(BaseHTTPRequestHandler):
 
 
 def build_handler() -> type[BaseHTTPRequestHandler]:
-    """Load the data-domain modules and assemble the request handler.
+    """Load the ``/v1`` domains and assemble the request handler.
 
-    The modules are heavy, so they are imported here rather than at module import time.
+    The domain modules are heavy, so they are imported here rather than at module import time.
     """
-    from ..engine.governance.http import InspectionHandlerMixin
-    from . import dispatch, frontend_pages, graph_settings
+    from . import frontend_pages, graph_settings
     from .handler_base import EngineRequestHandler
+    from .v1 import http as v1_http
+    from .v1 import registry as v1_registry
+    from .v1.domains import settings as v1_settings
 
-    class EngineHandler(InspectionHandlerMixin, EngineRequestHandler):
+    v1_registry.load()
+
+    class EngineHandler(EngineRequestHandler):
         """HTTP handler of the data knowledge engine."""
 
         server_version = "DataSwarmKnowledgeEngine/1.0"
@@ -166,33 +172,17 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
         def _dispatch(self, method: str) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
-            if graph_settings.is_route(path):
-                graph_settings.handle(self, path, method)
-            elif frontend_pages.is_route(path):
+            if frontend_pages.is_route(path):
                 frontend_pages.handle(self, path, method)
             elif path == "/healthz":
                 self._healthz()
-            elif path == "/internal/analysis/session" and method == "POST":
-                from .analysis_session import handle_http
-
-                handle_http(self)
-            elif path.startswith("/api/inspection"):
-                if method == "GET":
-                    self._handle_inspection_api_get(parsed)
-                elif method == "POST":
-                    self._handle_inspection_api_post(parsed)
-                else:
-                    self._write_json(405, {"error": "method_not_allowed"})
-            elif dispatch.is_route(path):
-                if method == "GET":
-                    dispatch.handle_get(self, parsed)
-                elif method == "POST":
-                    dispatch.handle_post(self, parsed)
-                elif method == "DELETE":
-                    dispatch.handle_delete(self, parsed)
+            elif v1_http.is_route(path):
+                if method in v1_http.METHODS:
+                    v1_http.handle(self, method)
                 else:
                     self._write_json(405, {"error": "method_not_allowed"})
             else:
+                # 没有登记的地址一律 404：旧接口已经下线，也不按前缀兜底
                 self._write_json(404, {"error": "not_found"})
 
         def send_response(self, code: int, message: str | None = None) -> None:
@@ -209,17 +199,31 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
         def do_DELETE(self) -> None:
             self._route("DELETE")
 
+        def do_PATCH(self) -> None:
+            self._extra_method("PATCH")
+
+        def do_PUT(self) -> None:
+            self._extra_method("PUT")
+
+        def _extra_method(self, method: str) -> None:
+            # PATCH 和 PUT 只有 /v1 用；其他地址仍然回答「不支持的方法」
+            if v1_http.is_route(urlparse(self.path).path):
+                self._route(method)
+            else:
+                self.send_error(HTTPStatus.NOT_IMPLEMENTED, f"Unsupported method ({self.command!r})")
+
         def do_OPTIONS(self) -> None:
             # 浏览器跨域访问前会先发一个预检请求，询问哪些方法和请求头可以用
             path = urlparse(self.path).path
-            if graph_settings.is_route(path):
-                graph_settings.preflight(self, path)
+            if v1_settings.is_sandboxed_path(path):
+                # 设置页在沙箱里（Origin 为 null）：只放行它用得到的方法和 JSON 请求头
+                graph_settings.preflight(self, path, methods=("GET", "PUT"))
                 return
             if not cors_allow_origin(self.headers.get("Origin")):
                 self._write_json(403, {"error": "forbidden", "detail": "origin is not allowed"})
                 return
             self.send_response(204)
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", ", ".join((*v1_http.METHODS, "OPTIONS")))
             requested_headers = self.headers.get("Access-Control-Request-Headers")
             self.send_header("Access-Control-Allow-Headers", requested_headers or "Content-Type, Authorization")
             self.send_header("Access-Control-Max-Age", "600")
@@ -229,7 +233,7 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
             # 页面直接访问引擎属于跨域请求：来源在名单里时带上允许跨域的响应头，
             # 不在名单里时不带，浏览器会拦下页面对响应的读取
             headers = getattr(self, "headers", None)
-            if graph_settings.is_route(urlparse(getattr(self, "path", "")).path):
+            if v1_settings.is_sandboxed_path(urlparse(getattr(self, "path", "")).path):
                 graph_settings.end_headers(self)
                 super().end_headers()
                 return

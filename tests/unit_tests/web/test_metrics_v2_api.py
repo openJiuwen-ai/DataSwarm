@@ -1,63 +1,71 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""V2 HTTP API 端点测试（/api/dataagent/metrics/v2/*）。
+"""指标语义层的端到端接口测试（``/v1/workspaces/{workspace_id}/metrics/*``）。
 
-FakeHandler 直测 controller 入口（模式照 test_inspection_endpoints.py）；
-存储/业务库/语义图用 conftest 的 ``e2e`` fixture，LLM 打桩。旧端点（/metrics
-无 v2 前缀）不受影响的回归由旧 api 的消费方（dashboard 前端）与既有测试保证。
+请求经 ``/v1`` 路由发出（身份、参数校验、幂等和信封都是真实的路由行为，只是不启动 HTTP 服务）；
+存储、业务库和语义图用 conftest 的 ``e2e`` 夹具，LLM 打桩。接口自己的契约（声明、校验、错误码、幂等）
+由 ``tests/unit_tests/knowledge_engine/v1/test_edke_v1_metrics.py`` 锁定，这里看的是完整链路：
+导入 → 确认候选映射 → 发布 → 语义上下文 → 查询 → 追溯 → 反馈，以及手工指标的增删改。
 """
 from __future__ import annotations
 
+import itertools
 import json
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 import pytest
 
-from dataswarm.knowledge.engine.metrics import api_v2
 from dataswarm.knowledge.engine.metrics import store
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, memory_store
 from tests.unit_tests.web.conftest import OSSIE_EXAMPLE, WORKSPACE
 
 AOV = "commerce.aov"
 GMV = "commerce.gmv"
-PREFIX = "/api/dataagent/metrics/v2"
+PREFIX = f"/v1/workspaces/{WORKSPACE}/metrics"
+_KEYS = itertools.count()
 
 
 class FakeResponse:
-    def __init__(self):
-        self.status = None
-        self.payload = None
+    """一次 ``/v1`` 响应。
 
-    def capture(self, status, payload):
+    ``status`` 是 HTTP 状态码。``payload`` 沿用这些用例原来的读法：成功时是信封里的 ``data``；
+    失败时是 ``{"error": 稳定错误码, "detail": 说明, "retryable}``（正式信封是 ``error: {code, message, retryable}``）。
+    """
+
+    def __init__(self, status: int, data: dict | None, failure: dict | None):
         self.status = status
-        self.payload = payload
+        self._data, self._failure = data, failure
+
+    @property
+    def payload(self) -> dict:
+        return self._data if self._failure is None else self._failure
 
 
 class FakeHandler:
-    """满足 api_v2 所需的最小 handler 面：_write_json / _query_arg / headers / rfile。"""
+    """一次经 ``/v1`` 路由发出的请求：地址（可以带查询串）、请求体，以及发出后的响应。"""
 
     def __init__(self, path: str, body: dict | None = None):
         self.parsed = urlparse(path)
-        self.path = self.parsed.path
-        self.headers = {"Content-Length": str(len(json.dumps(body))) if body else "0"}
-        self.rfile = _FakeRfile(json.dumps(body).encode() if body else b"")
-        self._resp = FakeResponse()
+        self.body = body
+        self._response: FakeResponse | None = None
 
-    def _write_json(self, status, payload):
-        self._resp.capture(status, payload)
-
-    def _query_arg(self, parsed, name):
-        return {k: v[0] for k, v in parse_qs(parsed.query).items()}.get(name)
+    def _serve(self, method: str, **query: str) -> None:
+        # 写请求带幂等键：每个请求一把新键，重试重放的语义由 /v1 的契约测试覆盖
+        headers = {"Idempotency-Key": f"e2e-{next(_KEYS)}"} if method == "POST" else {}
+        suffix = "".join(f"&{key}={value}" for key, value in query.items())
+        with memory_store():
+            status, payload = call(method, f"{self.parsed.path}?{self.parsed.query}{suffix}", self.body, headers)
+        failure = payload.get("error")
+        self._response = FakeResponse(
+            status,
+            None if failure else payload["data"],
+            {"error": failure["code"], "detail": failure["message"], "retryable": failure["retryable"]}
+            if failure else None,
+        )
 
     @property
-    def response(self):
-        return self._resp
-
-
-class _FakeRfile:
-    def __init__(self, data: bytes):
-        self._data = data
-
-    def read(self, _length):
-        return self._data
+    def response(self) -> FakeResponse:
+        assert self._response is not None, "request was not served"
+        return self._response
 
 
 def _get(path: str) -> FakeHandler:
@@ -99,7 +107,7 @@ def test_recall_returns_only_published_definitions_and_bounds_results(api, monke
                            target_db_type="sqlite")
     # Candidate revisions must not be offered as governed definitions.
     handler = _get(f"{PREFIX}/recall?q=sales&limit=1&source_id=biz_sales")
-    api_v2.handle_get(handler, handler.parsed)
+    handler._serve("GET")
     assert handler.response.status == 200
     assert handler.response.payload["candidates"] == []
 
@@ -111,7 +119,7 @@ def test_recall_returns_only_published_definitions_and_bounds_results(api, monke
     monkeypatch.setattr(recall, "recall_all", lambda q, wid, roads: {
         "metrics": RoadResult("metric", hits, "ok")})
     handler = _get(f"{PREFIX}/recall?q=sales&limit=1&source_id=biz_sales")
-    api_v2.handle_get(handler, handler.parsed)
+    handler._serve("GET")
     candidates = handler.response.payload["candidates"]
     assert len(candidates) == 1
     assert candidates[0]["revision_id"]
@@ -120,20 +128,22 @@ def test_recall_returns_only_published_definitions_and_bounds_results(api, monke
     assert candidates[0]["bindings"][0]["source_id"] == "biz_sales"
     # 不指定数据源时，在当前工作空间的全部已注册源里召回
     handler = _get(f"{PREFIX}/recall?q=sales&limit=5")
-    api_v2.handle_get(handler, handler.parsed)
+    handler._serve("GET")
     assert handler.response.status == 200
     assert {c["metric_key"] for c in handler.response.payload["candidates"]} == {GMV, AOV}
     assert all(c["bindings"][0]["source_id"] == "biz_sales" for c in handler.response.payload["candidates"])
+    # 指定了没有登记的数据源：取回之前就拒绝，不区分「不存在」和「不属于这个空间」
     other = _get(f"{PREFIX}/recall?q=sales&limit=1&source_id=unregistered")
-    api_v2.handle_get(other, other.parsed)
-    assert other.response.status == 400
-    assert other.response.payload["error"] == "source_unavailable"
+    other._serve("GET")
+    assert other.response.status == 404
+    assert other.response.payload["error"] == "SOURCE_NOT_FOUND"
 
 
 def test_recall_requires_a_question(api):
     handler = _get(f"{PREFIX}/recall")
-    api_v2.handle_get(handler, handler.parsed)
-    assert handler.response.status == 400
+    handler._serve("GET")
+    assert handler.response.status == 422
+    assert handler.response.payload["error"] == "VALIDATION_FAILED"
 
 
 def test_metric_tokens_preserve_acronyms_in_chinese():
@@ -156,7 +166,7 @@ def test_recall_follows_confirmed_term_binding_without_selecting_metric(api, mon
     monkeypatch.setattr(recall, "recall_all", lambda *a, **k: {
         "terms": RoadResult("term", (hit,), "ok"), "metrics": RoadResult("metric", (), "no_hit")})
     handler = _get(f"{PREFIX}/recall?q=业务流水&source_id=biz_sales")
-    api_v2.handle_get(handler, handler.parsed)
+    handler._serve("GET")
     assert handler.response.status == 200, handler.response.payload
     candidates = handler.response.payload["candidates"]
     assert [c["metric_key"] for c in candidates] == [GMV]
@@ -165,9 +175,9 @@ def test_recall_follows_confirmed_term_binding_without_selecting_metric(api, mon
 
 def test_recall_rejects_unauthorized_source_before_retrieval(api, monkeypatch):
     handler = _get(f"{PREFIX}/recall?q=sales&source_id=foreign")
-    api_v2.handle_get(handler, handler.parsed)
-    assert handler.response.status == 400
-    assert handler.response.payload["error"] == "source_unavailable"
+    handler._serve("GET")
+    assert handler.response.status == 404
+    assert handler.response.payload["error"] == "SOURCE_NOT_FOUND"
 
 
 def test_recall_source_registry_failure_is_not_reported_as_unbound(api, monkeypatch):
@@ -178,7 +188,7 @@ def test_recall_source_registry_failure_is_not_reported_as_unbound(api, monkeypa
 
     monkeypatch.setattr(sources, "list_sources", offline)
     handler = _get(f"{PREFIX}/recall?q=sales&source_id=biz_sales")
-    api_v2.handle_get(handler, handler.parsed)
+    handler._serve("GET")
     assert handler.response.status == 200
     assert handler.response.payload["channel_status"] == "unavailable"
     assert handler.response.payload["warnings"] == ["metric_source_map_unavailable"]
@@ -186,102 +196,103 @@ def test_recall_source_registry_failure_is_not_reported_as_unbound(api, monkeypa
 
 def test_health_reports_semantic_layer(api):
     handler = _get(f"{PREFIX}/health")
-    api_v2.handle_get(handler, handler.parsed)
+    handler._serve("GET")
     assert handler.response.status == 200
     assert handler.response.payload["enabled"] is True
     assert "semantic" in handler.response.payload
 
 
 def test_list_empty_then_import(api):
-    handler = _get(f"{PREFIX}/metrics")
-    api_v2.handle_get(handler, handler.parsed)
+    handler = _get(f"{PREFIX}")
+    handler._serve("GET")
     assert handler.response.status == 200
-    assert handler.response.payload["metrics"] == []
+    assert handler.response.payload["items"] == []
 
-    import_handler = _post(f"{PREFIX}/ossie/import",
+    import_handler = _post(f"{PREFIX}:import-ossie",
                            {"content": OSSIE_EXAMPLE.read_text(encoding="utf-8"), "source_id": "biz_sales"})
-    api_v2.handle_post(import_handler, import_handler.parsed)
+    import_handler._serve("POST")
     assert import_handler.response.status == 200
     payload = import_handler.response.payload
     assert payload["created"] is True
     assert len(payload["revisions"]) == 3
     assert len(payload["candidate_mappings"]) == 7  # dependsOn×2 + num/den×2 + concept×3
 
-    handler2 = _get(f"{PREFIX}/metrics")
-    api_v2.handle_get(handler2, handler2.parsed)
-    keys = {m["metric_key"] for m in handler2.response.payload["metrics"]}
+    handler2 = _get(f"{PREFIX}")
+    handler2._serve("GET")
+    keys = {m["metric_key"] for m in handler2.response.payload["items"]}
     assert keys == {GMV, "commerce.paid_order_count", AOV}
     # 未发布：current_revision 为 None
-    assert all(m["current_revision"] is None for m in handler2.response.payload["metrics"])
+    assert all(m["current_revision"] is None for m in handler2.response.payload["items"])
 
 
 def test_list_pagination_and_status_filter(api):
     _post_import(api)
 
     # 不带 page 保持全量（dwcli 等旧调用方兼容）
-    full = _get(f"{PREFIX}/metrics")
-    api_v2.handle_get(full, full.parsed)
-    assert len(full.response.payload["metrics"]) == 3
+    full = _get(f"{PREFIX}")
+    full._serve("GET")
+    assert len(full.response.payload["items"]) == 3
     assert full.response.payload["total"] == 3
     assert full.response.payload["status_counts"] == {"published": 0, "draft": 3, "outdated": 0}
 
-    # 服务端分页：总数不随页大小变
-    page1 = _get(f"{PREFIX}/metrics?page=1&page_size=2")
-    api_v2.handle_get(page1, page1.parsed)
-    assert len(page1.response.payload["metrics"]) == 2
+    # 服务端分页：总数不随页大小变；第二页用第一页给的游标取
+    page1 = _get(f"{PREFIX}?page_size=2")
+    page1._serve("GET")
+    assert len(page1.response.payload["items"]) == 2
     assert page1.response.payload["total"] == 3
-    page2 = _get(f"{PREFIX}/metrics?page=2&page_size=2")
-    api_v2.handle_get(page2, page2.parsed)
-    assert len(page2.response.payload["metrics"]) == 1
+    page2 = _get(f"{PREFIX}?page_size=2&page_token={page1.response.payload['next_page_token']}")
+    page2._serve("GET")
+    assert len(page2.response.payload["items"]) == 1
     assert page2.response.payload["total"] == 3
+    assert page2.response.payload["next_page_token"] == ""
 
     # 状态筛选下推：未发布全命中，已发布为 0
-    drafts = _get(f"{PREFIX}/metrics?status=draft&page=1&page_size=1")
-    api_v2.handle_get(drafts, drafts.parsed)
+    drafts = _get(f"{PREFIX}?status=draft&page_size=1")
+    drafts._serve("GET")
     assert drafts.response.payload["total"] == 3
-    published = _get(f"{PREFIX}/metrics?status=published")
-    api_v2.handle_get(published, published.parsed)
+    published = _get(f"{PREFIX}?status=published")
+    published._serve("GET")
     assert published.response.payload["total"] == 0
 
     # 发布一个原子指标后，published 命中且 counts 同步
     metric = store.get_def_by_key(WORKSPACE, GMV)
     revision_id = store.list_revisions(metric.metric_id)[0].revision_id
-    pub = _post(f"{PREFIX}/releases/publish", {"revision_ids": [revision_id]})
-    api_v2.handle_post(pub, pub.parsed)
+    pub = _post(f"{PREFIX}/releases:publish", {"revision_ids": [revision_id]})
+    pub._serve("POST")
     assert pub.response.status == 200
-    after = _get(f"{PREFIX}/metrics?status=published")
-    api_v2.handle_get(after, after.parsed)
+    after = _get(f"{PREFIX}?status=published")
+    after._serve("GET")
     assert after.response.payload["total"] == 1
     assert after.response.payload["status_counts"] == {"published": 1, "draft": 2, "outdated": 0}
 
     # keyword 与分页组合
-    hit = _get(f"{PREFIX}/metrics?keyword=commerce&page=1&page_size=2")
-    api_v2.handle_get(hit, hit.parsed)
+    hit = _get(f"{PREFIX}?keyword=commerce&page_size=2")
+    hit._serve("GET")
     assert hit.response.payload["total"] == 3
-    assert len(hit.response.payload["metrics"]) == 2
+    assert len(hit.response.payload["items"]) == 2
 
-    # 排序白名单：非法列回退 metric_key，不报错也不注入
-    bad_sort = _get(f"{PREFIX}/metrics?sort=drop_table&order=desc&page=1&page_size=3")
-    api_v2.handle_get(bad_sort, bad_sort.parsed)
-    assert bad_sort.response.status == 200
-    assert len(bad_sort.response.payload["metrics"]) == 3
+    # 排序列只能取声明过的：别的列名在连元数据库之前就被拒绝
+    bad_sort = _get(f"{PREFIX}?sort=drop_table&order=desc")
+    bad_sort._serve("GET")
+    assert (bad_sort.response.status, bad_sort.response.payload["error"]) == (422, "VALIDATION_FAILED")
     # 按最近更新倒序同样可用
-    recent = _get(f"{PREFIX}/metrics?sort=updated_at&order=desc&page=1&page_size=3")
-    api_v2.handle_get(recent, recent.parsed)
+    recent = _get(f"{PREFIX}?sort=updated_at&order=desc")
+    recent._serve("GET")
     assert recent.response.status == 200
+    assert len(recent.response.payload["items"]) == 3
 
 
 def test_get_unknown_key_404(api):
-    handler = _get(f"{PREFIX}/metrics/commerce.nope")
-    api_v2.handle_get(handler, handler.parsed)
+    handler = _get(f"{PREFIX}/commerce.nope")
+    handler._serve("GET")
     assert handler.response.status == 404
 
 
 def test_import_requires_content(api):
-    handler = _post(f"{PREFIX}/ossie/import", {})
-    api_v2.handle_post(handler, handler.parsed)
-    assert handler.response.status == 400
-    assert "content" in handler.response.payload["detail"]
+    handler = _post(f"{PREFIX}:import-ossie", {})
+    handler._serve("POST")
+    assert handler.response.status == 422
+    assert handler.response.payload["error"] == "VALIDATION_FAILED"
 
 
 # ==========================================================================
@@ -302,9 +313,9 @@ def _confirm_all_candidates() -> None:
 
 def test_context_before_publish_reports_projection_required(api):
     _post_import(api)
-    handler = _get(f"{PREFIX}/metrics/{AOV}/context")
-    api_v2.handle_get(handler, handler.parsed)
-    assert handler.response.status == 400
+    handler = _get(f"{PREFIX}/{AOV}/context")
+    handler._serve("GET")
+    assert handler.response.status == 409
     assert handler.response.payload["error"] == "PROJECTION_REQUIRED"
 
 
@@ -313,9 +324,9 @@ def test_publish_then_context_and_query(api, monkeypatch):
     _confirm_all_candidates()
     revision_ids = _imported_revision_ids()
 
-    pub = _post(f"{PREFIX}/releases/publish",
+    pub = _post(f"{PREFIX}/releases:publish",
                 {"revision_ids": revision_ids, "label": "api-test", "published_by": "t"})
-    api_v2.handle_post(pub, pub.parsed)
+    pub._serve("POST")
     assert pub.response.status == 200
     assert pub.response.payload["release"]["status"] == "published"
     # 投影状态随部署环境（图开关/可达性）在 published/skipped/failed 间变化——
@@ -323,16 +334,16 @@ def test_publish_then_context_and_query(api, monkeypatch):
     # skipped=开关关（刻意未做）、failed=真故障（reproject 可修复）
     assert pub.response.payload["projection"]["projection_status"] in {"published", "failed", "skipped"}
 
-    ctx = _get(f"{PREFIX}/metrics/{AOV}/context")
-    api_v2.handle_get(ctx, ctx.parsed)
+    ctx = _get(f"{PREFIX}/{AOV}/context")
+    ctx._serve("GET")
     assert ctx.response.status == 200
     context = ctx.response.payload["context"]
     assert context["numerator"] == GMV
     assert context["denominator"] == "commerce.paid_order_count"
 
     # ask 链已退场：主 Agent 直构 QuerySpec 走 /query 权威通路（服务端零 LLM）
-    exec_h = _post(f"{PREFIX}/query", {**json.loads(_spec_json(AOV))["spec"], "source_id": "biz_sales"})
-    api_v2.handle_post(exec_h, exec_h.parsed)
+    exec_h = _post(f"{PREFIX}:query", {**json.loads(_spec_json(AOV))["spec"], "source_id": "biz_sales"})
+    exec_h._serve("POST")
     assert exec_h.response.status == 200
     exec_payload = exec_h.response.payload
     assert exec_payload["row_count"] == 3
@@ -342,9 +353,9 @@ def test_publish_then_context_and_query(api, monkeypatch):
 
 
 def _post_import(api) -> None:
-    handler = _post(f"{PREFIX}/ossie/import",
+    handler = _post(f"{PREFIX}:import-ossie",
                     {"content": OSSIE_EXAMPLE.read_text(encoding="utf-8"), "source_id": "biz_sales"})
-    api_v2.handle_post(handler, handler.parsed)
+    handler._serve("POST")
     assert handler.response.status == 200
 
 
@@ -354,17 +365,17 @@ def _post_import(api) -> None:
 def test_query_endpoint_executes_and_logs(api, monkeypatch):
     _post_import(api)
     _confirm_all_candidates()
-    pub = _post(f"{PREFIX}/releases/publish",
+    pub = _post(f"{PREFIX}/releases:publish",
                 {"revision_ids": _imported_revision_ids()})
-    api_v2.handle_post(pub, pub.parsed)
+    pub._serve("POST")
     assert pub.response.status == 200
 
     body = {"metrics": [GMV], "group_by": ["orders.region"],
             "source_id": "biz_sales",
             "time": {"dimension": "orders.paid_at", "start": "2026-08-01",
                      "end_exclusive": "2026-09-01"}}
-    handler = _post(f"{PREFIX}/query", body)
-    api_v2.handle_post(handler, handler.parsed)
+    handler = _post(f"{PREFIX}:query", body)
+    handler._serve("POST")
     assert handler.response.status == 200
     payload = handler.response.payload
     assert payload["path"] == "compiler"
@@ -374,18 +385,19 @@ def test_query_endpoint_executes_and_logs(api, monkeypatch):
     assert float(by_region["north"]["commerce_gmv"]) == 0.0
     # 追溯可查
     logs = _get(f"{PREFIX}/query-log?limit=10")
-    api_v2.handle_get(logs, logs.parsed)
+    logs._serve("GET")
     assert logs.response.status == 200
-    assert any(q["path"] == "compiler" for q in logs.response.payload["queries"])
+    assert any(q["path"] == "compiler" for q in logs.response.payload["items"])
 
 
-def test_query_invalid_spec_400_envelope(api):
-    handler = _post(f"{PREFIX}/query", {"metrics": []})
-    api_v2.handle_post(handler, handler.parsed)
-    assert handler.response.status == 400
-    payload = handler.response.payload
-    assert payload["error"] == "QUERY_PLAN_INVALID"
-    assert set(payload) >= {"error", "detail", "request_id", "retryable"}
+def test_query_invalid_spec_error_envelope(api):
+    """规格不合法是 422：信封里带稳定错误码和本次请求的编号，说明文字不是判断依据。"""
+    status, payload = call("POST", f"{PREFIX}:query", {"metrics": []}, {"Idempotency-Key": "invalid-spec"})
+    assert status == 422
+    assert set(payload) == {"request_id", "trace_id", "error"}
+    assert payload["request_id"].startswith("req_") and payload["trace_id"]
+    assert set(payload["error"]) == {"code", "message", "retryable"}
+    assert payload["error"]["code"] == "QUERY_PLAN_INVALID" and payload["error"]["retryable"] is False
 
 
 # ==========================================================================
@@ -394,18 +406,18 @@ def test_query_invalid_spec_400_envelope(api):
 def test_feedback_endpoint_creates_verified_sql(api, monkeypatch):
     _post_import(api)
     _confirm_all_candidates()
-    pub = _post(f"{PREFIX}/releases/publish",
+    pub = _post(f"{PREFIX}/releases:publish",
                 {"revision_ids": _imported_revision_ids()})
-    api_v2.handle_post(pub, pub.parsed)
+    pub._serve("POST")
 
     # ask 链已退场：直构 spec 走 /query 造执行记录（verified 只固化执行过的查询）
-    exec_h = _post(f"{PREFIX}/query", {**json.loads(_spec_json(GMV))["spec"], "source_id": "biz_sales"})
-    api_v2.handle_post(exec_h, exec_h.parsed)
+    exec_h = _post(f"{PREFIX}:query", {**json.loads(_spec_json(GMV))["spec"], "source_id": "biz_sales"})
+    exec_h._serve("POST")
     query_id = exec_h.response.payload["query_id"]
 
-    fb = _post(f"{PREFIX}/query-log/{query_id}/feedback",
+    fb = _post(f"{PREFIX}/query-log/{query_id}:feedback",
                {"feedback": "verified", "confirmed_by": "t"})
-    api_v2.handle_post(fb, fb.parsed)
+    fb._serve("POST")
     assert fb.response.status == 200
     assert fb.response.payload["verified_id"]
 
@@ -440,9 +452,9 @@ def _manual_body(*, key: str = MANUAL_KEY, expression: str = "SUM(orders.amount_
 
 
 def _create_manual(api, **kwargs) -> dict:
-    handler = _post(f"{PREFIX}/metrics", _manual_body(**kwargs))
-    api_v2.handle_post(handler, handler.parsed)
-    assert handler.response.status == 200, handler.response.payload
+    handler = _post(f"{PREFIX}", _manual_body(**kwargs))
+    handler._serve("POST")
+    assert handler.response.status == 201, handler.response.payload
     return handler.response.payload
 
 
@@ -459,9 +471,9 @@ def test_create_metric_lists_with_crud_columns(api):
     assert revision["binding"]["verify_status"] == "verified"
     assert revision["binding"]["column_map"]["amount_cny"] == "amount_cny"
 
-    listing = _get(f"{PREFIX}/metrics")
-    api_v2.handle_get(listing, listing.parsed)
-    item = next(m for m in listing.response.payload["metrics"]
+    listing = _get(f"{PREFIX}")
+    listing._serve("GET")
+    item = next(m for m in listing.response.payload["items"]
                 if m["metric_key"] == MANUAL_KEY)
     assert item["revision_count"] == 1
     assert item["has_published"] is False
@@ -469,15 +481,15 @@ def test_create_metric_lists_with_crud_columns(api):
     assert item["owner"] == "alice"
 
     # keyword 服务端过滤
-    hit = _get(f"{PREFIX}/metrics?keyword=manual")
-    api_v2.handle_get(hit, hit.parsed)
-    assert [m["metric_key"] for m in hit.response.payload["metrics"]] == [MANUAL_KEY]
-    miss = _get(f"{PREFIX}/metrics?keyword=no-such-metric")
-    api_v2.handle_get(miss, miss.parsed)
-    assert miss.response.payload["metrics"] == []
+    hit = _get(f"{PREFIX}?keyword=manual")
+    hit._serve("GET")
+    assert [m["metric_key"] for m in hit.response.payload["items"]] == [MANUAL_KEY]
+    miss = _get(f"{PREFIX}?keyword=no-such-metric")
+    miss._serve("GET")
+    assert miss.response.payload["items"] == []
 
-    detail = _get(f"{PREFIX}/metrics/{MANUAL_KEY}")
-    api_v2.handle_get(detail, detail.parsed)
+    detail = _get(f"{PREFIX}/{MANUAL_KEY}")
+    detail._serve("GET")
     assert detail.response.status == 200
     assert detail.response.payload["metric"]["description"] == "手建指标"
     assert len(detail.response.payload["revisions"]) == 1
@@ -485,34 +497,33 @@ def test_create_metric_lists_with_crud_columns(api):
 
 def test_create_metric_rejects_duplicate_key(api):
     _create_manual(api)
-    handler = _post(f"{PREFIX}/metrics", _manual_body())
-    api_v2.handle_post(handler, handler.parsed)
-    assert handler.response.status == 400
+    handler = _post(f"{PREFIX}", _manual_body())
+    handler._serve("POST")
+    assert (handler.response.status, handler.response.payload["error"]) == (422, "DEFINITION_INVALID")
     assert "已存在" in handler.response.payload["detail"]
 
 
 def test_update_metric_identity(api):
     _create_manual(api)
-    handler = _post(f"{PREFIX}/metrics/{MANUAL_KEY}/update",
-                    {"name": "改名后的 GMV", "owner": "bob"})
-    api_v2.handle_post(handler, handler.parsed)
+    handler = FakeHandler(f"{PREFIX}/{MANUAL_KEY}", {"name": "改名后的 GMV", "owner": "bob"})
+    handler._serve("PATCH")
     assert handler.response.status == 200
     metric = handler.response.payload["metric"]
     assert metric["name"] == "改名后的 GMV"
     assert metric["owner"] == "bob"
 
-    detail = _get(f"{PREFIX}/metrics/{MANUAL_KEY}")
-    api_v2.handle_get(detail, detail.parsed)
+    detail = _get(f"{PREFIX}/{MANUAL_KEY}")
+    detail._serve("GET")
     assert detail.response.payload["metric"]["name"] == "改名后的 GMV"
 
-    empty = _post(f"{PREFIX}/metrics/{MANUAL_KEY}/update", {"name": "  "})
-    api_v2.handle_post(empty, empty.parsed)
-    assert empty.response.status == 400
+    empty = FakeHandler(f"{PREFIX}/{MANUAL_KEY}", {"name": "  "})
+    empty._serve("PATCH")
+    assert (empty.response.status, empty.response.payload["error"]) == (422, "DEFINITION_INVALID")
 
 
 def test_create_revision_carries_binding(api):
     _create_manual(api)
-    handler = _post(f"{PREFIX}/metrics/{MANUAL_KEY}/revisions", {
+    handler = _post(f"{PREFIX}/{MANUAL_KEY}/revisions", {
         "source_id": "biz_sales",
         "metric_type": "atomic",
         "expression": "SUM(orders.amount_cny) * 2",
@@ -521,8 +532,8 @@ def test_create_revision_carries_binding(api):
         "allowed_dimensions": ["orders.region"],
         "time_grains": ["day"],
     })
-    api_v2.handle_post(handler, handler.parsed)
-    assert handler.response.status == 200, handler.response.payload
+    handler._serve("POST")
+    assert handler.response.status == 201, handler.response.payload
     revision = handler.response.payload["revision"]
     assert revision["revision_no"] == 2
     assert revision["status"] == "candidate"
@@ -530,8 +541,8 @@ def test_create_revision_carries_binding(api):
     assert revision["binding"]["source_table"] == "orders"
     assert revision["binding"]["verify_status"] == "verified"
 
-    detail = _get(f"{PREFIX}/metrics/{MANUAL_KEY}")
-    api_v2.handle_get(detail, detail.parsed)
+    detail = _get(f"{PREFIX}/{MANUAL_KEY}")
+    detail._serve("GET")
     assert len(detail.response.payload["revisions"]) == 2
     # 身份未被修订流程改动
     assert detail.response.payload["metric"]["name"] == "手工 GMV"
@@ -539,20 +550,20 @@ def test_create_revision_carries_binding(api):
 
 def test_create_revision_ratio_requires_two_deps(api):
     _create_manual(api)
-    handler = _post(f"{PREFIX}/metrics/{MANUAL_KEY}/revisions", {
+    handler = _post(f"{PREFIX}/{MANUAL_KEY}/revisions", {
         "source_id": "biz_sales",
         "metric_type": "ratio",
         "dependencies": ["commerce.gmv"],
     })
-    api_v2.handle_post(handler, handler.parsed)
-    assert handler.response.status == 400
+    handler._serve("POST")
+    assert handler.response.status == 422
     assert "恰好声明 2 个" in handler.response.payload["detail"]
 
 
 def test_delete_unpublished_cascades(api):
     _post_import(api)  # Ossie 导入产生候选映射，验证级联清理
-    handler = _post(f"{PREFIX}/metrics/{GMV}/delete", {})
-    api_v2.handle_post(handler, handler.parsed)
+    handler = FakeHandler(f"{PREFIX}/{GMV}")
+    handler._serve("DELETE")
     assert handler.response.status == 200
     outcome = handler.response.payload
     assert outcome["deleted"] is True
@@ -560,60 +571,50 @@ def test_delete_unpublished_cascades(api):
     assert outcome["mappings"] >= 1
     assert outcome["projection"]["status"] == "not_required"
 
-    listing = _get(f"{PREFIX}/metrics")
-    api_v2.handle_get(listing, listing.parsed)
-    assert GMV not in {m["metric_key"] for m in listing.response.payload["metrics"]}
+    listing = _get(f"{PREFIX}")
+    listing._serve("GET")
+    assert GMV not in {m["metric_key"] for m in listing.response.payload["items"]}
     # 同批导入的其他指标不受影响
-    assert AOV in {m["metric_key"] for m in listing.response.payload["metrics"]}
+    assert AOV in {m["metric_key"] for m in listing.response.payload["items"]}
 
-    gone = _get(f"{PREFIX}/metrics/{GMV}")
-    api_v2.handle_get(gone, gone.parsed)
+    gone = _get(f"{PREFIX}/{GMV}")
+    gone._serve("GET")
     assert gone.response.status == 404
 
 
 def test_delete_published_requires_force(api):
     created = _create_manual(api)
     revision_id = created["revision"]["revision_id"]
-    pub = _post(f"{PREFIX}/releases/publish", {"revision_ids": [revision_id]})
-    api_v2.handle_post(pub, pub.parsed)
+    pub = _post(f"{PREFIX}/releases:publish", {"revision_ids": [revision_id]})
+    pub._serve("POST")
     assert pub.response.status == 200
 
-    blocked = _post(f"{PREFIX}/metrics/{MANUAL_KEY}/delete", {})
-    api_v2.handle_post(blocked, blocked.parsed)
-    assert blocked.response.status == 400
+    blocked = FakeHandler(f"{PREFIX}/{MANUAL_KEY}")
+    blocked._serve("DELETE")
+    assert blocked.response.status == 422
     assert "force" in blocked.response.payload["detail"]
 
-    still_there = _get(f"{PREFIX}/metrics")
-    api_v2.handle_get(still_there, still_there.parsed)
-    assert MANUAL_KEY in {m["metric_key"] for m in still_there.response.payload["metrics"]}
+    still_there = _get(f"{PREFIX}")
+    still_there._serve("GET")
+    assert MANUAL_KEY in {m["metric_key"] for m in still_there.response.payload["items"]}
 
-    forced = _post(f"{PREFIX}/metrics/{MANUAL_KEY}/delete", {"force": True})
-    api_v2.handle_post(forced, forced.parsed)
+    forced = FakeHandler(f"{PREFIX}/{MANUAL_KEY}")
+    forced._serve("DELETE", force="true")
     assert forced.response.status == 200
     assert forced.response.payload["deleted"] is True
     # 无 Neo4j 环境时重投影降级 failed，但删除本身成功（真相源=元数据库）
     assert forced.response.payload["projection"]["status"] in ("ok", "failed")
 
-    gone = _get(f"{PREFIX}/metrics/{MANUAL_KEY}")
-    api_v2.handle_get(gone, gone.parsed)
+    gone = _get(f"{PREFIX}/{MANUAL_KEY}")
+    gone._serve("GET")
     assert gone.response.status == 404
 
 
 # ==========================================================================
-# 未知路由 404 / 旧前缀不受影响
+# 没有登记的地址
 # ==========================================================================
-def test_unknown_v2_route_404(api):
-    handler = _get(f"{PREFIX}/nonexistent")
-    api_v2.handle_get(handler, handler.parsed)
-    assert handler.response.status == 404
-
-
-def test_v2_dispatch_leaves_legacy_routes(api):
-    """v2 分发命中后旧路由不执行——旧端点契约不受新代码影响。"""
-    from dataswarm.knowledge.engine.metrics import api as legacy_api
-
-    assert api_v2.is_v2(f"{PREFIX}/query") is True
-    assert api_v2.is_v2("/api/dataagent/metrics/query") is False
-    assert api_v2.is_v2("/api/dataagent/metrics") is False
-    # 旧 is_route 仍认整个前缀
-    assert legacy_api.is_route("/api/dataagent/metrics/v2/health") is True
+def test_unknown_route_404(api):
+    """没有登记的地址是 404 NOT_FOUND（和「资源不存在」的 METRIC_NOT_FOUND 不是一回事）。"""
+    handler = _get(f"{PREFIX}/no-such-collection/x")
+    handler._serve("GET")
+    assert (handler.response.status, handler.response.payload["error"]) == (404, "NOT_FOUND")

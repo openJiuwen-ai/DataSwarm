@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:engine-api": "node --test tests/engineApi.test.mjs",
+    "test:glossary-disambiguation": "node --test tests/glossaryDisambiguation.test.mjs"
   },
   "dependencies": {
     "react": "^18.2.0",

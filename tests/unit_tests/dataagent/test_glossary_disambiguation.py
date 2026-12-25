@@ -5,29 +5,34 @@
 
 - ``conflict_judge``：``decide_create`` 优先级表、strict 语义档异常内部消化
   （不向 API 抛、不 early return）、默认路径调用形式不变（P1-E）；
-- ``glossary/api.py`` POST /terms：mode 校验、auto 前置探测（embedding + LLM 配置）、
-  manual 零模型调用、409/503/400 映射、active-only 比对集合、审计 payload。
+- ``POST /v1/workspaces/{workspace_id}/glossary/terms``（``service/v1/domains/glossary.py``）：mode 校验、
+  auto 前置探测（embedding + LLM 配置）、manual 零模型调用、409/503/422 映射、active-only 比对集合、
+  审计 payload。
 
 环境沿用 ``fixtures/knowledge_fixture.prepare_metadata_db``（tmp SQLite + 真 DDL +
 打桩 workspace）；graph/vector 投影与模型边界全部打桩，单测不联网。
 """
 from __future__ import annotations
 
-import io
 import json
-from urllib.parse import urlparse
+import uuid
 
 import pytest
 
-from dataswarm.knowledge.engine.glossary import api as glossary_api
 from dataswarm.knowledge.engine.glossary import db as glossary_db
 from dataswarm.knowledge.engine.glossary import sync as glossary_sync
 from dataswarm.knowledge.engine.knowledge import conflict_judge, store
+from dataswarm.knowledge.service.v1.domains import glossary as glossary_v1
 from tests.unit_tests.dataagent.fixtures.knowledge_fixture import (
+    WORKSPACE,
     prepare_metadata_db,
     seed_candidate,
     seed_terms,
 )
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, memory_store
+
+#: 新建术语的 /v1 接口（工作空间编号来自夹具）
+TERMS = f"/v1/workspaces/{WORKSPACE}/glossary/terms"
 
 Decision = conflict_judge.Decision
 
@@ -40,35 +45,32 @@ Decision = conflict_judge.Decision
 @pytest.fixture()
 def api_env(monkeypatch, tmp_path):
     """tmp 元库 + 打桩 workspace；术语双投影打桩（不碰图/向量）。"""
+    from dataswarm.knowledge.engine.common import workspace_context
+
     prepare_metadata_db(monkeypatch, tmp_path)
+    # 路由按路径里的工作空间编号进入工作空间：解析和进入都换成夹具里的同一个上下文
+    context = workspace_context.current_workspace()
+    monkeypatch.setattr(workspace_context, "resolve", lambda workspace_id=None: context)
+    monkeypatch.setattr(workspace_context, "set_current", lambda workspace_id=None: None)
+    monkeypatch.setattr(workspace_context, "reset", lambda token: None)
     monkeypatch.setattr(
         glossary_sync,
         "publish_term",
         lambda term, deleted=False: {"graph": {"status": "skipped"}, "vector": {"status": "skipped"}},
     )
-    return tmp_path
-
-
-class Handler:
-    def __init__(self, body: dict):
-        raw = json.dumps(body).encode("utf-8")
-        self.rfile = io.BytesIO(raw)
-        self.headers = {"Content-Length": str(len(raw))}
-        self.response: tuple[int, dict] | None = None
-
-    @staticmethod
-    def _query_arg(parsed, key):  # noqa: ARG004 —— 路由签名兼容
-        return ""
-
-    def _write_json(self, status: int, body: dict) -> None:
-        self.response = (status, body)
+    with memory_store():  # 幂等记录放内存，不写数据目录
+        yield tmp_path
 
 
 def _post(body: dict) -> tuple[int, dict]:
-    handler = Handler(body)
-    glossary_api.handle_post(handler, urlparse("/api/dataagent/glossary/terms"))
-    assert handler.response is not None
-    return handler.response
+    """经 /v1 新建术语，返回状态码和响应（成功时 data 里是 term、sync、disambiguation）。"""
+    return call("POST", TERMS, body, {"Idempotency-Key": uuid.uuid4().hex})
+
+
+def _data(payload: dict) -> dict:
+    """成功响应的 data；是错误响应时在这里直接报出来。"""
+    assert "error" not in payload, payload
+    return payload["data"]
 
 
 def _model_available(monkeypatch, *, emb_available: bool = True, missing: str = ""):
@@ -224,7 +226,7 @@ def test_deterministic_only_fuzzy_with_different_definition_is_close(monkeypatch
 # ==========================================================================
 
 
-def test_manual_exact_hits_db_400_without_any_model_call(api_env, monkeypatch):
+def test_manual_exact_hit_is_rejected_without_any_model_call(api_env, monkeypatch):
     seed_terms([{"term_id": "term_gmv", "name": "GMV", "definition": "成交总额"}])
     monkeypatch.setattr(
         conflict_judge, "_call_llm",
@@ -237,25 +239,27 @@ def test_manual_exact_hits_db_400_without_any_model_call(api_env, monkeypatch):
         embedding, "emb_available",
         lambda: pytest.fail("manual 不得触达 embedding"),
     )
-    status, body = _post({"name": "GMV", "definition": "另一套口径", "disambiguation_mode": "manual"})
-    assert status == 400
-    assert body["error"] == "bad_request"
+    status, payload = _post({"name": "GMV", "definition": "另一套口径", "disambiguation_mode": "manual"})
+    assert status == 422, payload
+    assert payload["error"]["code"] == "VALIDATION_FAILED"
+    assert "GMV" in payload["error"]["message"]
 
 
 def test_manual_fuzzy_creates_with_warning(api_env):
     seed_terms([{"term_id": "term_amount", "name": "订单金额", "definition": "订单总金额"}])
-    status, body = _post({
+    status, payload = _post({
         "name": "订单 金额", "definition": "另一套口径", "disambiguation_mode": "manual",
     })
-    assert status == 200, body
-    assert body["disambiguation"]["mode"] == "manual"
-    assert body["disambiguation"]["decision"] == "created"
-    [warning] = body["disambiguation"]["warnings"]
+    assert status == 201, payload
+    created = _data(payload)
+    assert created["disambiguation"]["mode"] == "manual"
+    assert created["disambiguation"]["decision"] == "created"
+    [warning] = created["disambiguation"]["warnings"]
     assert warning["term_id"] == "term_amount"
     assert warning["relation"] == "close_match"
     assert warning["tier"] == "fuzzy"
     assert "action" not in warning          # suggestions/warnings 不含 allow/alert/block
-    assert body["term"]["name"] == "订单 金额"
+    assert created["term"]["name"] == "订单 金额"
 
 
 def test_missing_mode_behaves_like_legacy_manual(api_env, monkeypatch):
@@ -263,27 +267,32 @@ def test_missing_mode_behaves_like_legacy_manual(api_env, monkeypatch):
         conflict_judge, "_call_llm",
         lambda prompt: pytest.fail("不传 mode 应为 manual（零 LLM）"),
     )
-    status, body = _post({"name": "全新术语", "definition": "新定义"})
-    assert status == 200, body
-    assert body["term"]["term_id"].startswith("term_")
-    assert body["disambiguation"]["mode"] == "manual"
-    assert body["sync"] is not None
+    status, payload = _post({"name": "全新术语", "definition": "新定义"})
+    assert status == 201, payload
+    created = _data(payload)
+    assert created["term"]["term_id"].startswith("term_")
+    assert created["disambiguation"]["mode"] == "manual"
+    assert created["sync"] is not None
 
 
-def test_invalid_mode_returns_400_and_creates_nothing(api_env):
-    status, body = _post({"name": "任意术语", "definition": "任意定义", "disambiguation_mode": "llm"})
-    assert status == 400
-    assert body["error"] == "bad_request"
+def test_invalid_mode_returns_422_and_creates_nothing(api_env):
+    status, payload = _post({"name": "任意术语", "definition": "任意定义", "disambiguation_mode": "llm"})
+    assert status == 422, payload
+    assert payload["error"]["code"] == "VALIDATION_FAILED"
+    [issue] = payload["error"]["details"]["fields"]
+    assert (issue["name"], issue["reason"]) == ("body.disambiguation_mode", "enum")
     assert glossary_db.list_terms(keyword="任意术语") == []
 
 
-def test_client_term_id_is_ignored(api_env):
-    status, body = _post({
+def test_client_term_id_is_rejected(api_env):
+    """术语编号由服务端生成：请求体里的 term_id 是接口不接受的字段，不会再被静默忽略。"""
+    status, payload = _post({
         "name": "服务端生成 ID", "definition": "定义", "term_id": "term_client_supplied",
     })
-    assert status == 200, body
-    assert body["term"]["term_id"] != "term_client_supplied"
-    assert body["term"]["term_id"].startswith("term_")
+    assert status == 422, payload
+    assert payload["error"]["code"] == "VALIDATION_FAILED"
+    assert payload["error"]["details"]["fields"][0]["name"] == "body.term_id"
+    assert glossary_db.list_terms(keyword="服务端生成 ID") == []
 
 
 # ==========================================================================
@@ -296,12 +305,13 @@ def test_auto_empty_llm_response_returns_503_without_create(api_env, monkeypatch
     _model_available(monkeypatch)
     monkeypatch.setattr(conflict_judge, "_call_llm", lambda prompt: "")
 
-    status, body = _post({
+    status, payload = _post({
         "name": "订单 金额", "definition": "另一套口径", "disambiguation_mode": "auto",
     })
-    assert status == 503
-    assert body["error"] == "semantic_unavailable"
-    assert body["reason"] == "llm"
+    assert status == 503, payload
+    assert payload["error"]["code"] == "SEMANTIC_UNAVAILABLE"
+    assert payload["error"]["details"]["reason"] == "llm"
+    assert payload["error"]["retryable"] is True
     assert glossary_db.list_terms(keyword="订单 金额") == []
 
 
@@ -313,14 +323,15 @@ def test_auto_split_returns_409_with_suggestions(api_env, monkeypatch):
         lambda prompt: json.dumps({"relation": "independent", "confidence": 0.5}),
     )
 
-    status, body = _post({
+    status, payload = _post({
         "name": "订单 金额", "definition": "另一套口径", "disambiguation_mode": "auto",
     })
-    assert status == 409
-    assert body["error"] == "disambiguation_conflict"
-    assert body["mode"] == "auto"
-    assert body["decision"] == "blocked"
-    [suggestion] = body["suggestions"]
+    assert status == 409, payload
+    assert payload["error"]["code"] == "DISAMBIGUATION_CONFLICT"
+    details = payload["error"]["details"]
+    assert details["mode"] == "auto"
+    assert details["decision"] == "blocked"
+    [suggestion] = details["suggestions"]
     assert suggestion["term_id"] == "term_amount"
     assert suggestion["relation"] == "independent"
     assert "action" not in suggestion
@@ -341,11 +352,11 @@ def test_auto_conflict_suggestion_qualified_name_is_human_readable(api_env, monk
         lambda prompt: json.dumps({"relation": "independent", "confidence": 0.5}),
     )
 
-    status, body = _post({
+    status, payload = _post({
         "name": "订单 金额", "definition": "另一套口径", "disambiguation_mode": "auto",
     })
-    assert status == 409
-    [suggestion] = body["suggestions"]
+    assert status == 409, payload
+    [suggestion] = payload["error"]["details"]["suggestions"]
     assert suggestion["qualified_name"] == "orders.amount"
 
 
@@ -367,12 +378,13 @@ def test_auto_runtime_embedding_failure_with_conflict_returns_409(api_env, monke
         lambda prompt: json.dumps({"relation": "conflict", "confidence": 0.95}),
     )
 
-    status, body = _post({
+    status, payload = _post({
         "name": "订单 金额", "definition": "另一套口径", "disambiguation_mode": "auto",
     })
-    assert status == 409, body
-    assert body["decision"] == "blocked"
-    assert any(item["relation"] == "conflict" for item in body["suggestions"])
+    assert status == 409, payload
+    details = payload["error"]["details"]
+    assert details["decision"] == "blocked"
+    assert any(item["relation"] == "conflict" for item in details["suggestions"])
     assert glossary_db.list_terms(keyword="订单 金额") == []
 
 
@@ -386,9 +398,9 @@ def test_auto_runtime_embedding_failure_only_returns_503(api_env, monkeypatch):
         lambda texts, **kwargs: (_ for _ in ()).throw(RuntimeError("embed boom")),
     )
 
-    status, body = _post({"name": "销售额", "definition": "销售额合计", "disambiguation_mode": "auto"})
-    assert status == 503, body
-    assert body["reason"] == "embedding"
+    status, payload = _post({"name": "销售额", "definition": "销售额合计", "disambiguation_mode": "auto"})
+    assert status == 503, payload
+    assert payload["error"]["details"]["reason"] == "embedding"
     assert glossary_db.list_terms(keyword="销售额") == []
 
 
@@ -397,9 +409,9 @@ def test_auto_empty_comparison_text_returns_503(api_env, monkeypatch):
     seed_terms([{"term_id": "term_stock", "name": "库存数量", "definition": "库存件数"}])
     _model_available(monkeypatch)
 
-    status, body = _post({"name": " ", "definition": "", "disambiguation_mode": "auto"})
-    assert status == 503, body
-    assert body["error"] == "semantic_unavailable"
+    status, payload = _post({"name": " ", "definition": "", "disambiguation_mode": "auto"})
+    assert status == 503, payload
+    assert payload["error"]["code"] == "SEMANTIC_UNAVAILABLE"
     assert len(glossary_db.list_terms()) == 1  # 只有 seed 的既有术语，候选未入库
 
 
@@ -408,9 +420,9 @@ def test_auto_missing_llm_config_returns_503_reason_llm(api_env, monkeypatch, mi
     seed_terms([{"term_id": "term_stock", "name": "库存数量", "definition": "库存件数"}])
     _model_available(monkeypatch, missing=missing)
 
-    status, body = _post({"name": "销售额", "definition": "销售额合计", "disambiguation_mode": "auto"})
-    assert status == 503, body
-    assert body["reason"] == "llm"
+    status, payload = _post({"name": "销售额", "definition": "销售额合计", "disambiguation_mode": "auto"})
+    assert status == 503, payload
+    assert payload["error"]["details"]["reason"] == "llm"
     assert glossary_db.list_terms(keyword="销售额") == []
 
 
@@ -418,9 +430,9 @@ def test_auto_embedding_unavailable_returns_503_reason_embedding(api_env, monkey
     seed_terms([{"term_id": "term_stock", "name": "库存数量", "definition": "库存件数"}])
     _model_available(monkeypatch, emb_available=False)
 
-    status, body = _post({"name": "销售额", "definition": "销售额合计", "disambiguation_mode": "auto"})
+    status, payload = _post({"name": "销售额", "definition": "销售额合计", "disambiguation_mode": "auto"})
     assert status == 503
-    assert body["reason"] == "embedding"
+    assert payload["error"]["details"]["reason"] == "embedding"
 
 
 def test_auto_without_existing_terms_skips_model_probe(api_env, monkeypatch):
@@ -434,9 +446,9 @@ def test_auto_without_existing_terms_skips_model_probe(api_env, monkeypatch):
         conflict_judge, "_call_llm",
         lambda prompt: pytest.fail("others 为空时 auto 不得调用 LLM"),
     )
-    status, body = _post({"name": "首个术语", "definition": "定义", "disambiguation_mode": "auto"})
-    assert status == 200, body
-    assert body["disambiguation"] == {"mode": "auto", "decision": "created", "warnings": []}
+    status, payload = _post({"name": "首个术语", "definition": "定义", "disambiguation_mode": "auto"})
+    assert status == 201, payload
+    assert _data(payload)["disambiguation"] == {"mode": "auto", "decision": "created", "warnings": []}
 
 
 # ==========================================================================
@@ -460,10 +472,10 @@ def test_auto_compares_active_terms_only(api_env, monkeypatch):
         return []
 
     monkeypatch.setattr(conflict_judge, "judge_relation", fake_judge)
-    monkeypatch.setattr(glossary_api, "_semantic_preflight", lambda: "")
+    monkeypatch.setattr(glossary_v1, "_semantic_preflight", lambda: "")
 
-    status, body = _post({"name": "新术语", "definition": "新定义", "disambiguation_mode": "auto"})
-    assert status == 200, body
+    status, payload = _post({"name": "新术语", "definition": "新定义", "disambiguation_mode": "auto"})
+    assert status == 201, payload
     assert captured["names"] == ["有效术语"]
 
 
@@ -476,11 +488,11 @@ def test_audit_created_event_has_no_term_text(api_env, monkeypatch):
     monkeypatch.setattr(glossary_db, "new_term_id", lambda: "term_fixed_candidate")
     seed_terms([{"term_id": "term_amount", "name": "订单金额", "definition": "订单总金额"}])
 
-    status, body = _post({
+    status, payload = _post({
         "name": "订单 金额", "definition": "另一套口径", "disambiguation_mode": "manual",
     })
-    assert status == 200, body
-    assert body["term"]["term_id"] == "term_fixed_candidate"
+    assert status == 201, payload
+    assert _data(payload)["term"]["term_id"] == "term_fixed_candidate"
     [event] = store.events("term_fixed_candidate")
     assert event["action"] == "glossary_term_create"
     assert event["actor"] == "glossary-create"
@@ -503,10 +515,10 @@ def test_audit_blocked_event_marks_candidate_only(api_env, monkeypatch):
         lambda prompt: json.dumps({"relation": "independent", "confidence": 0.5}),
     )
 
-    status, _body = _post({
+    status, payload = _post({
         "name": "订单 金额", "definition": "另一套口径", "disambiguation_mode": "auto",
     })
-    assert status == 409
+    assert (status, payload["error"]["code"]) == (409, "DISAMBIGUATION_CONFLICT")
     [event] = store.events("term_fixed_candidate")
     assert event["action"] == "glossary_term_create_blocked"
     payload = json.loads(event["payload_json"])
@@ -524,6 +536,6 @@ def test_audit_failure_does_not_block_creation(api_env, monkeypatch):
         store, "record_event",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("event sink down")),
     )
-    status, body = _post({"name": "纯新术语", "definition": "定义"})
-    assert status == 200, body
-    assert body["term"]["name"] == "纯新术语"
+    status, payload = _post({"name": "纯新术语", "definition": "定义"})
+    assert status == 201, payload
+    assert _data(payload)["term"]["name"] == "纯新术语"

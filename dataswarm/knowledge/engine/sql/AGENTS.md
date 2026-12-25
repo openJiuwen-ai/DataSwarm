@@ -6,21 +6,24 @@
 
 | 文件 | 职责 |
 |---|---|
-| `controller.py` | 路由分发：`POST /api/dataagent/sql/run`（查询）和 `POST /api/dataagent/sql/explain`（预检）。没有 GET 接口 |
+| 接口 | HTTP 路由在 `../../service/v1/domains/data_sources.py`：`POST /v1/workspaces/{workspace_id}/data-sources/{source_id}/sql:execute`（查询）和 `.../sql:preview`（预检），以及查元数据库的 `POST /v1/workspaces/{workspace_id}/metadata-sql:execute`、`metadata-sql:preview`。没有 GET 接口 |
 | `service.py` | `run_sql`（只读查询）和 `explain_sql`（预检）的实现 |
 
 ## 调用链
 
 ```
-POST /api/dataagent/sql/run
+POST /v1/workspaces/{workspace_id}/data-sources/{source_id}/sql:execute
   → service.run_sql
       → 查业务库：datasource.access.read（需要 source_id）
       → 查元数据库：db_connector.query（当前工作空间自己的元数据库）
 
-POST /api/dataagent/sql/explain
+POST /v1/workspaces/{workspace_id}/data-sources/{source_id}/sql:preview
   → service.explain_sql
       → 业务库：datasource.access.read（operation 为 preflight）
       → 元数据库：db_connector.dry_run
+
+POST /v1/workspaces/{workspace_id}/metadata-sql:execute|preview
+  → service.run_sql / explain_sql（role 为 metadata，查当前工作空间自己的元数据库）
 ```
 
 ## 本地铁律
@@ -33,11 +36,11 @@ POST /api/dataagent/sql/explain
 这一节描述代码目前怎么做，不是产品层面的约束。扩展功能时可以调整；调整之后更新这一节和对应的设计规约。
 
 - 请求里的 `role` 为 `metadata` 时，查询的是当前工作空间的元数据库，不是业务库。
-- 查询出错时返回 `ok: false` 和错误信息，由页面显示原因，不抛出异常。例外是分析任务的额度拒绝（`SQLAdmissionError`），它原样抛出，交给分析流程处理。
+- `service` 查询出错时返回 `ok: false` 和错误信息，不抛出异常；`/v1` 接口层把它翻译成错误 envelope（通常是 422 `QUERY_FAILED`，连不上数据源为 503 `SOURCE_UNAVAILABLE`，元数据库不可用为 503 `METADATA_UNAVAILABLE`）。例外是分析任务的额度拒绝（`SQLAdmissionError`），它原样抛出，交给分析流程处理。
 
 ## 改哪里，验证哪里
 
-- `tests/unit/channel/test_sql_controller_http.py`、`test_sql_layer.py`、`test_sql_envelope.py`：接口、返回结构和出错时的返回。
+- `tests/unit_tests/knowledge_engine/v1/test_edke_v1_data_sources.py`、`tests/unit/channel/test_sql_layer.py`、`test_sql_envelope.py`：接口、返回结构和出错时的返回。
 - `tests/unit_tests/knowledge_engine/test_guard_removed.py`：确认这里只有 `run_sql` 和 `explain_sql`，没有写数据的接口。
 
 ## 文档同步

@@ -6,14 +6,14 @@ BI 看板的后端：维度、看板和看板上的卡片。卡片里保存一�
 
 | 文件 | 职责 |
 |---|---|
-| `api.py` | `/api/dataagent/dashboard/*` 的路由分发：维度、看板、卡片、渲染，以及从报告导入看板 |
+| 接口 | HTTP 路由在 `../../service/v1/domains/dashboards.py`：维度、看板、卡片、渲染（`dashboards/{dashboard_id}:render`、`.../cards/{card_id}:render`），以及从报告导入看板（`dashboards:import-from-report`） |
 | `db.py` | 元数据的读写和卡片的渲染。三张表：`dw_bi_dimensions`、`dw_bi_dashboards`、`dw_bi_dashboard_cards` |
 | `bootstrap.py` | 建表的入口，目前没有代码调用它。表由引擎启动时统一创建（见 `../../service/bootstrap.py`） |
 
 ## 调用链
 
 ```
-渲染卡片  POST /api/dataagent/dashboard/cards/{id}/render
+渲染卡片  POST /v1/workspaces/{workspace_id}/dashboards/{dashboard_id}/cards/{card_id}:render
   → db.render_card
       → 按 source_id 找到当前工作空间里登记的数据源
       → 以只读方式在数据源上执行卡片里的 SQL
@@ -34,7 +34,7 @@ BI 看板的后端：维度、看板和看板上的卡片。卡片里保存一�
 
 ## 改哪里，验证哪里
 
-- `tests/unit/channel/test_dashboard_time_filter.py`、`test_dashboard_import_data_loading.py`：时间范围，从报告导入看板。
+- `tests/unit_tests/knowledge_engine/v1/test_edke_v1_dashboards.py`、`tests/unit/channel/test_dashboard_time_filter.py`、`test_dashboard_import_data_loading.py`：接口、时间范围，从报告导入看板。
 - `tests/unit_tests/dataagent/test_dashboard_source_invalidation.py`：数据源失效之后的处理。
 
 ## 文档同步

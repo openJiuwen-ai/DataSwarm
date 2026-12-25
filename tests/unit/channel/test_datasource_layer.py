@@ -4,15 +4,17 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import os
+from pathlib import Path
 
 import pytest
 
-from dataswarm.knowledge.engine.datasource import controller as ctrl
-from dataswarm.knowledge.engine.datasource import service as svc
+from dataswarm.knowledge.engine.common import workspace_context
+from dataswarm.knowledge.engine.datasource import access
 from dataswarm.knowledge.engine.datasource import registry as _registry
-from tests.unit.channel._dataagent_test_helpers import make_handler
+from dataswarm.knowledge.engine.datasource import service as svc
+from dataswarm.knowledge.service.v1.domains import data_sources
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of, memory_store
 
 
 # --------------------------------------------------------------------------
@@ -326,15 +328,17 @@ def test_list_databases_lists_databases_of_a_registered_source(monkeypatch):
 
 
 # --------------------------------------------------------------------------
-# controller 层
+# 接口层（/v1 路由）
 # --------------------------------------------------------------------------
+SOURCES = "/v1/workspaces/ws1/data-sources"
+
+
 class _SvcSpy:
     def __init__(self):
         self.calls = []
         self.probe_result = {"ok": True}
         self.infer_result = {"ok": True}
         self.list_result = {"ok": True, "datasources": []}
-        self.databases_result = {"ok": True, "databases": ["db1"]}
         self.types_result = {"ok": True, "types": []}
 
     def probe_datasource(self, db_ref, workspace_id=None, source_id=None):
@@ -349,10 +353,6 @@ class _SvcSpy:
         self.calls.append(("list", workspace_id))
         return self.list_result
 
-    def list_databases(self, source_id, db_ref="", workspace_id=None):
-        self.calls.append(("databases", source_id, db_ref, workspace_id))
-        return self.databases_result
-
     def list_source_types(self):
         self.calls.append(("types",))
         return self.types_result
@@ -361,49 +361,57 @@ class _SvcSpy:
 @pytest.fixture
 def patch_svc(monkeypatch):
     spy = _SvcSpy()
-    monkeypatch.setattr(ctrl, "svc", spy)
+    monkeypatch.setattr(data_sources, "svc", spy)
     return spy
 
 
-def test_ctrl_get_probe(patch_svc):
-    h, resp = make_handler("/api/dataagent/datasource/probe?db_ref=doris://h/d&workspace_id=ws1&source_id=prod")
-    ctrl.handle_get(h, h.parsed)
-    assert patch_svc.calls == [("probe", "doris://h/d", "ws1", "prod")]
-    assert resp.status == 200
+@pytest.fixture
+def any_workspace(monkeypatch):
+    """/v1 路由分发前会解析路径里的工作空间：认可任何编号，并原样回显。"""
+    monkeypatch.setattr(workspace_context, "resolve", lambda workspace_id=None: workspace_context.WorkspaceContext(
+        workspace_id, workspace_id, "", "sqlite:///unused.db"))
 
 
-def test_ctrl_get_list(patch_svc):
-    h, resp = make_handler("/api/dataagent/datasource/list?workspace_id=bank")
-    ctrl.handle_get(h, h.parsed)
+@pytest.fixture
+def patch_source(monkeypatch):
+    """数据源 ``prod`` 是已登记的数据源（连通性测试只认已登记的编号），其他都算作未登记。"""
+    from dataswarm.knowledge.engine.access.connectors.errors import SourceNotFoundError
+
+    def resolve(source_id="", db_ref="", workspace_id=None):
+        if source_id != "prod":
+            raise SourceNotFoundError("source not found")
+        return access.ResolvedSource("ws1", {"source_id": source_id, "db_ref": "doris://h/d"})
+
+    monkeypatch.setattr(access, "resolve_source", resolve)
+
+
+def test_ctrl_get_probe(patch_svc, patch_source, ui_workspace):
+    status, _payload = call("GET", f"{SOURCES}/prod:probe")
+    # 连接串不再是选源通道：只认路径里已登记的数据源编号
+    assert patch_svc.calls == [("probe", "", "ws1", "prod")]
+    assert status == 200
+
+
+def test_ctrl_get_list(patch_svc, any_workspace):
+    status, payload = call("GET", "/v1/workspaces/bank/data-sources")
     assert patch_svc.calls == [("list", "bank")]
-    assert resp.status == 200
+    assert status == 200 and data_of(payload)["items"] == []
 
 
 def test_ctrl_get_types(patch_svc):
-    h, resp = make_handler("/api/dataagent/datasource/types")
-    ctrl.handle_get(h, h.parsed)
+    status, payload = call("GET", "/v1/data-source-types")
     assert patch_svc.calls == [("types",)]
-    assert resp.status == 200
+    assert status == 200 and data_of(payload) == {"types": []}
 
 
-def test_ctrl_get_databases(patch_svc):
-    h, resp = make_handler(
-        "/api/dataagent/datasource/databases?source_id=prod&db_ref=doris://h/d&workspace_id=ws1")
-    ctrl.handle_get(h, h.parsed)
-    assert patch_svc.calls == [("databases", "prod", "doris://h/d", "ws1")]
-    assert resp.status == 200
-
-
-def test_ctrl_post_infer(patch_svc):
-    h, resp = make_handler("/api/dataagent/datasource/infer", {"path": "/data/x.csv", "sample_rows": 50})
-    ctrl.handle_post(h, h.parsed)
+def test_ctrl_post_infer(patch_svc, ui_workspace):
+    status, _payload = call("POST", f"{SOURCES}:infer-schema", {"path": "/data/x.csv", "sample_rows": 50})
     assert patch_svc.calls == [("infer", "/data/x.csv", 50)]
-    assert resp.status == 200
+    assert status == 200
 
 
-def test_ctrl_post_infer_default_sample_rows(patch_svc):
-    h, resp = make_handler("/api/dataagent/datasource/infer", {"path": "/x.csv"})
-    ctrl.handle_post(h, h.parsed)
+def test_ctrl_post_infer_default_sample_rows(patch_svc, ui_workspace):
+    call("POST", f"{SOURCES}:infer-schema", {"path": "/x.csv"})
     assert patch_svc.calls[0][2] == 100
 
 
@@ -559,14 +567,13 @@ def test_create_source_unknown_type(patch_store):
         {"source_id": "redis-set", "type": "redis", "host": "localhost", "datasets": "set:users"},
     ],
 )
-def test_ctrl_create_validation_failure_is_400_without_insert(patch_store, monkeypatch, params):
+def test_ctrl_create_validation_failure_is_422_without_insert(patch_store, ui_workspace, monkeypatch, params):
     # Type availability is independent of installed optional drivers in this test.
     monkeypatch.setattr(svc, "_unavailable_error", lambda adapter: None)
-    h, resp = make_handler("/api/dataagent/datasource/create", params)
-    ctrl.handle_post(h, h.parsed)
-    assert resp.status == 400
-    assert resp.payload["ok"] is False
-    assert resp.payload["error"]
+    with memory_store():
+        status, payload = call("POST", SOURCES, params, {"Idempotency-Key": "create-invalid"})
+    assert status == 422
+    assert payload["error"]["code"] == "VALIDATION_FAILED" and payload["error"]["message"]
     assert patch_store.rows == {}
 
 
@@ -576,37 +583,44 @@ def test_ctrl_create_validation_failure_is_400_without_insert(patch_store, monke
         ("WORKSPACE_ALREADY_BOUND", 409),
         ("SOURCE_ALREADY_BOUND", 409),
         ("SOURCE_TYPE_UNAVAILABLE", 400),
-        ("CONNECTION_FAILED", 400),
+        ("CONNECTION_FAILED", 422),
     ],
 )
-def test_ctrl_create_preserves_failure_payload(monkeypatch, code, status):
+def test_ctrl_create_preserves_failure_payload(monkeypatch, ui_workspace, code, status):
     result = {"ok": False, "error_code": code, "error": "Cannot create source", "detail": {"workspace_id": "ws"}}
     monkeypatch.setattr(svc, "create_source", lambda params: result)
-    h, resp = make_handler("/api/dataagent/datasource/create", {"source_id": "test"})
-    ctrl.handle_post(h, h.parsed)
-    assert resp.status == status
-    assert resp.payload == result
+    with memory_store():
+        got, payload = call("POST", SOURCES, {"source_id": "test", "type": "csv", "path": "/x.csv"},
+                            {"Idempotency-Key": f"create-{code}"})
+    assert got == status
+    # 登记过的错误码原样成为稳定错误码；没登记过的（CONNECTION_FAILED）按校验失败回答，原码留在 details 里
+    error = payload["error"]
+    assert error["code"] == ("VALIDATION_FAILED" if code == "CONNECTION_FAILED" else code)
+    assert error["message"] == "Cannot create source"
+    assert error["details"]["detail"] == {"workspace_id": "ws"}
 
 
 def test_ctrl_create_success_then_duplicate(patch_store, ui_workspace):
     params = {"source_id": "csv-http", "type": "csv", "path": "/x.csv"}
-    for expected in (200, 400):
-        h, resp = make_handler("/api/dataagent/datasource/create", params)
-        ctrl.handle_post(h, h.parsed)
-        assert resp.status == expected
-        assert resp.payload["ok"] is (expected == 200)
+    with memory_store():
+        first = call("POST", SOURCES, params, {"Idempotency-Key": "create-first"})
+        again = call("POST", SOURCES, params, {"Idempotency-Key": "create-again"})
+    assert first[0] == 201 and data_of(first[1])["source_id"] == "csv-http"
+    # 同一个编号再登记一次是冲突，不会静默替换（旧接口是 400 + ok:false）
+    assert again[0] == 409 and again[1]["error"]["code"] == "RESOURCE_ID_CONFLICT"
     assert len(patch_store.rows) == 1
 
 
-def test_ctrl_create_internal_failure_is_500(monkeypatch):
+def test_ctrl_create_internal_failure_is_500(monkeypatch, ui_workspace):
     def fail(params):
         raise RuntimeError("metadata storage unavailable")
 
     monkeypatch.setattr(svc, "create_source", fail)
-    h, resp = make_handler("/api/dataagent/datasource/create", {"source_id": "test"})
-    ctrl.handle_post(h, h.parsed)
-    assert resp.status == 500
-    assert resp.payload["error"] == "internal_error"
+    with memory_store():
+        status, payload = call("POST", SOURCES, {"source_id": "test", "type": "csv", "path": "/x.csv"},
+                               {"Idempotency-Key": "create-crash"})
+    assert status == 500
+    assert payload["error"]["code"] == "INTERNAL_ERROR"
 
 
 def test_update_source_keeps_password(patch_store, ui_workspace):

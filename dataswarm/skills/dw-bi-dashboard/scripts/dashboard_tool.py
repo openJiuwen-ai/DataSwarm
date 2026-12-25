@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +23,7 @@ _DW_COMMON_DIR = Path(__file__).resolve().parents[2] / "_dw_common" / "scripts"
 if str(_DW_COMMON_DIR) not in sys.path:
     sys.path.insert(0, str(_DW_COMMON_DIR))
 import dw_cli  # noqa: E402
+from dw_client import _err_msg
 
 
 def _dwcli(*args: str) -> dict:
@@ -67,15 +67,6 @@ def _request(method: str, path: str, body: dict | None = None) -> dict:
     raise ValueError(f"dashboard_tool 不支持的请求: {method} {path}")
 
 
-# 仅用于拼接展示链接；端口与 dwcli 默认 base 对齐（DWAGENT_BASE 可覆盖，其次 WEB_API_PORT）。
-# 兜底取 release 单实例 16173（app_web 静态 + /api 一体）；dev 源码形态由注入的 WEB_API_PORT 覆盖
-_env_api_port = next(
-    (str(raw) for raw in (os.environ.get("WEB_API_PORT"), os.environ.get("JIUWENSWARM_WEB_API_PORT"))
-     if str(raw or "").isdigit()),
-    "16173")
-API_BASE = (os.environ.get("DWAGENT_BASE") or f"http://127.0.0.1:{_env_api_port}") + "/api/dataagent/dashboard"
-
-
 def cmd_import_report(args) -> None:
     """从 dw-report 产出导入看板。"""
     spec_path = str(Path(args.spec_path).expanduser().resolve())
@@ -89,7 +80,7 @@ def cmd_import_report(args) -> None:
 
     result = _request("POST", "/import-from-report", body)
     if "error" in result:
-        print(f"导入失败: {result['error']}", file=sys.stderr)
+        print(f"导入失败: {_err_msg(result)}", file=sys.stderr)
         sys.exit(1)
     else:
         print(f"导入成功! 看板ID: {result.get('dashboard_id')}")
@@ -112,7 +103,7 @@ def cmd_create_dashboard(args) -> None:
         body["description"] = args.description
     result = _request("POST", "/dashboards", body)
     if "error" in result:
-        print(f"创建失败: {result['error']}", file=sys.stderr)
+        print(f"创建失败: {_err_msg(result)}", file=sys.stderr)
         sys.exit(1)
     else:
         print(f"创建成功! 看板ID: {result.get('dashboard_id')}")
@@ -121,7 +112,7 @@ def cmd_create_dashboard(args) -> None:
 def cmd_list_dashboards(args) -> None:
     """列出看板。"""
     result = _request("GET", "/dashboards")
-    dashboards = result.get("dashboards", [])
+    dashboards = result.get("items", [])
     if not dashboards:
         print("暂无看板")
         return

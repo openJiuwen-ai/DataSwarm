@@ -5,7 +5,7 @@
 ## 快速开始
 
 ```bash
-./scripts/dev/run_tests.sh              # 全量（等价 pytest tests/unit_tests/）
+./scripts/dev/run_tests.sh              # 全量（pytest 单元 + 宿主前端 mjs 必跑阶段）
 ./scripts/dev/run_tests.sh -c           # 带覆盖率
 ./scripts/dev/run_tests.sh -u           # 仅单元测试
 ./scripts/dev/run_tests.sh -h           # 全部选项
@@ -45,6 +45,9 @@ npm run build                           # 改前端后的类型检查与构建�
 
 约定：纯逻辑模块（parser / state / batcher）用 `node --test` 单测，
 脚本名 `test:<module>`，位置 `frontend/tests/*.test.mjs`。
+宿主前端的跨进程协议用例（iframe 工作空间、设置页等）放在
+`tests/unit_tests/dataagent/*.test.mjs`，由 `run_tests.sh` 在 pytest 之后同级必跑
+（pytest 不收集 .mjs，单独跑 pytest 会漏掉「调用方组错地址」类缺陷）。
 
 ## 关键专项测试
 

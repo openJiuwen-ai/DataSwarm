@@ -113,6 +113,22 @@ echo ""
 eval $PYTEST_CMD
 EXIT_CODE=$?
 
+# 宿主侧 node --test（与 pytest 同级必跑）：验证基座前端 store/设置页对 /v1 的调用。
+# pytest 不收集 .mjs，漏跑会放走「调用方组错地址」类缺陷（如 dataEngineUrl 前缀缺失）。
+if [[ "$TEST_PATH" != "tests/integration/" ]] && command -v node &> /dev/null \
+    && [[ -d "jiuwenswarm/channels/web/frontend" ]]; then
+    echo ""
+    echo -e "${GREEN}Running host frontend tests (node --test)...${NC}"
+    echo ""
+    node --test tests/unit_tests/dataagent/iframe_workspace.test.mjs \
+                   tests/unit_tests/dataagent/workspace_sessions.test.mjs \
+                   tests/unit_tests/dataagent/settings_pages.test.mjs
+    JS_EXIT=$?
+    if [[ $JS_EXIT -ne 0 && $EXIT_CODE -eq 0 ]]; then
+        EXIT_CODE=$JS_EXIT
+    fi
+fi
+
 echo ""
 if [ $EXIT_CODE -eq 0 ]; then
     echo -e "${GREEN}========================================${NC}"

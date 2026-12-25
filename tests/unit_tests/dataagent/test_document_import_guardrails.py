@@ -6,11 +6,18 @@ import base64
 import io
 import zipfile
 import zlib
+from typing import ClassVar
 
 import pytest
 
-from dataswarm.knowledge.engine.knowledge import document_limits as limits, documents, extraction_admission as admission, extraction_jobs as jobs, store
+from dataswarm.knowledge.engine.common import workspace_context
+from dataswarm.knowledge.engine.knowledge import document_limits as limits
+from dataswarm.knowledge.engine.knowledge import documents, store
+from dataswarm.knowledge.engine.knowledge import extraction_admission as admission
+from dataswarm.knowledge.engine.knowledge import extraction_jobs as jobs
 from dataswarm.knowledge.engine.knowledge.document_cleaning import DocumentQualityError
+from dataswarm.knowledge.service.v1.domains import knowledge  # noqa: F401  登记 /v1 知识接口
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, memory_store
 
 
 def document(count, version="dv-test"):
@@ -146,9 +153,10 @@ def test_raw_file_limit_precedes_upload_write(monkeypatch, tmp_path):
 
 
 def test_pdf_flate_is_bounded_before_decoded_allocation(monkeypatch):
-    from dataswarm.knowledge.engine.knowledge import pdf_bounded_parser as bounded
-    from pdfminer.pdftypes import PDFStream, LIT
     import pdfplumber
+    from pdfminer.pdftypes import LIT, PDFStream
+
+    from dataswarm.knowledge.engine.knowledge import pdf_bounded_parser as bounded
     stream = PDFStream({"Filter": LIT("FlateDecode")}, zlib.compress(b"x" * 10001))
 
     class Xref:
@@ -157,7 +165,7 @@ def test_pdf_flate_is_bounded_before_decoded_allocation(monkeypatch):
 
     class Pdf:
         doc = None
-        xrefs = [Xref()]
+        xrefs: ClassVar[list[Xref]] = [Xref()]
         def __init__(self):
             self.doc = self
         def getobj(self, _id):
@@ -190,35 +198,41 @@ def test_raw_text_size_boundary(monkeypatch):
         limits.check_texts(["123456789"])
 
 
-def test_document_api_requires_explicit_workspace():
-    from types import SimpleNamespace
-    from urllib.parse import urlparse
-    from dataswarm.knowledge.service.dispatch import _with_workspace
-    replies = []
-    handler = SimpleNamespace(headers={}, _write_json=lambda status, body: replies.append((status, body)))
-    _with_workspace(handler, urlparse("/api/dataagent/knowledge/documents/extract"),
-                    lambda *_args: pytest.fail("missing workspace dispatched"))
-    assert replies[0][0] == 400
+def test_document_api_never_falls_back_to_another_workspace(monkeypatch):
+    """工作空间只能来自地址：地址里的工作空间不存在时，请求到不了抽取代码，也不会沿用别的请求留下的空间。"""
+    monkeypatch.setattr(jobs, "_set_status", lambda *_a, **_k: pytest.fail("extracted for an unknown workspace"))
+
+    def resolve(workspace_id=None):
+        raise workspace_context.WorkspaceNotFound(f"unknown workspace_id {workspace_id!r} (available: ws-a)")
+
+    monkeypatch.setattr(workspace_context, "resolve", resolve)
+    with memory_store():
+        status, payload = call("POST", "/v1/workspaces/ws-missing/knowledge/documents:extract",
+                               {"version_ids": ["dv-test"]}, {"Idempotency-Key": "unknown-workspace"})
+    assert (status, payload["error"]["code"]) == (404, "WORKSPACE_NOT_FOUND")
 
 
 def test_http_cost_gate_returns_confirmation_without_work(monkeypatch):
-    import json
+    """估算超过阈值：接口返回 409（错误码是 decision 的大写形式）和估算指纹，任务没有入队、状态没有改写。"""
     from types import SimpleNamespace
-    from urllib.parse import urlparse
-    from dataswarm.knowledge.engine.knowledge import api
-    data = json.dumps({"version_ids": ["dv-test"]}).encode()
-    replies = []
-    handler = SimpleNamespace(headers={"Content-Length": str(len(data))}, rfile=io.BytesIO(data),
-                              _write_json=lambda status, body: replies.append((status, body)))
+
     monkeypatch.setattr(documents, "get_document", lambda _id: document(201))
     # Resolve only the workspace, keeping DB/model boundaries forbidden.
     monkeypatch.setattr(jobs.workspace_context, "current_workspace", lambda: SimpleNamespace(workspace_id="ws-a"))
+    monkeypatch.setattr(workspace_context, "resolve", lambda _workspace_id=None: SimpleNamespace(workspace_id="ws-a"))
+    monkeypatch.setattr(workspace_context, "set_current", lambda _workspace_id=None: None)
+    monkeypatch.setattr(workspace_context, "reset", lambda _token: None)
     monkeypatch.setattr(jobs, "_PENDING", set())
     monkeypatch.setattr(jobs, "_set_status", lambda *_a, **_k: pytest.fail("queued before confirmation"))
-    api.handle_post(handler, urlparse("/api/dataagent/knowledge/documents/extract"))
-    assert replies[0][0] == 409
-    assert replies[0][1]["estimated_batches"] == 201
-    assert replies[0][1]["estimate_fingerprint"]
+
+    with memory_store():
+        status, payload = call("POST", "/v1/workspaces/ws-a/knowledge/documents:extract",
+                               {"version_ids": ["dv-test"]}, {"Idempotency-Key": "extract-cost-gate"})
+
+    assert status == 409
+    assert payload["error"]["code"] == "CONFIRMATION_REQUIRED"
+    assert payload["error"]["details"]["estimated_batches"] == 201
+    assert payload["error"]["details"]["estimate_fingerprint"]
 
 
 def test_confirmed_combined_submission_passes_exact_grants_to_worker(monkeypatch):
@@ -257,17 +271,27 @@ def test_document_from_other_workspace_is_unavailable(monkeypatch, tmp_path):
     assert result["skipped"] == [{"version_id": version, "reason": "not_found"}]
 
 
-def test_http_body_rejects_oversize_before_reading():
+def test_http_body_over_the_upload_limit_is_413(monkeypatch):
+    """上传接口沿用 42 MiB 的请求体上限：超过时 413，并说明上限是多少。
+
+    /v1 里请求体由传输层读入之后才按接口上限检查，所以「读取之前拒绝」只对超过 /v1 总上限的
+    请求成立（见 ``test_edke_v1_http.py``）；这里锁定的是上传接口自己的上限。
+    """
     from types import SimpleNamespace
-    from urllib.parse import urlparse
-    from dataswarm.knowledge.engine.knowledge import api
-    class Unreadable:
-        def read(self, _size):
-            pytest.fail("oversize request was read")
-    replies = []
-    handler = SimpleNamespace(headers={"Content-Length": str(42 * 1024 * 1024 + 1)}, rfile=Unreadable(),
-                              _write_json=lambda status, body: replies.append((status, body)))
-    assert api._body(handler) is None
-    api.handle_post(handler, urlparse("/api/dataagent/knowledge/documents/upload"))
-    assert replies[0][0] == 413
-    assert "44040193" in replies[0][1]["detail"]
+
+    from dataswarm.knowledge.service.v1 import router
+    from dataswarm.knowledge.service.v1.request import V1Request
+
+    monkeypatch.setattr(workspace_context, "resolve", lambda _workspace_id=None: SimpleNamespace(workspace_id="ws-a"))
+    monkeypatch.setattr(workspace_context, "set_current", lambda _workspace_id=None: None)
+    monkeypatch.setattr(workspace_context, "reset", lambda _token: None)
+
+    response = router.dispatch(V1Request(
+        method="POST", path="/v1/workspaces/ws-a/knowledge/documents:upload",
+        raw_body=b" " * (42 * 1024 * 1024 + 1),
+        headers={"content-type": "application/json", "idempotency-key": "upload-oversize"},
+    ))
+
+    assert response.status == 413
+    assert response.body["error"]["code"] == "PAYLOAD_TOO_LARGE"
+    assert response.body["error"]["details"] == {"limit_bytes": 42 * 1024 * 1024}

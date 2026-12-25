@@ -72,3 +72,7 @@ dataswarm/knowledge/service/frontend_pages.py
 - `tests/unit_tests/dataagent/test_analysis_worker_extension.py`：内置插件首次部署集合包含 `dataswarm.iframe.pages`。
 - `dataswarm/frontend`：`tsc --noEmit` 与 `vite build` 通过；构建产物 dist 注入 wheel（`build_dataswarm_dist.py` 双前端构建）。
 - 旧 `iframe-integration/` 与基座 patch 中旧数据页前端源码已清理（当前 patch 不含 6 页源码，保留宿主工作空间接入）。
+
+## 后续
+
+- 2026-12-24：业务接口统一迁到正式 `/v1` 接口后，页面调用的地址从 `/api/dataagent/*` 改为 `/v1/*`，页面托管不遮蔽的前缀同步改为 `/v1/*`（见 [F_17](../features/F_18_edke-v1-api-migration.md)、[S_17](../specs/S_17_edke-v1-api.md)）。本文其余历史描述保持原样。

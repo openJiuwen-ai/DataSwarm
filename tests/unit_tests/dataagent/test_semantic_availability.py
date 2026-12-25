@@ -425,7 +425,7 @@ def test_new_revision_inherits_failed_binding_but_cannot_publish(metadata):
 
 def test_release_summary_preserves_manifest_and_unaffected_members(metadata):
     from dataswarm.knowledge.engine.metrics.model import Release
-    from dataswarm.knowledge.engine.metrics.api_v2 import _release_summary
+    from dataswarm.knowledge.service.v1.domains.metrics import _release_summary
     left, affected = metric('left')
     right, unaffected = metric('right', source='B')
     manifest = {'revision_ids': [affected.revision_id, unaffected.revision_id], 'audit': 'original'}

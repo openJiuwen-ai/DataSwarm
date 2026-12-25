@@ -10,51 +10,22 @@ term → metric 链 → 短路判定 eligible。
 
 from __future__ import annotations
 
-import json
-from urllib.parse import parse_qs, urlparse
-
 import pytest
 
 from dataswarm.knowledge.engine.glossary import db as glossary_db
-from dataswarm.knowledge.engine.metrics import api_v2, graph_projection, store, versioning
+from dataswarm.knowledge.engine.metrics import graph_projection, store, versioning
 from dataswarm.knowledge.engine.metrics.errors import DefinitionError, MetricNotFound
 from dataswarm.knowledge.engine.metrics.model import MAP_CANDIDATE, MAP_CONFIRMED
 from tests.unit_tests.web.conftest import WORKSPACE
+from tests.unit_tests.web.test_metrics_v2_api import FakeHandler
 
-PREFIX = "/api/dataagent/metrics/v2"
+PREFIX = f"/v1/workspaces/{WORKSPACE}/metrics"
 GMV = "commerce.gmv"
 
 
 # ==========================================================================
 # 夹具
 # ==========================================================================
-
-
-class _FakeRfile:
-    def __init__(self, data: bytes):
-        self._data = data
-
-    def read(self, _length):
-        return self._data
-
-
-class FakeHandler:
-    """最小 handler 面（照 test_metrics_v2_api.py 的模式）。"""
-
-    def __init__(self, path: str, body: dict | None = None):
-        self.parsed = urlparse(path)
-        self.path = self.parsed.path
-        self.headers = {"Content-Length": str(len(json.dumps(body))) if body else "0"}
-        self.rfile = _FakeRfile(json.dumps(body).encode() if body else b"")
-        self.status = None
-        self.payload = None
-
-    def _write_json(self, status, payload):
-        self.status = status
-        self.payload = payload
-
-    def _query_arg(self, parsed, name):
-        return {k: v[0] for k, v in parse_qs(parsed.query).items()}.get(name)
 
 
 @pytest.fixture()
@@ -300,32 +271,33 @@ def test_carry_over_is_idempotent(bound):
 
 def test_api_bind_unbind_and_list(bound):
     term_id = _term_id(bound)
-    handler = FakeHandler(f"{PREFIX}/metrics/{GMV}/terms", {"term_id": term_id, "bound_by": "alice"})
-    api_v2.handle_post(handler, handler.parsed)
-    assert handler.status == 200
-    assert handler.payload["mapping"]["status"] == MAP_CONFIRMED
-    assert handler.payload["term"]["name"] == "商品交易总额"
+    handler = FakeHandler(f"{PREFIX}/{GMV}/terms:bind", {"term_id": term_id, "bound_by": "alice"})
+    handler._serve("POST")
+    assert handler.response.status == 200
+    assert handler.response.payload["mapping"]["status"] == MAP_CONFIRMED
+    assert handler.response.payload["term"]["name"] == "商品交易总额"
 
-    handler = FakeHandler(f"{PREFIX}/metrics/{GMV}/terms")
-    api_v2.handle_get(handler, handler.parsed)
-    assert handler.status == 200
-    assert term_id in [t["term_id"] for t in handler.payload["terms"]]
+    handler = FakeHandler(f"{PREFIX}/{GMV}/terms")
+    handler._serve("GET")
+    assert handler.response.status == 200
+    assert term_id in [t["term_id"] for t in handler.response.payload["terms"]]
 
-    handler = FakeHandler(f"{PREFIX}/metrics/{GMV}/terms", {"term_id": term_id, "action": "unbind"})
-    api_v2.handle_post(handler, handler.parsed)
-    assert handler.status == 200 and handler.payload["removed"] is True
+    # 解绑是另一个接口，请求体里只带术语编号
+    handler = FakeHandler(f"{PREFIX}/{GMV}/terms:unbind", {"term_id": term_id})
+    handler._serve("POST")
+    assert handler.response.status == 200 and handler.response.payload["removed"] is True
 
 
 def test_api_bind_requires_term_id(bound):
-    handler = FakeHandler(f"{PREFIX}/metrics/{GMV}/terms", {"bound_by": "alice"})
-    api_v2.handle_post(handler, handler.parsed)
-    assert handler.status == 400 and "term_id" in handler.payload["detail"]
+    handler = FakeHandler(f"{PREFIX}/{GMV}/terms:bind", {"bound_by": "alice"})
+    handler._serve("POST")
+    assert (handler.response.status, handler.response.payload["error"]) == (422, "VALIDATION_FAILED")
 
 
 def test_api_bind_unknown_term_maps_to_4xx(bound):
-    handler = FakeHandler(f"{PREFIX}/metrics/{GMV}/terms", {"term_id": "nope"})
-    api_v2.handle_post(handler, handler.parsed)
-    assert 400 <= handler.status < 500
+    handler = FakeHandler(f"{PREFIX}/{GMV}/terms:bind", {"term_id": "nope"})
+    handler._serve("POST")
+    assert 400 <= handler.response.status < 500
 
 
 # ==========================================================================

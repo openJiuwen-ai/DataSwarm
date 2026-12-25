@@ -27,9 +27,10 @@ for (const domain of ['graph', 'embedding']) {
       async fetch(url, options) {
         calls.push([url, options]);
         if (calls.length === 1) throw new Error('offline');
-        return { ok: true, json: async () => ({
+        // /v1 成功信封：配置在 data 里（settings.js 只读 payload.data）
+        return { ok: true, json: async () => ({ data: {
           revision: 7, enabled: false, base_url: '', model: '', uri: '', username: '', database: 'neo4j',
-        }) };
+        } }) };
       },
     };
     runInNewContext(script, page);
@@ -48,7 +49,7 @@ for (const domain of ['graph', 'embedding']) {
     await setImmediate();
     assert.equal(el('password').value, '');
     assert.deepEqual(calls.map(([url, options]) => [url, options.method]), [
-      [endpoint, 'GET'], [endpoint, 'GET'], [endpoint + '/test', 'POST'], [endpoint, 'POST'],
+      [endpoint, 'GET'], [endpoint, 'GET'], [endpoint + ':test', 'POST'], [endpoint, 'PUT'],
     ]);
     for (const [, options] of calls) {
       assert.equal(options.credentials, 'omit');

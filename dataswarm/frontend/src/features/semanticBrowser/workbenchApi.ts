@@ -1,6 +1,5 @@
 // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-import { ensureDatasourceWorkspaceId } from '../../stores/datasourceWorkspaceStore';
-import { toDataApiUrl } from '../../utils/dataEngineUrl';
+import { engineRequest } from '../../utils/engineApi';
 import type { SemanticItem, SemanticEdge } from './api';
 
 export interface Property {
@@ -82,23 +81,57 @@ export interface WorkbenchData {
   workspace_id: string;
   relation_types?: Record<string, { label: string; sources: string[]; targets: string[]; consumption?: string }>;
 }
+const WORKBENCH = '/v1/workspaces/{workspace_id}/semantic/workbench';
+const ERROR_MESSAGE = '暂时无法读取本体工作台';
+
+/**
+ * 读取本体工作台（不带 body）或执行一次保存操作（PATCH，body 按 action 区分）。
+ * 修订冲突是 409 REVISION_CONFLICT，校验失败 422 VALIDATION_FAILED，数据源不可用 404 SOURCE_NOT_FOUND：
+ * 按 EngineApiError 的 code / status 分支，不靠错误文字。
+ */
 export async function workbenchRequest<T = WorkbenchData>(
   workspace: string,
   body?: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<T> {
-  const wid = workspace || (await ensureDatasourceWorkspaceId());
-  const response = await fetch(
-    toDataApiUrl(`/api/dataagent/semantic/workbench?${new URLSearchParams({ workspace_id: wid })}`),
-    {
-      method: body ? 'POST' : 'GET',
-      headers: { 'X-Workspace-Id': wid, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-      signal,
-      cache: 'no-store',
-    },
-  );
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.detail || result.error || `请求失败 (${response.status})`);
-  return result as T;
+  const options = { path: { workspace_id: workspace }, signal, cache: 'no-store' as const, errorMessage: ERROR_MESSAGE };
+  return body
+    ? engineRequest<T>(WORKBENCH, { ...options, method: 'PATCH', body })
+    : engineRequest<T>(WORKBENCH, options);
+}
+
+/** 修改历史：GET …/semantic/workbench:history?id=（不传 id 表示整个工作空间）。 */
+export function workbenchHistory<T = unknown>(workspace: string, id = '', signal?: AbortSignal): Promise<T> {
+  return engineRequest<T>(`${WORKBENCH}:history`, {
+    path: { workspace_id: workspace },
+    query: { id },
+    signal,
+    cache: 'no-store',
+    errorMessage: ERROR_MESSAGE,
+  });
+}
+
+/** 来源数据预览：GET …/semantic/workbench:preview?id=。 */
+export function workbenchPreview<T = unknown>(workspace: string, id: string): Promise<T> {
+  return engineRequest<T>(`${WORKBENCH}:preview`, {
+    path: { workspace_id: workspace },
+    query: { id },
+    cache: 'no-store',
+    errorMessage: ERROR_MESSAGE,
+  });
+}
+
+/** 检验召回：POST …/semantic/workbench:inspect-usage，请求体 {question, source_ids?}（无副作用）。 */
+export function workbenchInspectUsage<T = unknown>(
+  workspace: string,
+  question: string,
+  sourceIds?: string[],
+): Promise<T> {
+  return engineRequest<T>(`${WORKBENCH}:inspect-usage`, {
+    method: 'POST',
+    path: { workspace_id: workspace },
+    body: { question, source_ids: sourceIds },
+    cache: 'no-store',
+    errorMessage: ERROR_MESSAGE,
+  });
 }

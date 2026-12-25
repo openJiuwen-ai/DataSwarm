@@ -11,6 +11,7 @@ dwcli --base http://127.0.0.1:30003 databases tables --workspace-id <workspace> 
 ```
 
 `DWAGENT_BASE` 可替代 `--base`；本机知识引擎地址也可直接指定。省略地址时兼容`DATASWARM_ENGINE_URL`、`DATASWARM_ENGINE_PORT` 和旧 API 端口变量，默认连接本机知识服务 30003。`--help` 不探测服务。
+请求路径只用知识引擎的正式接口 `/v1/workspaces/{workspace_id}/...`（见 [S17](../../docs/specs/S_17_edke-v1-api.md)），响应按 `{request_id, trace_id, data}` / `{request_id, trace_id, error}` 信封解析；新增服务端查询参数须同步 `ROUTES` 白名单。
 `--workspace-id` 优先于会话环境变量 `JIUWENSWARM_WORKSPACE_ID`。
 
 Skill 默认从 PATH 定位 `dwcli`，再尝试当前 Python 的 `python -m dwcli`；

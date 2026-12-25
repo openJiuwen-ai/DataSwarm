@@ -8,28 +8,30 @@
 
 | 文件 | 职责 |
 |---|---|
-| `http.py` | `/api/inspection/*` 的接口。它是一组处理方法，由引擎的请求处理器使用（见 `../../service/handler_base.py` 和 `../../service/__main__.py`） |
+| `inspection_api.py` | 巡检的业务实现：批次列表与发起、批次摘要/清单/维度结果、检索发现、读取与生成修复方案、修复上下文、会话绑定、持久化入口和库解析 |
 | `inspection_service.py` | 巡检结果写入元数据库：批次、发现的问题、修复记录，以及按条件查询 |
 
 ## 接口
 
+HTTP 接口在 `../../service/v1/domains/inspection.py`，负责声明参数、组装 `data` 并把引擎的错误翻译成稳定错误码；业务实现在本目录。地址都在 `/v1/workspaces/{workspace_id}` 之下：
+
 | 地址 | 用途 |
 |---|---|
-| `POST /api/inspection/runs` | 发起一次巡检 |
-| `GET /api/inspection/runs`、`GET /api/inspection/runs/{run_id}` | 巡检批次的列表和详情 |
-| `GET /api/inspection/findings`、`GET /api/inspection/findings/{uid}` | 查询发现的问题 |
-| `POST /api/inspection/persist` | 把一次巡检的结果存进元数据库 |
-| `POST /api/inspection/runs/{run_id}/bind-session` | 记下发起这次巡检的会话，用来追溯巡检来源 |
-| `POST /api/inspection/runs/{run_id}/assistant-session` | 记下修复这次巡检用的治理助手会话 |
-| `POST /api/inspection/runs/{run_id}/origin-session-deleted` | 标记发起会话已被删除 |
-| `GET /api/inspection/fix/plan`、`POST /api/inspection/fix/plan` | 读取、生成修复方案 |
-| `POST /api/inspection/fix/context` | 准备修复方案需要的上下文 |
-| `POST /api/inspection/fix/persist` | 保存修复记录 |
-| `POST /api/inspection/fix/execute` | 不提供。请求得到 403 和说明 |
+| `POST .../inspection-runs` | 发起一次巡检（202，异步接受） |
+| `GET .../inspection-runs`、`GET .../inspection-runs/{run_id}/summary`、`.../manifest`、`.../artifacts/{dimension}` | 巡检批次的列表、摘要、清单和维度结果 |
+| `GET .../inspection-findings`、`GET .../inspection-findings/{uid}` | 查询发现的问题 |
+| `POST .../inspection-results:persist` | 把一次巡检的结果存进元数据库 |
+| `POST .../inspection-runs/{run_id}:bind-session` | 记下发起这次巡检的会话，用来追溯巡检来源 |
+| `POST .../inspection-runs/{run_id}:assistant-session` | 记下修复这次巡检用的治理助手会话 |
+| `POST .../inspection-runs/{run_id}:origin-session-deleted` | 标记发起会话已被删除 |
+| `GET .../inspection-fix-plans/{run_id}`、`POST .../inspection-fix-plans` | 读取、生成修复方案 |
+| `POST .../inspection-fix-plans/{run_id}:context` | 准备修复方案需要的上下文 |
+| `POST .../inspection-fixes:persist` | 保存修复记录 |
+| `POST .../inspection-fix-plans/{run_id}:execute` | 不提供。请求恒得到 403 `ACCESS_DENIED` |
 
 ## 本地铁律
 
-1. 产品对用户的数据库只读，引擎不提供「执行修复」，`fix/execute` 返回 403。（产品决定）
+1. 产品对用户的数据库只读，引擎不提供「执行修复」，`inspection-fix-plans/{run_id}:execute` 返回 403 `ACCESS_DENIED`。（产品决定）
 2. 批次号只能由字母、数字、连字符、下划线组成；读取结果文件之前，先确认路径没有超出巡检结果目录。（安全约束）
 
 ## 当前的行为
@@ -44,7 +46,7 @@
 
 ## 改哪里，验证哪里
 
-- `tests/unit_tests/orchestration/test_inspection_endpoints.py`、`test_inspection_runs.py`、`test_inspection_service.py`：接口、批次列表和结果存储。
+- `tests/unit_tests/knowledge_engine/v1/test_edke_v1_inspection.py`、`tests/unit_tests/orchestration/test_inspection_endpoints.py`、`test_inspection_runs.py`、`test_inspection_service.py`：接口、批次列表和结果存储。
 - `tests/unit_tests/orchestration/test_inspection_session_binding.py`：批次的会话绑定。
 
 ## 文档同步

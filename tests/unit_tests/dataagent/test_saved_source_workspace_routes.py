@@ -3,51 +3,23 @@
 
 Real temporary SQLite registry/metadata and real DDL connector are used. Only
 background enrichment and semantic scheduling are intercepted to avoid LLM calls or tasks
-outliving the fixture.
+outliving the fixture. Requests go through the ``/v1`` routes, where the workspace is part of the path.
 """
 from __future__ import annotations
 
-import io
-import json
-import sqlite3
 from functools import partial
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 
 from dataswarm.knowledge.engine.access import db_connector as dbc
-from dataswarm.knowledge.engine.common import workspace_context as wc, workspace_store
-from dataswarm.knowledge.service import dispatch as api
+from dataswarm.knowledge.engine.common import workspace_context as wc
+from dataswarm.knowledge.engine.common import workspace_store
 from dataswarm.knowledge.engine.datasource import store
 from dataswarm.knowledge.engine.knowledge import schema_enrichment
 from dataswarm.knowledge.engine.semantic import service as semantic_service
-
-
-class Handler:
-    def __init__(self, body, workspace_id=None):
-        raw = json.dumps(body).encode("utf-8")
-        self.rfile = io.BytesIO(raw)
-        self.headers = {"Content-Length": str(len(raw))}
-        if workspace_id:
-            self.headers["X-Workspace-Id"] = workspace_id
-        self.response = None
-
-    @staticmethod
-    def _query_arg(parsed, key):
-        return (parse_qs(parsed.query).get(key) or [""])[0]
-
-    def _write_json(self, status, body):
-        self.response = (status, body)
-
-
-def post(route, body, workspace_id=None):
-    handler = Handler(body, workspace_id)
-    api.handle_post(handler, urlparse("/api/dataagent/" + route))
-    assert handler.response is not None
-    status, result = handler.response
-    assert status == 200, result
-    return result
+from dataswarm.knowledge.service.v1.domains import data_sources  # noqa: F401 —— 导入即登记接口
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of, memory_store
 
 
 @pytest.fixture
@@ -81,37 +53,51 @@ def isolated_workspaces(tmp_path, monkeypatch):
                         partial(capture_semantic_run, trigger_type="query_feedback"))
     token = wc.set_current(None)
     try:
-        yield {"derivations": submitted, "semantic_runs": semantic_runs}
+        # 幂等记录放内存：登记接口有副作用，测试不往数据目录写幂等记录
+        with memory_store():
+            yield {"derivations": submitted, "semantic_runs": semantic_runs}
     finally:
         dbc.close_all()
         wc.reset(token)
 
 
-def create_and_update(workspace_id, header=True):
-    body = {"source_id": "local_ddl", "type": "ddl", "workspace_id": workspace_id,
+def create_and_update(workspace_id):
+    body = {"source_id": "local_ddl", "type": "ddl",
             "ddl_text": "CREATE TABLE orders (order_id BIGINT PRIMARY KEY)", "dialect": "postgres"}
-    created = post("datasource/create", body, workspace_id if header else None)
-    assert created["ok"] is True  # 注册即绑定（多源：无独立 bound 字段）
+    status, payload = call("POST", f"/v1/workspaces/{workspace_id}/data-sources", body,
+                           {"Idempotency-Key": "create-local-ddl"})
+    assert status == 201, payload  # 注册即绑定（多源：无独立 bound 字段）
+    created = data_of(payload)
     assert created["schema_derivation"] == {"status": "queued"}
     assert created["semantic_collection"] == {
         "status": "queued", "run_id": "captured-semantic-1", "run_status": "queued"}
-    updated = post("datasource/update", {**body, "ddl_text":
-                   "CREATE TABLE orders (order_id BIGINT PRIMARY KEY, amount DECIMAL(12,2))"},
-                   workspace_id if header else None)
-    assert updated["ok"] is True and updated["db_ref"] != created["db_ref"]
+    # 编辑时数据源编号来自路径，不再放进请求体
+    status, payload = call(
+        "PATCH", f"/v1/workspaces/{workspace_id}/data-sources/local_ddl",
+        {"type": body["type"], "dialect": body["dialect"],
+         "ddl_text": "CREATE TABLE orders (order_id BIGINT PRIMARY KEY, amount DECIMAL(12,2))"})
+    assert status == 200, payload
+    updated = data_of(payload)
+    assert updated["db_ref"] != created["db_ref"]
     return updated["db_ref"]
 
 
 def assert_metadata(result):
-    assert result["ok"] is True, result
     assert result["table_count"] == 1 and result["tables"][0]["table"] == "orders"
     assert {col["name"] for col in result["tables"][0]["columns"]} == {"order_id", "amount"}
 
 
-def test_explicit_workspace_header_restores_saved_ddl_after_service_update(isolated_workspaces):
+def snapshot(workspace_id):
+    status, payload = call(
+        "POST", f"/v1/workspaces/{workspace_id}/data-sources/local_ddl/catalog/tables:schema-snapshot", {})
+    assert status == 200, payload
+    return data_of(payload)
+
+
+def test_explicit_workspace_in_path_restores_saved_ddl_after_service_update(isolated_workspaces):
     workspace_store.create_workspace("Owner", workspace_id="owner")
-    ref = create_and_update("owner")
-    assert_metadata(post("databases/schema-snapshot", {"source_id": "local_ddl"}, "owner"))
+    create_and_update("owner")
+    assert_metadata(snapshot("owner"))
     assert wc.selected_workspace_id() is None, "HTTP context must reset after dispatch"
     assert isolated_workspaces["semantic_runs"] == [
         {"workspace_id": "owner", "source_id": "local_ddl", "trigger_type": "binding"}]
@@ -119,10 +105,13 @@ def test_explicit_workspace_header_restores_saved_ddl_after_service_update(isola
 
 def test_implicit_single_workspace_restores_saved_ddl_after_service_update(isolated_workspaces):
     workspace_store.create_workspace("Only workspace", workspace_id="only")
-    ref = create_and_update("only", header=False)
+    # 调用方没有指定工作空间时先问引擎当前是哪个；只有一个工作空间时它就是当前工作空间
+    status, payload = call("GET", "/v1/workspaces:current")
+    assert status == 200 and data_of(payload)["workspace_id"] == "only"
+    ref = create_and_update("only")
     assert wc.current_workspace().workspace_id == "only" and wc.selected_workspace_id() is None
     assert store.get_source("local_ddl")["db_ref"] == ref
-    assert_metadata(post("databases/schema-snapshot", {"source_id": "local_ddl"}))
+    assert_metadata(snapshot("only"))
     assert isolated_workspaces["semantic_runs"] == [
         {"workspace_id": "only", "source_id": "local_ddl", "trigger_type": "binding"}]
 

@@ -4,16 +4,18 @@
 测试覆盖：
 - service 层：list_databases / list_tables / get_table_detail / preview_table（走 BusinessDataDao）
               search_tables / schema_gap_analysis（走 db_connector）
-- controller 层：各路由。请求带 source_id，controller 先把数据源解析成连接串，再交给 service
+- 接口层（经 ``/v1`` 路由）：库表浏览的各接口。数据源编号在路径里，接口先把它解析成连接串，再交给 service
 """
 
 from __future__ import annotations
 
 import pytest
 
-from dataswarm.knowledge.engine.databases import controller as ctrl
+from dataswarm.knowledge.engine.common import workspace_context
 from dataswarm.knowledge.engine.databases import service as svc
-from tests.unit.channel._dataagent_test_helpers import make_handler
+from dataswarm.knowledge.engine.datasource import access
+from dataswarm.knowledge.service.v1.domains import data_sources
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of
 
 
 # --------------------------------------------------------------------------
@@ -199,19 +201,22 @@ def test_schema_gap_analysis_error(patch_connector, monkeypatch):
 
 
 # --------------------------------------------------------------------------
-# controller 层
+# 接口层（/v1 路由）
 # --------------------------------------------------------------------------
-class _ResolvedSource:
-    """数据源解析的结果：数据源 orders 对应连接串 doris://h/d。"""
+SRC = "/v1/workspaces/ws1/data-sources/orders"
+TABLES = f"{SRC}/catalog/tables"
 
-    def __init__(self, db_ref: str = "doris://h/d", source_id: str = "orders", workspace_id: str = "ws1"):
-        self.row = {"db_ref": db_ref, "source_id": source_id}
-        self.workspace_id = workspace_id
+
+@pytest.fixture
+def workspace(monkeypatch):
+    """/v1 路由分发前会解析路径里的工作空间：让它认可 ``ws1``。"""
+    context = workspace_context.WorkspaceContext("ws1", "ws1", "", "sqlite:///unused.db")
+    monkeypatch.setattr(workspace_context, "resolve", lambda workspace_id=None: context)
 
 
 @pytest.fixture
 def patch_source(monkeypatch):
-    """把数据源解析换成固定的结果：orders 是已登记的数据源，其他都算作未登记。"""
+    """把数据源解析换成固定的结果：orders 是已登记的数据源（连接串 doris://h/d），其他都算作未登记。"""
     from dataswarm.knowledge.engine.access.connectors.errors import QueryValidationError, SourceNotFoundError
 
     def resolve(source_id="", db_ref="", workspace_id=None):
@@ -219,9 +224,9 @@ def patch_source(monkeypatch):
             raise QueryValidationError("source_id is required for business access")
         if source_id != "orders":
             raise SourceNotFoundError("source not found")
-        return _ResolvedSource()
+        return access.ResolvedSource("ws1", {"db_ref": "doris://h/d", "source_id": source_id})
 
-    monkeypatch.setattr(ctrl, "resolve_source", resolve)
+    monkeypatch.setattr(access, "resolve_source", resolve)
 
 
 class _SvcSpy:
@@ -262,151 +267,105 @@ class _SvcSpy:
 @pytest.fixture
 def patch_svc(monkeypatch):
     spy = _SvcSpy()
-    monkeypatch.setattr(ctrl, "svc", spy)
+    monkeypatch.setattr(data_sources, "db_svc", spy)
     return spy
 
 
-def test_ctrl_get_databases_of_a_source(patch_svc, patch_source):
-    h, resp = make_handler("/api/dataagent/databases?source_id=orders")
-    ctrl.handle_get(h, h.parsed)
+def test_ctrl_get_databases_of_a_source(patch_svc, patch_source, workspace):
+    status, payload = call("GET", f"{SRC}/catalog/schemas")
     assert patch_svc.calls == [("list_databases", "doris://h/d")]
-    assert resp.status == 200
-    assert resp.payload == {"databases": [{"name": "olist"}], "workspace_id": "ws1", "source_id": "orders"}
+    assert status == 200
+    assert data_of(payload) == {"items": [{"name": "olist"}], "next_page_token": "", "total": 1,
+                                "workspace_id": "ws1"}
 
 
-def test_ctrl_get_databases_lists_registered_sources_without_source_id(patch_svc, monkeypatch):
-    """不带 source_id 时列出当前工作空间里登记的数据源，提示调用方选一个再查它的库。"""
-    from dataswarm.knowledge.engine.common import workspace_context
-    from dataswarm.knowledge.engine.datasource import store as ds_store
-
-    context = workspace_context.WorkspaceContext("ws1", "ws1", "", "")
-    monkeypatch.setattr(workspace_context, "current_workspace", lambda: context)
-    monkeypatch.setattr(ds_store, "list_sources_readonly", lambda workspace_id=None: [
-        {"source_id": "orders", "source_type": "sqlite", "workspace_id": "ws1"},
-        {"source_id": "other-ws", "source_type": "mysql", "workspace_id": "ws2"},
-    ])
-    h, resp = make_handler("/api/dataagent/databases")
-    ctrl.handle_get(h, h.parsed)
-    assert resp.status == 200
-    assert resp.payload["databases"] == []
-    assert resp.payload["sources"] == [{"source_id": "orders", "type": "sqlite"}]
-    assert resp.payload["workspace_id"] == "ws1"
-    assert "source_id=" in resp.payload["hint"]
-    assert patch_svc.calls == []
-
-
-def test_ctrl_get_databases_list_error(patch_svc, patch_source, monkeypatch):
+def test_ctrl_get_databases_list_error(patch_svc, patch_source, workspace, monkeypatch):
     def boom(db_ref=None):
         raise RuntimeError("doris down")
 
     monkeypatch.setattr(patch_svc, "list_databases", boom)
-    h, resp = make_handler("/api/dataagent/databases?source_id=orders")
-    ctrl.handle_get(h, h.parsed)
-    assert resp.status == 500
-    assert resp.payload["error"] == "doris_unavailable"
+    status, payload = call("GET", f"{SRC}/catalog/schemas")
+    assert status == 500 and payload["error"]["code"] == "INTERNAL_ERROR"
 
 
-def test_ctrl_get_databases_unknown_source(patch_svc, patch_source):
-    h, resp = make_handler("/api/dataagent/databases?source_id=nosuch")
-    ctrl.handle_get(h, h.parsed)
-    assert resp.status == 400
-    assert resp.payload["error"] == "source_not_found"
+def test_ctrl_get_databases_unknown_source(patch_svc, patch_source, workspace):
+    status, payload = call("GET", "/v1/workspaces/ws1/data-sources/nosuch/catalog/schemas")
+    assert status == 404 and payload["error"]["code"] == "SOURCE_NOT_FOUND"
     assert patch_svc.calls == []
 
 
-def test_ctrl_get_tables(patch_svc, patch_source):
-    h, resp = make_handler("/api/dataagent/databases/olist/tables?source_id=orders")
-    ctrl.handle_get(h, h.parsed)
+def test_ctrl_get_tables(patch_svc, patch_source, workspace):
+    status, payload = call("GET", TABLES)
     assert patch_svc.calls == [("list_tables", "doris://h/d")]
-    assert resp.payload == {"tables": [{"table_name": "t1"}]}
+    assert status == 200 and data_of(payload)["items"] == [{"table_name": "t1"}]
 
 
-def test_ctrl_get_table_detail(patch_svc, patch_source):
-    h, resp = make_handler("/api/dataagent/databases/olist/tables/t1?source_id=orders")
-    ctrl.handle_get(h, h.parsed)
+def test_ctrl_get_table_detail(patch_svc, patch_source, workspace):
+    call("GET", f"{TABLES}/t1")
     assert patch_svc.calls == [("get_table_detail", "doris://h/d", "t1")]
 
 
-def test_ctrl_get_preview(patch_svc, patch_source):
-    h, resp = make_handler("/api/dataagent/databases/olist/tables/t1/preview?source_id=orders&limit=20")
-    ctrl.handle_get(h, h.parsed)
+def test_ctrl_get_preview(patch_svc, patch_source, workspace):
+    call("GET", f"{TABLES}/t1/page?limit=20")
     assert patch_svc.calls == [("preview_table", "doris://h/d", "t1", 20, 0)]
 
 
-def test_ctrl_get_preview_default_limit(patch_svc, patch_source):
-    h, resp = make_handler("/api/dataagent/databases/olist/tables/t1/preview?source_id=orders")
-    ctrl.handle_get(h, h.parsed)
+def test_ctrl_get_preview_default_limit(patch_svc, patch_source, workspace):
+    call("GET", f"{TABLES}/t1/page")
     assert patch_svc.calls[0][3] == 10
 
 
-def test_ctrl_get_search(patch_svc, patch_source):
-    h, resp = make_handler("/api/dataagent/databases/search?source_id=orders&q=ods&top_k=5")
-    ctrl.handle_get(h, h.parsed)
+def test_ctrl_get_search(patch_svc, patch_source, workspace):
+    status, _payload = call("GET", f"{TABLES}:search?q=ods&top_k=5")
     assert patch_svc.calls == [("search_tables", "doris://h/d", "ods", 5)]
-    assert resp.status == 200
+    assert status == 200
 
 
-def test_ctrl_get_schema_gap(patch_svc, patch_source):
-    h, resp = make_handler(
-        "/api/dataagent/databases/schema-gap?source_id=orders&business=olist&layers=ODS,DWD")
-    ctrl.handle_get(h, h.parsed)
+def test_ctrl_get_schema_gap(patch_svc, patch_source, workspace):
+    status, _payload = call("GET", f"{SRC}/catalog:schema-gap?business=olist&layers=ODS,DWD")
     assert patch_svc.calls == [("schema_gap", "doris://h/d", "olist", "ODS,DWD")]
-    assert resp.status == 200
+    assert status == 200
 
 
-def test_ctrl_get_search_default_top_k(patch_svc, patch_source):
-    h, resp = make_handler("/api/dataagent/databases/search?source_id=orders&q=foo")
-    ctrl.handle_get(h, h.parsed)
+def test_ctrl_get_search_default_top_k(patch_svc, patch_source, workspace):
+    call("GET", f"{TABLES}:search?q=foo")
     assert patch_svc.calls[0][3] == 10
 
 
-def test_ctrl_routes_require_a_source(patch_svc):
-    """不带 source_id 的请求一律 400，并且不会去连数据库。"""
-    for path in ("/api/dataagent/databases/olist/tables",
-                 "/api/dataagent/databases/olist/tables/t1",
-                 "/api/dataagent/databases/olist/tables/t1/preview",
-                 "/api/dataagent/databases/search?q=foo",
-                 "/api/dataagent/databases/schema-gap"):
-        h, resp = make_handler(path)
-        ctrl.handle_get(h, h.parsed)
-        assert resp.status == 400, path
-        assert resp.payload["error"] == "bad_request", path
+def test_ctrl_routes_require_a_source(patch_svc, patch_source, workspace):
+    """路径里没有数据源编号的请求匹配不到任何接口：404，并且不会去连数据库。"""
+    for path in ("/v1/workspaces/ws1/data-sources/catalog/tables",
+                 "/v1/workspaces/ws1/data-sources/catalog/tables/t1",
+                 "/v1/workspaces/ws1/data-sources/catalog/tables/t1/page",
+                 "/v1/workspaces/ws1/data-sources/catalog/tables:search?q=foo"):
+        status, payload = call("GET", path)
+        assert status == 404 and payload["error"]["code"] == "NOT_FOUND", path
     assert patch_svc.calls == []
 
 
-def test_ctrl_get_missing_table_returns_404(patch_svc, patch_source, monkeypatch):
+def test_ctrl_get_missing_table_returns_404(patch_svc, patch_source, workspace, monkeypatch):
     from dataswarm.knowledge.engine.access.business_data.base import TableNotFoundError
 
     def missing(db_ref):
         raise TableNotFoundError("table t9 not found")
 
     monkeypatch.setattr(patch_svc, "list_tables", missing)
-    h, resp = make_handler("/api/dataagent/databases/olist/tables?source_id=orders")
-    ctrl.handle_get(h, h.parsed)
-    assert resp.status == 404
-    assert resp.payload["error"] == "not_found"
+    status, payload = call("GET", TABLES)
+    assert status == 404 and payload["error"]["code"] == "NOT_FOUND"
 
 
-def test_ctrl_get_unknown_route_returns_404(patch_svc, patch_source):
-    h, resp = make_handler("/api/dataagent/databases/unknown?source_id=orders")
-    ctrl.handle_get(h, h.parsed)
-    assert resp.status == 404
+def test_ctrl_get_unknown_route_returns_404(patch_svc, patch_source, workspace):
+    assert call("GET", f"{SRC}/unknown")[0] == 404
 
 
 # --------------------------------------------------------------------------
-# controller 路径段 URL 解码（文件源的表名可以含中文）
+# 路径段 URL 解码（文件源的表名可以含中文）
 # --------------------------------------------------------------------------
-def test_ctrl_split_unquotes_percent_encoded_segments():
-    parts = ctrl._split("/api/dataagent/databases/%E8%AE%A2%E5%8D%95%E8%A1%A8.xlsx/tables")
-    assert parts == ["", "订单表.xlsx", "tables"]
-
-
-def test_ctrl_get_table_detail_decodes_encoded_table_name(patch_svc, patch_source):
+def test_get_table_detail_decodes_encoded_table_name(patch_svc, patch_source, workspace):
     """前端 encodeURIComponent(中文表名) 的完整路由：解码后把表名传给 service。"""
     from urllib.parse import quote
 
     table = quote("订单表", safe="")
-    h, resp = make_handler(f"/api/dataagent/databases/olist/tables/{table}?source_id=orders")
-    ctrl.handle_get(h, h.parsed)
-    assert resp.status == 200
+    status, _payload = call("GET", f"{TABLES}/{table}")
+    assert status == 200
     assert patch_svc.calls == [("get_table_detail", "doris://h/d", "订单表")]

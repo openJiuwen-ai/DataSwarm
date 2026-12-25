@@ -12,10 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from dataswarm.knowledge.engine.common.schema.ensure import ensure_system_schema
 from dataswarm.knowledge.engine.glossary import db as glossary_db
 from dataswarm.knowledge.engine.glossary import sync
 from dataswarm.knowledge.engine.semantic.semantica import InMemorySemanticaAdapter
-from dataswarm.knowledge.engine.common.schema.ensure import ensure_system_schema
+from dataswarm.knowledge.service.v1.domains import glossary as glossary_v1  # noqa: F401 —— 登记 /v1 的术语接口
 
 
 class FakeStore:
@@ -117,8 +118,9 @@ def test_publish_term_deleted_writes_tombstone(term_db):
 
 def test_switch_source_reconciles_tombstone_and_restores_vectors(vector_env, term_db, monkeypatch):
     import sqlite3
-    from dataswarm.knowledge.engine.knowledge import store
+
     from dataswarm.knowledge.engine.glossary import recall
+    from dataswarm.knowledge.engine.knowledge import store
 
     monkeypatch.setattr(store, "_workspace", lambda: "default")
     monkeypatch.setattr(sync, "_reproject_metric_graph", lambda _: {"status": "skipped"})
@@ -158,12 +160,15 @@ def test_switch_source_reconciles_tombstone_and_restores_vectors(vector_env, ter
     assert glossary_db.list_terms(status="active") == []
     assert glossary_db.list_terms(status="inactive")[0]["status"] == "inactive"
     assert glossary_db.list_terms(include_inactive=True)[0]["status"] == "inactive"
-    from dataswarm.knowledge.engine.glossary import api
-    from tests.unit.channel._dataagent_test_helpers import make_handler
+    from dataswarm.knowledge.engine.common import workspace_context
+    from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of
 
-    handler, response = make_handler("/api/dataagent/glossary/terms?status=inactive")
-    api.handle_get(handler, handler.parsed)
-    assert response.status == 200 and response.payload["terms"][0]["status"] == "inactive"
+    # 路由按路径里的工作空间编号进入工作空间；这个用例的元库由 JIUWENSWARM_ORCH_DB 指定，
+    # 所以让进入工作空间成为空操作，业务层仍然按环境变量解析
+    monkeypatch.setattr(workspace_context, "set_current", lambda workspace_id=None: None)
+    monkeypatch.setattr(workspace_context, "reset", lambda token: None)
+    status, payload = call("GET", "/v1/workspaces/default/glossary/terms?status=inactive")
+    assert status == 200 and data_of(payload)["items"][0]["status"] == "inactive"
     assert not recall.resolve("source term")["matches"]
     sync.reconcile_tick()
     assert sync.vector_count(term_id) == 0

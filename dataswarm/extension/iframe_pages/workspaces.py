@@ -17,6 +17,7 @@ import logging
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -25,7 +26,7 @@ from jiuwenswarm.extensions_v2.webui.models import RenderNode
 
 logger = logging.getLogger(__name__)
 
-API_PATH = "/api/dataagent/workspaces"
+API_PATH = "/v1/workspaces"
 DEFAULT_WORKSPACE = "default-ws"
 # Selected in this order when the current workspace is missing.
 PREFERRED_WORKSPACES = ("default", DEFAULT_WORKSPACE)
@@ -108,59 +109,98 @@ class Workspace:
         return _text(f"{self.sources or '未绑定'} / {self.metadata}", f"{self.sources or 'Unbound'} / {self.metadata}")
 
 
+class EngineRejected(Exception):
+    """The engine refused a workspace change with a stable ``/v1`` error code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message or code)
+        self.code = code
+        self.message = message
+
+
+def _rejected(exc: EngineRejected) -> Text:
+    """The dialog text of a refused create or update: the engine's message carries the field details."""
+    detail = exc.message or exc.code
+    return _text(f"操作失败：{detail}", f"The request failed: {detail}")
+
+
 class WorkspaceApi:
-    """Client of the engine's workspace API."""
+    """Client of the engine's formal ``/v1`` workspace API."""
 
     def __init__(self, base_url: Callable[[], str]) -> None:
         self._base_url = base_url
 
-    def _send(self, path: str, body: dict[str, str] | None = None) -> Any:
+    def _send(self, method: str, path: str, body: dict[str, str] | None = None, *,
+              idempotency: bool = False) -> Any:
+        """Send one ``/v1`` request and return the ``data`` of its success envelope.
+
+        Raises:
+            EngineRejected: The engine answered with the error envelope.
+        """
+        headers = {"Accept": "application/json"}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        if idempotency:
+            # 有副作用的 POST 必须带幂等键：超时重试用同一语义请求，由引擎重放或拒绝
+            headers["Idempotency-Key"] = uuid.uuid4().hex
         request = urllib.request.Request(
-            self._base_url() + API_PATH + path,
-            data=None if body is None else json.dumps(body).encode("utf-8"),
-            headers={"Accept": "application/json", "Content-Type": "application/json"},
+            self._base_url() + API_PATH + path, method=method,
+            data=None if body is None else json.dumps(body).encode("utf-8"), headers=headers,
         )
+        with urllib.request.urlopen(request, timeout=READ_TIMEOUT if body is None else WRITE_TIMEOUT) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        return payload.get("data") if isinstance(payload, dict) else None
+
+    async def _call(self, method: str, path: str, body: dict[str, str] | None = None, *,
+                    idempotency: bool = False) -> dict[str, Any]:
         try:
-            with urllib.request.urlopen(request, timeout=READ_TIMEOUT if body is None else WRITE_TIMEOUT) as response:
-                return json.loads(response.read().decode("utf-8"))
+            data = await asyncio.to_thread(self._send, method, path, body, idempotency=idempotency)
         except urllib.error.HTTPError as exc:
             try:
-                payload = json.loads(exc.read().decode("utf-8"))
-                detail = str(payload.get("detail") or payload.get("error") or exc.code)
+                error = json.loads(exc.read().decode("utf-8")).get("error") or {}
             except (ValueError, AttributeError):
-                detail = str(exc.code)
-            raise WorkspaceError(_text(f"操作失败：{detail}", f"The request failed: {detail}")) from exc
-
-    async def _change(self, path: str, body: dict[str, str]) -> dict[str, Any]:
-        try:
-            payload = await asyncio.to_thread(self._send, path, body)
+                error = {}
+            message = str(error.get("message") or "")
+            details = error.get("details") if isinstance(error.get("details"), dict) else {}
+            fields = "; ".join(f"{item.get('name')}: {item.get('message')}"
+                               for item in (details.get("fields") or [])[:3] if isinstance(item, dict))
+            if fields:
+                message = f"{message} | {fields}"
+            raise EngineRejected(str(error.get("code") or ""), message) from exc
         except (OSError, ValueError) as exc:
             logger.warning("[dataswarm-iframe] workspace change failed: %s", exc)
             raise WorkspaceError(_text("无法连接知识引擎服务，请稍后重试。",
                                        "The knowledge engine is unavailable. Try again later.")) from exc
-        return payload if isinstance(payload, dict) else {}
+        return data if isinstance(data, dict) else {}
 
     async def list(self) -> tuple[Workspace, ...]:
-        payload = await asyncio.to_thread(self._send, "")
-        items = payload.get("workspaces") if isinstance(payload, dict) else None
+        data = await self._call("GET", "")
+        items = data.get("items")
         if not isinstance(items, list):
             raise TypeError("invalid workspace list")
         return tuple(workspace for workspace in map(Workspace.parse, items) if workspace is not None)
 
     async def create(self, name: str, description: str) -> str:
-        created = await self._change("", {"name": name, "description": description})
+        try:
+            created = await self._call("POST", "", {"name": name, "description": description}, idempotency=True)
+        except EngineRejected as exc:
+            raise WorkspaceError(_rejected(exc)) from exc
         return str((created.get("workspace") or {}).get("workspace_id") or "")
 
     async def update(self, workspace_id: str, name: str, description: str) -> None:
-        await self._change(f"/{urllib.parse.quote(workspace_id, safe='')}/update",
-                           {"name": name, "description": description})
+        try:
+            await self._call("PATCH", f"/{urllib.parse.quote(workspace_id, safe='')}",
+                             {"name": name, "description": description})
+        except EngineRejected as exc:
+            raise WorkspaceError(_rejected(exc)) from exc
 
     async def delete(self, workspace_id: str) -> None:
-        result = await self._change(f"/{urllib.parse.quote(workspace_id, safe='')}/delete", {})
-        if result.get("ok") is False:
-            detail = str(result.get("error") or "")
-            raise WorkspaceError(DELETE_ERRORS.get(str(result.get("error_code") or ""), _text(
-                f"删除工作空间失败：{detail}", f"Failed to delete workspace: {detail}")))
+        try:
+            await self._call("DELETE", f"/{urllib.parse.quote(workspace_id, safe='')}")
+        except EngineRejected as exc:
+            raise WorkspaceError(DELETE_ERRORS.get(exc.code, _text(
+                f"删除工作空间失败：{exc.message or exc.code}",
+                f"Failed to delete workspace: {exc.message or exc.code}"))) from exc
 
 
 @dataclass(frozen=True)

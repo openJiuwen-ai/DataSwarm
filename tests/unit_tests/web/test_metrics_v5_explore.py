@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""/v2/explore 受控探索端点测试（增补设计 §8 / D7）。
+"""``/v1/workspaces/{workspace_id}/metrics:explore`` 受控探索接口测试（增补设计 §8 / D7）。
 
 R3 的执行口子：schema 子图范围内 LLM 生成 SQL，guard 全过，authoritative=false。
 LLM 打桩；schema 子图来自真实探查（e2e 临时 sqlite 业务库）。
@@ -12,9 +12,8 @@ import pytest
 
 from dataswarm.knowledge.engine.metrics import llm as metrics_llm
 from dataswarm.knowledge.engine.metrics import store, versioning
-from dataswarm.knowledge.engine.metrics import api_v2
 from tests.unit_tests.web.conftest import OSSIE_EXAMPLE, WORKSPACE, write_published_snapshot
-from tests.unit_tests.web.test_metrics_v2_api import FakeHandler, PREFIX
+from tests.unit_tests.web.test_metrics_v2_api import PREFIX, FakeHandler
 
 GMV = "commerce.gmv"
 
@@ -49,10 +48,10 @@ _GOOD_SQL = json.dumps({
 def test_explore_compiles_within_subgraph(published, monkeypatch):
     """子图范围内生成 SQL（执行语义拆分：不执行）；标 exploratory/非权威且落追溯。"""
     monkeypatch.setattr(metrics_llm, "call_llm_sync", lambda *a, **k: _GOOD_SQL)
-    handler = FakeHandler(f"{PREFIX}/explore",
+    handler = FakeHandler(f"{PREFIX}:explore",
                           {"question": "orders 里 pay_status 为 PAID 的笔数按 region 分布",
                            "source_id": "biz_sales"})
-    api_v2.handle_post(handler, handler.parsed)
+    handler._serve("POST")
     assert handler.response.status == 200
     payload = handler.response.payload
     assert payload["path"] == "exploratory"
@@ -71,10 +70,10 @@ def test_explore_rejects_out_of_subgraph_table(published, monkeypatch):
     bad = json.dumps({"sql": "SELECT * FROM secret_table", "params": [],
                       "assumptions": [], "confidence": "low"})
     monkeypatch.setattr(metrics_llm, "call_llm_sync", lambda *a, **k: bad)
-    handler = FakeHandler(f"{PREFIX}/explore", {"question": "orders 的 region 分布，顺便看下 secret_table",
+    handler = FakeHandler(f"{PREFIX}:explore", {"question": "orders 的 region 分布，顺便看下 secret_table",
                           "source_id": "biz_sales"})
-    api_v2.handle_post(handler, handler.parsed)
-    assert handler.response.status == 400
+    handler._serve("POST")
+    assert handler.response.status == 422
     assert handler.response.payload["error"] == "SQL_VALIDATION_FAILED"
     assert handler.response.payload["retryable"] is False
 
@@ -82,8 +81,8 @@ def test_explore_rejects_out_of_subgraph_table(published, monkeypatch):
 def test_explore_without_schema_hit_400(published, monkeypatch):
     """schema 零命中 → SEMANTIC_CONTEXT_EMPTY，不瞎跑。"""
     monkeypatch.setattr(metrics_llm, "call_llm_sync", lambda *a, **k: _GOOD_SQL)
-    handler = FakeHandler(f"{PREFIX}/explore", {"question": "库存周转天数"})
-    api_v2.handle_post(handler, handler.parsed)
+    handler = FakeHandler(f"{PREFIX}:explore", {"question": "库存周转天数"})
+    handler._serve("POST")
     assert handler.response.status == 400
     assert handler.response.payload["error"] == "SEMANTIC_CONTEXT_EMPTY"
 
@@ -91,8 +90,8 @@ def test_explore_without_schema_hit_400(published, monkeypatch):
 def test_explore_llm_unavailable_503(published, monkeypatch):
     """LLM 空串 → LLM_UNAVAILABLE（503 类），绝不返回无依据数值。"""
     monkeypatch.setattr(metrics_llm, "call_llm_sync", lambda *a, **k: "")
-    handler = FakeHandler(f"{PREFIX}/explore", {"question": "orders 里 pay_status 为 PAID 的笔数按 region 分布",
+    handler = FakeHandler(f"{PREFIX}:explore", {"question": "orders 里 pay_status 为 PAID 的笔数按 region 分布",
                           "source_id": "biz_sales"})
-    api_v2.handle_post(handler, handler.parsed)
+    handler._serve("POST")
     assert handler.response.status == 503
     assert handler.response.payload["error"] == "LLM_UNAVAILABLE"

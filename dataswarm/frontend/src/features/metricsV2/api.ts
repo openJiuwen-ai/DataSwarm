@@ -1,43 +1,18 @@
 // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-/** 指标语义层 V2 REST API（/api/dataagent/metrics/v2/*）。
-
- * workspace 注入与响应归属校验沿用 dashboard 模块 dashboardApi 的约定。
+/** 指标语义层 REST API（`/v1/workspaces/{workspace_id}/metrics/*`）。
+ *
+ * 请求经 utils/engineApi 发出：工作空间取自路径，成功信封里的 data 直接交给调用方。
  */
 
-import {
-  getCurrentDatasourceWorkspaceId,
-  responseBelongsToCurrentWorkspace,
-} from '../../stores/datasourceWorkspaceStore';
-import { toDataApiUrl } from '../../utils/dataEngineUrl';
+import { dataSourceApi } from '../datasource/api/dataSourceApi';
+import { engineRequest, fetchAllPages, pickDeclared } from '../../utils/engineApi';
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const wsId = getCurrentDatasourceWorkspaceId();
-  const requestAt = wsId;
-  const target = wsId
-    ? `${url}${url.includes('?') ? '&' : '?'}workspace_id=${encodeURIComponent(wsId)}`
-    : url;
-  const response = await fetch(toDataApiUrl(target), {
-    ...init,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers },
-  });
-  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
-  if (!response.ok) {
-    // 优先展示 detail（可操作文案）；error 是错误码，只有缺 detail 时才回退
-    const detail = typeof payload.detail === 'string' && payload.detail
-      ? payload.detail
-      : typeof payload.error === 'string' ? payload.error
-      : `${response.status} ${response.statusText}`;
-    throw new Error(detail);
-  }
-  if (!responseBelongsToCurrentWorkspace(payload, requestAt)) {
-    throw new Error('workspace_changed');
-  }
-  return payload as T;
-}
+const BASE = '/v1/workspaces/{workspace_id}/metrics';
+const METRIC = `${BASE}/{metric_key}`;
+/** 列表接口每页的上限（服务端对指标、发布批次和查询追溯的声明） */
+const PAGE_SIZE = 200;
 
-const enc = encodeURIComponent;
-
-// ---- 响应类型（与后端 api_v2.py 载荷对齐） ----
+// ---- 响应类型（与知识引擎 /v1 指标接口的 data 对齐） ----
 
 export interface V2Health {
   enabled: boolean;
@@ -227,7 +202,7 @@ export interface V2DeleteMetricResult {
   projection: { status: string; detail: string };
 }
 
-/** 数据源下拉项（/api/dataagent/datasource/list）。 */
+/** 数据源下拉项（`GET …/data-sources` 的列表项）。 */
 export interface V2DatasourceOption {
   source_id?: string;
   ref: string;
@@ -238,14 +213,14 @@ export interface V2DatasourceOption {
   managed?: boolean;
 }
 
-/** 数据源目录（/api/dataagent/datasource/catalog）：表下拉的候选来源。 */
+/** 数据源目录（`GET …/data-sources/{source_id}/catalog`）：表下拉的候选来源。 */
 export interface V2SourceCatalog {
   source_id: string;
   schemas?: Array<{ name: string; tables: Array<{ name: string; type: string }> }>;
   datasets?: Array<{ name: string; type: string; format: string }>;
 }
 
-/** 表结构（/api/dataagent/datasource/schema）：维度列下拉的候选来源。 */
+/** 表结构（`GET …/catalog/tables/{table}/columns`）：维度列下拉的候选来源。 */
 export interface V2SourceSchema {
   source_id: string;
   dataset: string;
@@ -410,135 +385,127 @@ export interface V2QuerySpec {
 }
 
 export const metricsV2Api = {
-  health: () => request<V2Health>('/api/dataagent/metrics/v2/health'),
+  health: () => engineRequest<V2Health>(`${BASE}/health`),
 
-  /** 指标列表：keyword/status 筛选与分页均下推服务端；不传 page 时返回全量 */
-  listMetrics: (query: V2MetricListQuery = {}) => {
-    const params = new URLSearchParams();
-    if (query.keyword) params.set('keyword', query.keyword);
-    if (query.status && query.status !== 'all') params.set('status', query.status);
-    if (query.sort) params.set('sort', query.sort);
-    if (query.order) params.set('order', query.order);
-    if (query.page) params.set('page', String(query.page));
-    if (query.pageSize) params.set('page_size', String(query.pageSize));
-    const suffix = params.toString();
-    return request<V2MetricListResult>(
-      `/api/dataagent/metrics/v2/metrics${suffix ? `?${suffix}` : ''}`);
+  /** 指标列表：筛选和排序下推服务端；列表是游标分页的，这里取完所有页，再按 page/pageSize 切出要的那一页 */
+  listMetrics: async (query: V2MetricListQuery = {}): Promise<V2MetricListResult> => {
+    const filters = pickDeclared(
+      { keyword: query.keyword, status: query.status === 'all' ? '' : query.status, sort: query.sort, order: query.order },
+      ['keyword', 'status', 'sort', 'order'],
+    );
+    const { items, pages } = await fetchAllPages<V2MetricListItem>(BASE, { pageSize: PAGE_SIZE, query: filters });
+    const page = query.page && query.page > 0 ? query.page : 0;
+    const pageSize = query.pageSize && query.pageSize > 0 ? query.pageSize : 0;
+    return {
+      metrics: page && pageSize ? items.slice((page - 1) * pageSize, page * pageSize) : items,
+      total: pages[0]?.total ?? items.length,
+      page,
+      page_size: pageSize || items.length,
+      status_counts: (pages[0]?.status_counts as Record<string, number> | undefined) ?? {},
+    };
   },
 
-  getMetric: (key: string) =>
-    request<V2MetricDetail>(`/api/dataagent/metrics/v2/metrics/${enc(key)}`),
+  getMetric: (key: string) => engineRequest<V2MetricDetail>(METRIC, { path: { metric_key: key } }),
 
-  /** 手动新建指标（身份 + r1 口径 + 物理绑定） */
+  /** 手动新建指标（身份 + 第一个修订 + 可选的物理绑定） */
   createMetric: (payload: V2MetricCreatePayload) =>
-    request<V2CreateMetricResult>('/api/dataagent/metrics/v2/metrics', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    engineRequest<V2CreateMetricResult>(BASE, { method: 'POST', body: payload }),
 
   /** 改指标身份（名称/说明/负责人）；口径变更走 createRevision */
   updateMetric: (key: string, payload: { name?: string; description?: string; owner?: string }) =>
-    request<{ metric: V2MetricListItem }>(
-      `/api/dataagent/metrics/v2/metrics/${enc(key)}/update`, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }),
+    engineRequest<{ metric: V2MetricListItem }>(METRIC, { method: 'PATCH', path: { metric_key: key }, body: payload }),
 
   /** 新建 candidate 修订（口径不可变，改口径即新修订） */
   createRevision: (key: string, payload: V2RevisionWritePayload & { binding?: V2BindingDraft }) =>
-    request<V2CreateRevisionResult>(
-      `/api/dataagent/metrics/v2/metrics/${enc(key)}/revisions`, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }),
+    engineRequest<V2CreateRevisionResult>(`${METRIC}/revisions`, {
+      method: 'POST',
+      path: { metric_key: key },
+      body: payload,
+    }),
 
   /** 删除指标；已发布指标需 force=true（删除后服务端尽力重投影） */
   deleteMetric: (key: string, force = false) =>
-    request<V2DeleteMetricResult>(
-      `/api/dataagent/metrics/v2/metrics/${enc(key)}/delete`, {
-        method: 'POST',
-        body: JSON.stringify({ force }),
-      }),
+    engineRequest<V2DeleteMetricResult>(METRIC, {
+      method: 'DELETE',
+      path: { metric_key: key },
+      query: { force },
+    }),
 
   /** 数据源下拉（手动建指标的绑定区） */
-  datasources: () =>
-    request<{ ok: boolean; datasources: V2DatasourceOption[] }>(
-      '/api/dataagent/datasource/list'),
+  datasources: () => dataSourceApi.list(),
 
   /** 数据源下的库/表目录（源表下拉） */
-  sourceCatalog: (sourceId: string) =>
-    request<V2SourceCatalog>(
-      `/api/dataagent/datasource/catalog?source_id=${enc(sourceId)}`),
+  sourceCatalog: (sourceId: string) => dataSourceApi.catalog(sourceId),
 
   /** 表列结构（时间维度/允许维度下拉）；schema 用于同实例多库的表 */
   sourceSchema: (sourceId: string, dataset: string, schemaName = '') =>
-    request<V2SourceSchema>(
-      `/api/dataagent/datasource/schema?source_id=${enc(sourceId)}&dataset=${enc(dataset)}`
-      + (schemaName ? `&schema=${enc(schemaName)}` : '')),
+    dataSourceApi.schema(sourceId, dataset, schemaName),
 
-  context: (key: string) =>
-    request<V2SemanticContext>(`/api/dataagent/metrics/v2/metrics/${enc(key)}/context`),
+  context: (key: string) => engineRequest<V2SemanticContext>(`${METRIC}/context`, { path: { metric_key: key } }),
 
-  releases: () =>
-    request<{ releases: V2Release[] }>('/api/dataagent/metrics/v2/releases'),
+  /** 指标发布批次（当前实现里的 releases；Ontology Release 是后续阶段的另一个概念） */
+  releases: async (): Promise<{ releases: V2Release[] }> => {
+    const { items } = await fetchAllPages<V2Release>(`${BASE}/releases`, { pageSize: PAGE_SIZE });
+    return { releases: items };
+  },
 
   importOssie: (content: string) =>
-    request<V2ImportResult>('/api/dataagent/metrics/v2/ossie/import', {
-      method: 'POST',
-      body: JSON.stringify({ content }),
-    }),
+    engineRequest<V2ImportResult>(`${BASE}:import-ossie`, { method: 'POST', body: { content } }),
 
   publish: (revisionIds: string[], label: string, publishedBy: string) =>
-    request<V2PublishResult>('/api/dataagent/metrics/v2/releases/publish', {
+    engineRequest<V2PublishResult>(`${BASE}/releases:publish`, {
       method: 'POST',
-      body: JSON.stringify({ revision_ids: revisionIds, label, published_by: publishedBy }),
+      body: { revision_ids: revisionIds, label, published_by: publishedBy },
     }),
 
   confirmMapping: (mappingId: string, confirmedBy: string, reject = false) =>
-    request<{ mapping?: V2CandidateMap; mapping_id?: string; status?: string }>(
-      `/api/dataagent/metrics/v2/concept-map/${enc(mappingId)}/confirm`, {
+    engineRequest<{ mapping?: V2CandidateMap; mapping_id?: string; status?: string }>(
+      `${BASE}/concept-maps/{mapping_id}:confirm`,
+      {
         method: 'POST',
-        body: JSON.stringify(
-          reject ? { action: 'reject', confirmed_by: confirmedBy } : { confirmed_by: confirmedBy }),
+        path: { mapping_id: mappingId },
+        body: reject ? { action: 'reject', confirmed_by: confirmedBy } : { confirmed_by: confirmedBy },
       }),
 
   /** 指标已绑定的业务术语（resolved=false 是解析不到术语的历史自由文本引用） */
   listTerms: (metricKey: string) =>
-    request<V2MetricTerms>(`/api/dataagent/metrics/v2/metrics/${enc(metricKey)}/terms`),
+    engineRequest<V2MetricTerms>(`${METRIC}/terms`, { path: { metric_key: metricKey } }),
 
   /** 绑定术语（界面链路：target_ref 存 term_id，状态直接 confirmed） */
   bindTerm: (metricKey: string, termId: string, boundBy = '') =>
-    request<V2BindTermResult>(`/api/dataagent/metrics/v2/metrics/${enc(metricKey)}/terms`, {
+    engineRequest<V2BindTermResult>(`${METRIC}/terms:bind`, {
       method: 'POST',
-      body: JSON.stringify({ term_id: termId, bound_by: boundBy }),
+      path: { metric_key: metricKey },
+      body: { term_id: termId, bound_by: boundBy },
     }),
 
   unbindTerm: (metricKey: string, termId: string) =>
-    request<{ removed: boolean; reproject_required: boolean }>(
-      `/api/dataagent/metrics/v2/metrics/${enc(metricKey)}/terms`, {
-        method: 'POST',
-        body: JSON.stringify({ term_id: termId, action: 'unbind' }),
-      }),
-
-  /** 术语库候选（绑定下拉用；术语库是独立模块，直接读它的列表端点） */
-  glossaryTerms: (keyword = '') =>
-    request<{ terms: GlossaryTermOption[] }>(
-      `/api/dataagent/glossary/terms${keyword ? `?keyword=${enc(keyword)}` : ''}`),
-
-  query: (spec: V2QuerySpec) =>
-    request<V2QueryResult>('/api/dataagent/metrics/v2/query', {
+    engineRequest<{ removed: boolean; reproject_required: boolean }>(`${METRIC}/terms:unbind`, {
       method: 'POST',
-      body: JSON.stringify(spec),
+      path: { metric_key: metricKey },
+      body: { term_id: termId },
     }),
 
-  feedback: (queryId: string, feedback: 'verified' | 'rejected' | 'none', confirmedBy: string) =>
-    request<{ query_id: string; feedback: string; verified_id: string | null }>(
-      `/api/dataagent/metrics/v2/query-log/${enc(queryId)}/feedback`, {
-        method: 'POST',
-        body: JSON.stringify({ feedback, confirmed_by: confirmedBy }),
-      }),
+  /** 术语库候选（绑定下拉用；术语库是独立模块，直接读它的列表接口） */
+  glossaryTerms: async (keyword = ''): Promise<{ terms: GlossaryTermOption[] }> => {
+    const { items } = await fetchAllPages<GlossaryTermOption>(
+      '/v1/workspaces/{workspace_id}/glossary/terms',
+      { pageSize: PAGE_SIZE, query: pickDeclared({ keyword }, ['keyword']) },
+    );
+    return { terms: items };
+  },
 
-  queries: (limit = 50) =>
-    request<{ queries: V2QueryLogRow[] }>(
-      `/api/dataagent/metrics/v2/query-log?limit=${limit}`),
+  query: (spec: V2QuerySpec) =>
+    engineRequest<V2QueryResult>(`${BASE}:query`, { method: 'POST', body: spec }),
+
+  feedback: (queryId: string, feedback: 'verified' | 'rejected' | 'none', confirmedBy: string) =>
+    engineRequest<{ query_id: string; feedback: string; verified_id: string | null }>(
+      `${BASE}/query-log/{query_id}:feedback`,
+      { method: 'POST', path: { query_id: queryId }, body: { feedback, confirmed_by: confirmedBy } }),
+
+  /** 最近的查询追溯记录：limit 是读取范围（最近多少条），不是分页大小 */
+  queries: async (limit = 50): Promise<{ queries: V2QueryLogRow[] }> => {
+    const { items } = await fetchAllPages<V2QueryLogRow>(`${BASE}/query-log`, { pageSize: PAGE_SIZE, query: { limit } });
+    return { queries: items };
+  },
 };

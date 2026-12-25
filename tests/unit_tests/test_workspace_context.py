@@ -200,7 +200,7 @@ def test_scoped_metadata_lookup_reuses_only_the_selected_workspace(monkeypatch, 
             assert wc.metadata_db_ref(workspace_id) == "sqlite:///meta_bank.db"
         assert resolved == [None]
         assert wc.metadata_db_ref("ecommerce") == "sqlite:///meta_ecommerce.db"
-        with pytest.raises(wc.WorkspaceContextError, match="unknown workspace_id"):
+        with pytest.raises(wc.WorkspaceNotFound, match="unknown workspace_id"):
             wc.metadata_db_ref("missing")
         with pytest.raises(wc.WorkspaceRefNotAllowed):
             wc.validate_ref_in_workspace("bank", "metadata", "sqlite:///meta_ecommerce.db")
@@ -234,7 +234,7 @@ def test_failed_and_cleared_nested_scopes_preserve_outer_context(monkeypatch, tm
     token = wc.set_current("bank")
     try:
         original = wc.current_workspace()
-        with pytest.raises(wc.WorkspaceContextError, match="unknown workspace_id"):
+        with pytest.raises(wc.WorkspaceNotFound, match="unknown workspace_id"):
             wc.set_current("missing")
         assert wc.current_workspace() is original
         monkeypatch.setenv("JIUWENSWARM_ORCH_DB", "sqlite:///override.db")

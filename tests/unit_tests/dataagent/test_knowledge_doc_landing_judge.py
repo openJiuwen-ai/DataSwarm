@@ -37,7 +37,14 @@ from typing import Any
 import pytest
 
 from dataswarm.knowledge.engine.glossary import db as glossary_db
-from dataswarm.knowledge.engine.knowledge import api, conflict_judge, documents, landing, publication, store
+from dataswarm.knowledge.engine.knowledge import (
+    conflict_judge,
+    documents,
+    landing,
+    publication,
+    review_projection,
+    store,
+)
 from tests.unit_tests.dataagent.fixtures.knowledge_fixture import (
     prepare_metadata_db,
     seed_candidate,
@@ -440,7 +447,7 @@ def test_a2a3_same_name_dual_caliber_reason_visible_in_review(metadata_env, monk
     设计 §7-A2/A3（语义质量归评测轨道，本条只锁机制链）：两份文档分别以
     「市场部」「会员中心」限定词定义同名「新用户销售额」，后落库者经 L1 判定
     产生对齐建议（alert/block 留评审、不静默合并），评审视图
-    ``api._alignment_view`` 投影出对方名称与原因；``store.conflicts`` 同名门禁
+    ``review_projection.alignment_view`` 投影出对方名称与原因；``store.conflicts`` 同名门禁
     （既有行为，绿）继续兜底。今日抽取落库不触发判定 → 视图为空 → 本条先红。
     """
     text_a = "市场部报的新用户销售额按首次下单并完成支付口径统计。"
@@ -473,7 +480,7 @@ def test_a2a3_same_name_dual_caliber_reason_visible_in_review(metadata_env, monk
     )
 
     # 评审投影（红：无建议则视图为空）：对方名称解析、原因可读
-    view = api._alignment_view(row_b)
+    view = review_projection.alignment_view(row_b)
     assert view, "评审视图应投影落库判定的对齐建议"
     assert view[0]["other_name"] == "新用户销售额", "other_name 须解析为同名候选的标题"
     assert view[0]["relation"] == "conflict" and view[0]["action"] == "block"

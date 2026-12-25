@@ -6,7 +6,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `controller.py` | `/api/dataagent/workspaces/*` 的路由分发。页面通过这个地址拿到可选的工作空间，所以它不要求请求先选定工作空间 |
+| 接口 | HTTP 路由在 `../../service/v1/domains/workspaces.py`：`GET/POST /v1/workspaces`、`GET /v1/workspaces:current`、`PATCH/DELETE /v1/workspaces/{workspace_id}`、`GET ...:probe`、`POST ...:select`、`GET ...:context`。页面通过列表拿到可选的工作空间，所以它不要求请求先选定工作空间 |
 | `service.py` | 列表、新建、修改、删除、探测的实现 |
 
 ## 当前的行为
@@ -22,7 +22,7 @@
 
 ## 改哪里，验证哪里
 
-- `tests/unit/channel/test_workspace_layer.py`、`tests/unit_tests/dataagent/test_workspace_list_empty.py`：接口和自动创建默认工作空间。
+- `tests/unit_tests/knowledge_engine/v1/test_edke_v1_workspaces.py`、`tests/unit/channel/test_workspace_layer.py`、`tests/unit_tests/dataagent/test_workspace_list_empty.py`：接口和自动创建默认工作空间。
 - `tests/unit_tests/orchestration/test_workspace_isolation.py`：多个工作空间之间的数据隔离。
 
 ## 文档同步

@@ -10,7 +10,7 @@
  */
 import { create } from 'zustand';
 import i18n from '../i18n';
-import { toDataApiUrl } from '../utils/dataEngineUrl';
+import { EngineApiError, engineRequest, fetchAllPages, setWorkspaceSource } from '../utils/engineApi';
 
 export interface DatasourceWorkspaceSummary {
   workspace_id: string;
@@ -120,25 +120,15 @@ export const useDatasourceWorkspaceStore = create<DatasourceWorkspaceState>((set
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), WORKSPACE_TIMEOUT_MS);
       try {
-        const response = await fetch(toDataApiUrl('/api/dataagent/workspaces'), {
+        // 显式禁用浏览器启发式缓存，保证打开选择器时的强制重拉拿到最新绑定状态
+        const { items } = await fetchAllPages<DatasourceWorkspaceSummary>('/v1/workspaces', {
+          pageSize: 500,
           signal: controller.signal,
-          headers: { Accept: 'application/json' },
-          // 后端 JSON 未带 Cache-Control，显式禁用浏览器启发式缓存，
-          // 保证打开选择器时的强制重拉拿到最新绑定状态
           cache: 'no-store',
         });
-        const payload = (await response.json()) as Record<string, unknown>;
-        if (!response.ok) {
-          throw new Error(typeof payload.error === 'string' ? payload.error : `${response.status}`);
-        }
-        if (
-          !Array.isArray(payload.workspaces) ||
-          payload.workspaces.some(
-            (workspace) => !workspace || typeof workspace.workspace_id !== 'string' || !workspace.workspace_id,
-          )
-        )
+        if (items.some((workspace) => !workspace || typeof workspace.workspace_id !== 'string' || !workspace.workspace_id))
           throw new Error(i18n.t('datasourceWorkspace.invalidResponse'));
-        const workspaces = payload.workspaces as DatasourceWorkspaceSummary[];
+        const workspaces = items;
         const current = get().currentWorkspaceId;
         // A configured default, the system default, or the only workspace has
         // defined selection semantics. Multiple workspaces without either
@@ -176,58 +166,61 @@ export const useDatasourceWorkspaceStore = create<DatasourceWorkspaceState>((set
   },
 
   createWorkspace: async (params) => {
-    const response = await fetch(toDataApiUrl('/api/dataagent/workspaces'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(params),
-    });
-    const payload = (await response.json()) as { workspace?: DatasourceWorkspaceSummary; detail?: string; error?: string };
-    if (!response.ok || !payload.workspace) {
-      throw new Error(payload.detail || payload.error || `${response.status}`);
+    let workspace: DatasourceWorkspaceSummary | undefined;
+    try {
+      // data = {workspace, notify_forwarded}
+      const data = await engineRequest<{ workspace?: DatasourceWorkspaceSummary }>('/v1/workspaces', {
+        method: 'POST',
+        body: params,
+      });
+      workspace = data.workspace;
+    } catch (error) {
+      throw new Error(error instanceof EngineApiError ? error.message : String(error));
+    }
+    if (!workspace || typeof workspace.workspace_id !== 'string') {
+      throw new Error(i18n.t('datasourceWorkspace.invalidResponse'));
     }
     await get().loadWorkspaces();
-    get().setCurrentWorkspace(payload.workspace.workspace_id);
-    return payload.workspace;
+    get().setCurrentWorkspace(workspace.workspace_id);
+    return workspace;
   },
 
   updateWorkspace: async (workspaceId, params) => {
-    const response = await fetch(
-      `/api/dataagent/workspaces/${encodeURIComponent(workspaceId)}/update`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(params),
-      },
-    );
-    const payload = (await response.json()) as { workspace?: DatasourceWorkspaceSummary; detail?: string; error?: string };
-    if (!response.ok || !payload.workspace) {
-      throw new Error(payload.detail || payload.error || `${response.status}`);
+    let workspace: DatasourceWorkspaceSummary | undefined;
+    try {
+      // data 就是工作空间对象（PATCH /v1/workspaces/{workspace_id}）
+      workspace = await engineRequest<DatasourceWorkspaceSummary>('/v1/workspaces/{workspace_id}', {
+        method: 'PATCH',
+        path: { workspace_id: workspaceId },
+        body: params,
+      });
+    } catch (error) {
+      throw new Error(error instanceof EngineApiError ? error.message : String(error));
+    }
+    if (!workspace || typeof workspace.workspace_id !== 'string') {
+      throw new Error(i18n.t('datasourceWorkspace.invalidResponse'));
     }
     workspaceRequest = null;
     await get().loadWorkspaces();
-    return payload.workspace;
+    return workspace;
   },
 
   deleteWorkspace: async (workspaceId) => {
-    const response = await fetch(
-      `/api/dataagent/workspaces/${encodeURIComponent(workspaceId)}/delete`,
-      { method: 'POST', headers: { Accept: 'application/json' } },
-    );
-    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
-    if (!response.ok) {
-      return {
-        ok: false,
-        error: (payload.detail || payload.error || `${response.status}`) as string,
-      };
+    try {
+      // 被拒绝（默认空间、YAML 空间、最后一个空间）是 409，稳定错误码在 error.code
+      const data = await engineRequest<{ workspace_id: string; unbound_workspaces: string[]; warning: string }>(
+        '/v1/workspaces/{workspace_id}',
+        { method: 'DELETE', path: { workspace_id: workspaceId } },
+      );
+      // loadWorkspaces 内部自动回选 default/唯一空间并回写 localStorage；
+      // 页面挂载点 key={workspaceId} 随 currentWorkspaceId 变化自动重挂载。
+      workspaceRequest = null;
+      await get().loadWorkspaces();
+      return { ok: true, ...data };
+    } catch (error) {
+      if (error instanceof EngineApiError) return { ok: false, error_code: error.code, error: error.message };
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
-    if (payload.ok === false) {
-      return payload as unknown as DeleteWorkspaceResult;
-    }
-    // loadWorkspaces 内部自动回选 default/唯一空间并回写 localStorage；
-    // 页面挂载点 key={workspaceId} 随 currentWorkspaceId 变化自动重挂载。
-    workspaceRequest = null;
-    await get().loadWorkspaces();
-    return payload as unknown as DeleteWorkspaceResult;
   },
 }));
 
@@ -245,6 +238,9 @@ export async function ensureDatasourceWorkspaceId(): Promise<string> {
   if (!resolved.currentWorkspaceId) throw new Error(i18n.t('datasourceWorkspace.selectRequired'));
   return resolved.currentWorkspaceId;
 }
+
+// 各 api 模块经 utils/engineApi 发 /v1 请求：路径里的 {workspace_id} 缺省时按这里的当前空间解析
+setWorkspaceSource({ ensureId: ensureDatasourceWorkspaceId, currentId: getCurrentDatasourceWorkspaceId });
 
 /**
  * P2-4 并发隔离（决策四 / 二轮 R5）：治理页 API 响应写入 store 前校验。

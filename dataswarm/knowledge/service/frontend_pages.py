@@ -2,7 +2,7 @@
 """Serve the built DataSwarm SPA for the business-page iframes from the knowledge engine.
 
 The business pages and the data APIs share this runtime/origin: pages fetched from
-``/embed`` call ``/api/dataagent/*`` directly without CORS. The plugin only contributes
+``/embed`` call ``/v1/*`` directly without CORS. The plugin only contributes
 menu entries and the host-managed ``Iframe`` URL; it does not host or bundle the SPA.
 """
 from __future__ import annotations
@@ -84,7 +84,7 @@ def is_route(path: str) -> bool:
     """Return whether GET path is an SPA entry/route or a published SPA asset."""
     if path in {EMBED_PATH, EMBED_PATH + "/"} or _is_spa_path(path):
         return True
-    if path.startswith(("/api/", "/internal/", "/healthz", "/ws")):
+    if path.startswith(("/v1/", "/internal/", "/healthz", "/ws")):
         return False
     if path.startswith(("/assets/", "/third-party/")):
         return True
