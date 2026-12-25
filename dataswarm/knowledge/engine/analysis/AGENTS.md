@@ -9,7 +9,7 @@ DataSwarm 完整分析的后端编排核心。规约见 `docs/specs/S_02`（编�
 | 会话执行与模型记账 | `session_runtime.py` 处理会话业务动作与插件派发；`../../service/analysis_session.py` 校验会话归属及处理预算、交付回调 |
 | 主管插件 | `../../../extension/analysis_runtime/entry.py` 注册和释放会话 Rail，`prompts.py` 提供入口与身份提示 |
 | 会话工具适配 | `../../client/analysis_rail.py` 注册工具、追加快照、捕获实际 usage 和发送文件；通过内部 HTTP 调用执行，不直接访问账本 |
-| 原生 HTTP 动作 | `runtime_api.py` `handle`；`api.py` |
+| 原生动作 | `runtime_api.py` `handle`：按动作名执行账本动作；HTTP 路由和参数声明在 `../../service/v1/domains/analysis.py`（`/analyses…` 每个动作一个接口；宿主专属的 `analysis-sessions/{session_id}:action` 经 `../../service/analysis_session.py` 的 `handle`，只接受实例令牌） |
 | 任务生命周期 | `fetch_service.py` `submit_plan/_plan_candidate/dispatch/prepare/step/_complete/finish` |
 | 规划草案/参数前检 | `planning.py`、`planning_stage.py`、`effort.py` |
 | 事务账本 | `task_store.py`（SQLite 短 `BEGIN IMMEDIATE` / MySQL 行锁；任务与 attempts 内嵌 `state_json`） |
@@ -45,7 +45,7 @@ start → context（公共召回）
 7. 查询成功 ≠ 任务完成；多份 `results`；证据带 hash/质量/来源/版本；截断与 `unknown` 保留。
 8. 计算读取完整 hash 校验 CSV；`compute_runner` 是 Python 层约束，**不是 OS 沙箱**；父 Agent 本地文件不自动注册证据。
 9. 变化信息只追加末尾；状态快照带序号/观测时间，旧快照原位保留；历史发送后不改写（S13）。
-10. 插件负责分析推理和对话，知识服务按租约执行动作、管理证据和预算。`worker_grants.py` 在事务内分配额度，`plugin_worker.py` 记录待确认动作，结果未知禁止重跑。无插件时不在服务端调用模型。模型票据和交付确认只接受实例令牌保护的内部接口。
+10. 插件负责分析推理和对话，知识服务按租约执行动作、管理证据和预算。`worker_grants.py` 在事务内分配额度，`plugin_worker.py` 记录待确认动作，结果未知禁止重跑。无插件时不在服务端调用模型。模型票据和交付确认只接受实例令牌保护的 `/v1/workspaces/{workspace_id}/analysis-sessions/{session_id}:*` 会话操作，不接受模型可调用的 `/analyses…` 接口。
 
 ## 改哪里，验证哪里
 

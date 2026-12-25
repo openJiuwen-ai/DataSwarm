@@ -34,7 +34,7 @@ def _api_url() -> str:
         or (parsed.scheme != "https" and not (local and parsed.scheme == "http"))
     ):
         raise ValueError("invalid knowledge service URL")
-    return base.rstrip("/") + "/api/dataagent/metrics/embedding-config"
+    return base.rstrip("/") + "/v1/settings/embedding"
 
 
 class EmbeddingSettings:

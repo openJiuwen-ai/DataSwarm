@@ -6,7 +6,7 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/{semantic,metrics,glossary}`、`metrics/{store,versioning,semantic_link}` |
-| 最近一次修订日期 | 2026-12-17 |
+| 最近一次修订日期 | 2026-12-24 |
 | 关联 feature | F_07_ontology-workbench.md、[F_12](../features/F_12_graph-settings-extension.md) |
 
 ## 范围 / 边界
@@ -23,7 +23,7 @@
 
 ## 不变量
 
-1. **OSSIE 导入**：`metrics/api_v2.py` 将文件交给 `versioning/ossie_import.py` 先解析，再由 `import_sources.py` 按数据集 `source_id`、模型级 `source_id`、旧 `datasource_alias` 推导当前工作空间有效源；别名只允许精确 ID 或唯一名称，缺失/歧义**不回退默认库**。
+1. **OSSIE 导入**：`service/v1/domains/metrics.py`（`POST /v1/workspaces/{workspace_id}/metrics:import-ossie`）将文件交给 `versioning/ossie_import.py` 先解析，再由 `import_sources.py` 按数据集 `source_id`、模型级 `source_id`、旧 `datasource_alias` 推导当前工作空间有效源；别名只允许精确 ID 或唯一名称，缺失/歧义**不回退默认库**。
 2. 可用请求 `source_bindings` 映射逻辑源，单逻辑源可用 `source_id` 覆盖；实际源同时决定方言和表列绑定，声明方言须一致；多数据集分别使用各自源。
 3. `ossie.py` 以显式指标 `dataset` 或唯一表达式前缀确定归属；列映射只包含公式/时间/维度/固定过滤/维度关联所需的本表列；无法解析公式时保留全量声明。
 4. 重导入复用相同绑定；**已发布绑定不就地改写**，改变源/表/映射须新建修订；导入候选仍须经发布时的当前语义快照表列校验。
@@ -41,7 +41,7 @@
 
 ### 本体工作台
 
-`semantic/workbench*` 提供工作空间内目录、实体结构、业务关系与领域视图读写；入口 `/api/dataagent/semantic/workbench`。实体复用 `term:<term_id>`，定义仍由术语库维护；属性与映射附加于该身份。保存比较修订号，物理配置钉定源代际与快照，读取不回退历史绑定。视图仅保存成员 ID 和布局，不形成定义或召回范围。业务连线仅参与已声明语义消费，不自动授权 SQL join。
+`semantic/workbench*` 提供工作空间内目录、实体结构、业务关系与领域视图读写；入口 `GET/POST /v1/workspaces/{workspace_id}/semantic/workbench`。实体复用 `term:<term_id>`，定义仍由术语库维护；属性与映射附加于该身份。保存比较修订号，物理配置钉定源代际与快照，读取不回退历史绑定。视图仅保存成员 ID 和布局，不形成定义或召回范围。业务连线仅参与已声明语义消费，不自动授权 SQL join。
 
 - 绑定到整张表且没有绑定到具体列的术语，代表这张表对应的业务对象：`GET workbench` 把它报告为 `entity`，并按当前快照派生结构（`details.entity.derived=true`、`revision=0`，属性取表的全部列，映射指向该表）。派生结构不写入 `dw_ontology_workbench`，不进入分析使用的实体种子；在工作台保存后才成为正式的实体结构；保存之前不能使用来源数据预览，预览只按已保存的映射读取。已有保存结构的实体以保存内容为准；绑定的表不在当前快照里时仍按术语返回。
 - `GET workbench` 返回当前业务目录、关系、物理表列选项和领域视图；不执行模型、业务 SQL 或新采样。`POST workbench` 通过 `action` 明确创建知识、保存定义/实体/关系/视图、创建知识修订或启用知识。
@@ -52,7 +52,7 @@
 - `remove-view/remove-relation` 比较当前修订并与移除事件同事务提交，只允许领域视图和手动关系；派生关系回所属定义维护。实体属性移除通过完整结构保存，物理字段不删除。
 - `POST workbench action=history` 读取最近追加事件（不含图投影同步；工作空间级列表中每条关系变化只出现一次，知识事件带 `title`）；`preview` 在显式动作下经 `datasource.access.read` 按保存映射读取最多 10 行、20 个非敏感列，读取后再检源/快照/敏感范围；`inspect-usage` 使用真实 `analysis.service.build_context` 返回召回材料，另带 `route_reasons`、`shortcut`，`metrics` 含术语直达已选的指标，不执行业务查询或生成答案。
 
-- 导入：`metrics/api_v2.py` → `versioning/ossie_import.py` → `metrics/import_sources.py`。
+- 导入：`service/v1/domains/metrics.py` → `versioning/ossie_import.py` → `metrics/import_sources.py`。
 - 发布：`versioning/publish.py`（校验 + 提交前锁定/复核）+ `metrics/semantic_link/core.py`（校验全部必需绑定）。
 - 影响：`semantic/source_changes.py`（源级事件、旧快照归档、失效、源状态同事务）、`semantic/impact.py`（表列事件事务内传播旧物理影响）、`semantic/associations.py`（带源代际的原始物理关联及逐条失效事件）、`semantic/side_effects.py`（向量/图清理任务，由 `jobs.py` 按工作空间调度、失败持久重试）、`semantic/availability_impact.py`（发布资格）。
 - 读侧保护：`semantic/repository.py`（当前源/代际检查保护快照与维值读侧）、`semantic/vector_store.py`（以源代际和快照过滤旧索引）、`knowledge/lifecycle.py`（派生最终写入前重新核验源代际）。

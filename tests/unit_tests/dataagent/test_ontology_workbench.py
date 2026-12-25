@@ -3,15 +3,18 @@
 
 import copy
 import json
-from urllib.parse import urlparse, parse_qs
 
 import pytest
 
-from dataswarm.knowledge.engine.common import workspace_context
+from dataswarm.knowledge.engine.common import workspace_context, workspace_store
 from dataswarm.knowledge.engine.common.meta_db import _connect, _exec
 from dataswarm.knowledge.engine.glossary import db as terms
-from dataswarm.knowledge.engine.semantic import api, browser, workbench as wb, workbench_store as models
+from dataswarm.knowledge.engine.semantic import browser
+from dataswarm.knowledge.engine.semantic import workbench as wb
+from dataswarm.knowledge.engine.semantic import workbench_store as models
 from dataswarm.knowledge.engine.semantic.model import ColumnMeta, DataSourceMeta, MetadataSnapshot, TableMeta
+from dataswarm.knowledge.service.v1.domains import semantic as semantic_v1  # noqa: F401  # 登记 /v1 语义层接口
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call
 
 
 @pytest.fixture
@@ -41,6 +44,20 @@ def model_env(monkeypatch, semantic_db):
     conn.commit()
     conn.close()
     return sources, snapshot, columns
+
+
+@pytest.fixture
+def default_workspace(semantic_db, monkeypatch, tmp_path):
+    """/v1 的地址里带工作空间编号：让 default 工作空间指向本用例的临时元库。"""
+    config = tmp_path / "datasource.yaml"
+    config.write_text(
+        json.dumps({"default_db": "sqlite://unused.db", "metadata_db": f"sqlite://{semantic_db}"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(workspace_context, "_config_path", lambda: config)
+    monkeypatch.setattr(workspace_store, "_registry_path", lambda: tmp_path / "workspaces.db")
+    monkeypatch.delenv("JIUWENSWARM_DATASOURCE_DB", raising=False)
+    monkeypatch.delenv("JIUWENSWARM_ORCH_DB", raising=False)
 
 
 def create_entity(name="订单"):
@@ -96,22 +113,13 @@ def test_entities_reuse_terms_and_views_persist_references(model_env):
     assert models.records("view")[0]["id"] == view["id"]
 
 
-def test_workbench_request_validates_workspace_once(monkeypatch, semantic_db, tmp_path):
+def test_workbench_request_validates_workspace_once(monkeypatch, default_workspace):
     """Real HTTP dispatch and catalog reads share one validated workspace per request."""
     import threading
     from urllib.request import urlopen
 
-    from dataswarm.knowledge.engine.common import workspace_store
     from dataswarm.knowledge.service import __main__ as service
 
-    config = tmp_path / "datasource.yaml"
-    config.write_text(
-        json.dumps({"default_db": "sqlite://unused.db", "metadata_db": f"sqlite://{semantic_db}"}),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(workspace_context, "_config_path", lambda: config)
-    monkeypatch.setattr(workspace_store, "_registry_path", lambda: tmp_path / "workspaces.db")
-    monkeypatch.delenv("JIUWENSWARM_DATASOURCE_DB", raising=False)
     for number in range(10):
         terms.create_term({"name": f"业务概念{number}", "definition": "工作台目录读取回归"})
     calls = []
@@ -127,10 +135,10 @@ def test_workbench_request_validates_workspace_once(monkeypatch, semantic_db, tm
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        url = f"http://127.0.0.1:{server.server_address[1]}/api/dataagent/semantic/workbench?workspace_id=default"
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1/workspaces/default/semantic/workbench"
         for expected in (1, 2):
             with urlopen(url, timeout=10) as response:
-                catalog = json.load(response)
+                catalog = json.load(response)["data"]
             assert len(catalog["items"]) == 10
             assert len(calls) == expected
     finally:
@@ -312,25 +320,11 @@ def test_workspace_records_are_isolated_even_in_shared_connection(model_env, mon
     assert models.records("entity") == []
 
 
-def test_api_reports_revision_conflict(model_env):
+def test_api_reports_revision_conflict(model_env, default_workspace):
     identity = create_entity()
     body = {"action": "save-entity", "id": identity, "revision": 0, "properties": []}
-
-    class Handler:
-        result = None
-
-        def _query_arg(self, parsed, key):
-            return parse_qs(parsed.query).get(key, [""])[0]
-
-        def _write_json(self, status, data):
-            self.result = status, data
-
-    handler = Handler()
-    from unittest.mock import patch
-
-    with patch.object(api, "_read_body", return_value=body):
-        api.handle_post(handler, urlparse("/api/dataagent/semantic/workbench"))
-    assert handler.result[0] == 409
+    status, payload = call("PATCH", "/v1/workspaces/default/semantic/workbench", body)
+    assert (status, payload["error"]["code"]) == (409, "REVISION_CONFLICT")
 
 
 def test_entity_creation_rolls_back_term_if_model_write_fails(model_env, monkeypatch):
@@ -401,6 +395,7 @@ def test_entity_binding_seeds_existing_physical_expansion(model_env, monkeypatch
 
 def test_dual_dialect_workbench_schema_is_complete():
     from pathlib import Path
+
     import sqlglot
 
     root = Path(__file__).resolve().parents[3] / "deploy/schema/ddl"
@@ -449,35 +444,29 @@ def test_stale_existing_context_is_removed_when_no_longer_recalled(model_env):
     assert "ontology_context" not in result["packs"]
 
 
-def test_workbench_http_roundtrip_saves_and_reloads_metadata(model_env):
+def test_workbench_http_roundtrip_saves_and_reloads_metadata(model_env, default_workspace):
     """Exercise real handler body decoding and response serialization over loopback."""
     import threading
-    from http.server import ThreadingHTTPServer
     from urllib.request import Request, urlopen
-    from dataswarm.knowledge.service.handler_base import EngineRequestHandler
 
-    class Handler(EngineRequestHandler):
-        def do_GET(self):
-            api.handle_get(self, urlparse(self.path))
+    from dataswarm.knowledge.service import __main__ as service
 
-        def do_POST(self):
-            api.handle_post(self, urlparse(self.path))
-
-        def log_message(self, format, *args):
-            return
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = service.create_server("127.0.0.1", 0)
+    service.install_handler(server)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        url = f"http://127.0.0.1:{server.server_port}/api/dataagent/semantic/workbench"
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1/workspaces/default/semantic/workbench"
 
         def request(body=None):
             req = Request(
-                url, json.dumps(body).encode() if body else None, headers={"Content-Type": "application/json"}
+                url,
+                json.dumps(body).encode() if body else None,
+                method="PATCH" if body else "GET",
+                headers={"Content-Type": "application/json"},
             )
             with urlopen(req, timeout=5) as response:
-                return json.load(response)
+                return json.load(response)["data"]
 
         entity = request({"action": "create-knowledge", "kind": "entity", "name": "商品", "definition": "可交易的物品"})
         view = request({"action": "save-view", "name": "商品业务", "members": [entity["id"]]})
@@ -667,8 +656,9 @@ def test_published_revision_can_be_edited_and_atomically_replaces_previous(model
 
 def test_manual_measures_relation_discovers_current_metric_without_graph_projection(model_env, monkeypatch):
     from types import SimpleNamespace
+
     from dataswarm.knowledge.engine.analysis import graph_expand
-    from dataswarm.knowledge.engine.analysis.model import RecallHit, RoadResult, GRAPH_MEASURES_PREFIX
+    from dataswarm.knowledge.engine.analysis.model import GRAPH_MEASURES_PREFIX, RecallHit, RoadResult
     from dataswarm.knowledge.engine.metrics import semantic_link
 
     identity = create_entity("实收金额概念")
@@ -775,10 +765,11 @@ def test_applies_relation_extends_rule_selection_and_removal_restores_original_s
 
 
 def test_authored_measures_link_reads_real_metric_rows_and_bindings(model_env, monkeypatch):
-    from dataswarm.knowledge.engine.metrics import store as metrics, semantic_link
-    from dataswarm.knowledge.engine.metrics.model import Binding, ExpressionSpec, MetricRevision
     from dataswarm.knowledge.engine.analysis import graph_expand
     from dataswarm.knowledge.engine.analysis.model import RecallHit, RoadResult
+    from dataswarm.knowledge.engine.metrics import semantic_link
+    from dataswarm.knowledge.engine.metrics import store as metrics
+    from dataswarm.knowledge.engine.metrics.model import Binding, ExpressionSpec, MetricRevision
 
     identity = create_entity("收款业务")
     wid = models.workspace()

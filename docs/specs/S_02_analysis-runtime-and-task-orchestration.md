@@ -5,8 +5,8 @@
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `dataswarm/knowledge/engine/analysis/{runtime_api,api,contracts,fetch_service,task_store,planning,planning_stage,effort,lifecycle,worker_grants,recovery,transient,worker_materials,plugin_worker,behavior_policy,execute}.py`、`dataswarm/extension/{analysis_runtime,analysis_worker}/`、`dataswarm/knowledge/client/{analysis_rail,analysis_task_tool}.py` |
-| 最近一次修订日期 | 2026-12-17 |
+| 关联模块 | `dataswarm/knowledge/engine/analysis/{runtime_api,contracts,fetch_service,task_store,planning,planning_stage,effort,lifecycle,worker_grants,recovery,transient,worker_materials,plugin_worker,behavior_policy,execute}.py`、`dataswarm/knowledge/service/v1/domains/analysis.py`、`dataswarm/extension/{analysis_runtime,analysis_worker}/`、`dataswarm/knowledge/client/{analysis_rail,analysis_task_tool}.py` |
+| 最近一次修订日期 | 2026-12-24 |
 | 关联 feature | [F_02](../features/F_02_analysis-session-in-knowledge-service.md)、[F_10](../features/F_10_analysis-worker-extension.md)、[F_11](../features/F_11_analysis-host-dialogue.md)、[F_13](../features/F_13_backend-system-extensions.md) |
 
 ## 范围 / 边界
@@ -34,12 +34,12 @@
 
 ## 接口契约
 
-- 知识服务持有任务、证据、全局预算与报告。`dataswarm-start` 从 `dataswarm/extension/analysis_worker/` 首次预置取数插件，尊重已有版本和后续卸载。缺少插件时可保存有效计划，返回 `analysis_worker_unavailable`，保留任务和证据。恢复插件后用 `dispatch` 派发计划或用 `fetch-run` 续跑中断任务。公开 HTTP 的 `fetch-run` 不发起推理。安装并启用 `dataswarm.analysis.worker` 后，系统插件在主管 `analysis_task` 事件内注册和启动原生 SubAgent，分别等待，按最先完成的一组交回结果。任务派发与领取额度在同一事务内完成，服务不再为同一租约启动本地 worker。AgentServer 只通过本机令牌保护的 `/internal/analysis/session` 提交业务动作和结算，服务不可用时明确失败。
+- 知识服务持有任务、证据、全局预算与报告。`dataswarm-start` 从 `dataswarm/extension/analysis_worker/` 首次预置取数插件，尊重已有版本和后续卸载。缺少插件时可保存有效计划，返回 `analysis_worker_unavailable`，保留任务和证据。恢复插件后用 `dispatch` 派发计划或用 `fetch-run` 续跑中断任务。公开 HTTP 的 `fetch-run` 不发起推理。安装并启用 `dataswarm.analysis.worker` 后，系统插件在主管 `analysis_task` 事件内注册和启动原生 SubAgent，分别等待，按最先完成的一组交回结果。任务派发与领取额度在同一事务内完成，服务不再为同一租约启动本地 worker。AgentServer 只通过本机令牌保护的 `/v1/workspaces/{workspace_id}/analysis-sessions/{session_id}:<动作>` 与 `/v1/workspaces/{workspace_id}/analyses/{analysis_id}:<动作>` 提交业务动作和结算，服务不可用时明确失败。
 - 插件任务在派发时分配调用次数和 token 额度，未结算的额度从可用余额中扣除，实际用量在 `worker-results` 确认时计入。子 Agent 在本地逐次检查额度和截止时间，缺失用量保留估算，最后一次调用只允许完成或声明无法执行。取数插件 1.2.0 使用主管提供的 `worker_scope` 绑定当前事件，随包携带取数动作 schema。主管仍沿用原模型票据。插件批次仅支持同一会话运行期间收取，进程中断恢复不在此模式的保证范围内。
 - 内部会话协议：每次携带 `session_id/workspace_id/analysis_id`，服务端按持久 owner 校验；模型不能提交预算结算和交付确认。插件批次句柄仅在当前会话运行期间有效。服务重启沿用原账本和租约，不重置预算。
 
-- 会话 rail：`dataswarm/knowledge/client/analysis_rail.py` 的 `AnalysisRuntimeRail`——技能加载后暴露工具，绑定会话/空间和工具窗口，捕获模型 usage、追加状态快照并发送报告；插件调用公开的 DeepAgent Rail 接口，不再依赖基座转发文件。分析结束后，rail 不再拦截 Agent 自己发起的取数命令和发送文件；分析进行中的限制保持，分析状态查不到时保持拦截。`engine/analysis/session_runtime.py` 处理计划和授权派发，插件维护批次；`service/analysis_session.py` 接管预算准入/结算、归属和交付确认。
-- 原生 HTTP：`runtime_api.py` 的 `handle`；`api.py` 路由。原生动作集为 `start/context/submit-plan/dispatch/fetch-prepare/fetch-step/fetch-run/read-results/status/finish`。
+- 会话 rail：`dataswarm/knowledge/client/analysis_rail.py` 的 `AnalysisRuntimeRail`——技能加载后暴露工具，绑定会话/空间和工具窗口，捕获模型 usage、追加状态快照并发送报告；插件调用公开的 DeepAgent Rail 接口，不再依赖基座转发文件。分析结束后，rail 不再拦截 Agent 自己发起的取数命令和发送文件；分析进行中的限制保持，分析状态查不到时保持拦截。`engine/analysis/session_runtime.py` 处理计划和授权派发，插件维护批次；`service/analysis_session.py` 接管预算准入/结算、归属和交付确认；对外接口为 `/v1/workspaces/{workspace_id}/analyses` 与 `/v1/workspaces/{workspace_id}/analysis-sessions/{session_id}:<动作>`（见 S17）。
+- 原生 HTTP：`service/v1/domains/analysis.py` 的 `/v1` 路由对接既有动作集，原生动作集为 `start/context/submit-plan/dispatch/fetch-prepare/fetch-step/fetch-run/read-results/status/finish`。
 - 任务服务：`fetch_service.py` 的 `submit_plan/_plan_candidate/dispatch/prepare/step/_complete/finish`——规划提交、执行准入、结果与最终覆盖共用权威状态。
 - 规划：`planning.py` 的 `metric_parameters`、`PlanValidationError`——发布指标参数错误退回草案，不混成 SQL 修复、不先消耗执行轮次。
 - 账本：`task_store.py`——SQLite 短 `BEGIN IMMEDIATE` / MySQL 会话行锁；任务与 attempts 内嵌 `state_json`，不是独立 `dw_analysis_tasks` 表。

@@ -3,21 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
 import os
 import re
 import threading
 import time
 from pathlib import Path
 
-from ..engine.analysis import budget_service as budget, fetch_service, lifecycle, task_store
-from ..engine.analysis import behavior_policy, evidence, worker_grants
+from ..engine.analysis import behavior_policy, evidence, fetch_service, lifecycle, task_store, worker_grants
+from ..engine.analysis import budget_service as budget
 from ..engine.analysis.handoff import runtime_status, task_summary
 from ..engine.analysis.session_runtime import AnalysisSession
 from ..engine.common import workspace_context
-from .internal_auth import get_struct_change_token
 
-SESSION_PATH = "/internal/analysis/session"
 _SESSIONS: dict[tuple[str, str], AnalysisSession] = {}
 _LOCK = threading.Lock()
 
@@ -59,7 +56,12 @@ def _mark_sent(analysis_id: str, paths: list[str]) -> None:
 
 
 def handle(body: dict) -> dict:
-    """Execute an authenticated host operation with explicit session ownership."""
+    """Execute a host operation with explicit session ownership.
+
+    This is the engine-side entry of the host-only analysis operations. Callers reach it through the
+    formal ``/v1`` interface, which already checked the loopback origin and the instance token and
+    installed the workspace context; in-process callers may call it directly.
+    """
     operation = str(body.get("operation") or "")
     session_id = str(body.get("session_id") or "").strip()
     if not session_id or len(session_id) > 256:
@@ -238,26 +240,3 @@ def _handle(owner: AnalysisSession, operation: str, body: dict) -> dict:
             return {"analysis_id": aid, "summary": answer["summary"]}
         return {"analysis_id": aid, "summary": ""}
     raise ValueError("unknown internal analysis operation")
-
-
-def handle_http(handler) -> None:
-    """Expose host-only operations, separate from model-callable runtime actions."""
-    if handler.client_address[0] not in {"127.0.0.1", "::1"}:
-        handler._write_json(403, {"error": "forbidden_origin"})
-        return
-    supplied = handler.headers.get("X-Jiuwen-Struct-Change-Token", "")
-    if not supplied or not hmac.compare_digest(get_struct_change_token(), supplied):
-        handler._write_json(403, {"error": "unauthorized"})
-        return
-    try:
-        length = int(handler.headers.get("Content-Length") or "0")
-        if length <= 0 or length > 16 * 1024 * 1024:
-            raise ValueError("internal request size must be between 1 byte and 16 MiB")
-        body = handler._read_body_json()
-        if not isinstance(body, dict):
-            raise ValueError("request must be an object")
-        handler._write_json(200, handle(body))
-    except PermissionError as exc:
-        handler._write_json(403, {"error": "forbidden", "detail": str(exc)})
-    except (ValueError, TypeError, KeyError) as exc:
-        handler._write_json(400, {"error": "bad_request", "detail": str(exc)})

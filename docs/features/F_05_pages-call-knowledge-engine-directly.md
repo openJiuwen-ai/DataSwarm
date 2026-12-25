@@ -40,3 +40,4 @@
 - 页面通过「同一台主机、端口 30003」的约定找到引擎。引擎的端口不是 30003 时，要在构建页面时指定 `VITE_DATASWARM_ENGINE_URL`。
 - 评测 skill 的脚本原来通过 web 入口查找数据域接口，本机的脚本已经改成直接查找知识引擎，两个远端仓库还没有同步。
 - 对话里的分析进度和报告等界面、「分析有更新」的通知方式，另行安排。
+- 2026-12-24：数据域接口统一迁到正式 `/v1` 接口，旧的 `/api/dataagent/*`、`/api/inspection/*` 已下线，页面请求经 `dataswarm/frontend/src/utils/engineApi.ts` 发往 `/v1/workspaces/{workspace_id}/...`（见 [F_17](../features/F_18_edke-v1-api-migration.md)）。本文历史地址保持原样。

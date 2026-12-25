@@ -1,22 +1,42 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""DataSwarm HTTP command-line client."""
+"""DataSwarm HTTP command-line client.
+
+每条命令对应知识引擎 ``/v1`` 的一个正式接口。成功时把成功信封里的 ``data`` 原样输出到 stdout；失败时输出
+``{"status": "error", ...}``。退出码：0 成功；1 引擎拒绝了请求；2 没连上引擎，或命令参数用错。
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import __version__
 
 # Explicit arguments win. Data requests are served by the independent knowledge service.
 _DEFAULT_ENGINE_PORT = 30003
+_TIMEOUT_S = 30
+# 列表接口自动翻页的页数上限：服务端一直给出下一页时命令也要能停下来
+_MAX_PAGES = 50
+
+# 会话选定的数据工作空间和数据源：skill 脚本链不显式传参时靠它们兜底
+_WORKSPACE_ENV = "JIUWENSWARM_WORKSPACE_ID"
+_SOURCE_ENV = "JIUWENSWARM_SOURCE_ID"
+# 调用方要在几次重试之间复用同一把幂等键时设置；没有设置时每条命令自己生成一把
+_IDEMPOTENCY_ENV = "DWCLI_IDEMPOTENCY_KEY"
+
+_CURRENT_WORKSPACE = "/v1/workspaces:current"
+_WORKSPACE = "/v1/workspaces/{workspace_id}"
+
+_PATH_VAR = re.compile(r"\{([a-z_]+)\}")
 
 
 def _env_port(*names: str) -> int:
@@ -40,151 +60,181 @@ def _resolve_default_base() -> str:
     return f"http://127.0.0.1:{port or _DEFAULT_ENGINE_PORT}"
 
 
-# int 类参数名（§6.1 类型转换）
-_INT_PARAM_NAMES = {"limit", "offset", "top_k", "sample_rows"}
-
-# 本次进程解析出的 workspace_id（main() 赋值，_call_api 注入兜底读取）。
-_ACTIVE_WORKSPACE_ID: str | None = None
-
-
 # --------------------------------------------------------------------------
-# ROUTES 定义：{group: {action: {method, path, query[], body[], flag[], path_vars}}}
+# ROUTES 定义：{group: {action: {method, path, ...}}}
+#
+# path 里的 {workspace_id} 由 --workspace-id / env 指定，都没有时先向引擎读取当前生效的工作空间；
+# 其余路径变量各对应一个同名的 --参数（rename 可以改掉参数名）。
+# query / body 列出的是命令行 --参数；ints 里的参数从命令行读进来后转成整数；
+# fixed 是写死的查询参数；text 里的正文参数另支持 --<参数名>-file 从文件读原文；
+# json_body 的命令用 --json-file 整体传请求体；listed 的列表接口自动带上分页参数并取完后面的页；
+# metadata_path 是 `--role metadata` 时改走的地址（查工作空间的元库，不针对某个数据源）；
+# workspace_path 是指定了 --workspace-id 时改走的地址（默认地址读取的是当前生效的工作空间）。
 # --------------------------------------------------------------------------
 ROUTES: dict[str, dict[str, dict[str, Any]]] = {
-    "databases": {
-        "list": {"method": "GET", "path": "/databases", "query": ["source_id"]},
-        "tables": {"method": "GET", "path": "/databases/source/tables", "query": ["source_id", "workspace_id"]},
-        "table": {
-            "method": "GET",
-            "path": "/databases/source/tables/{table}",
-            "query": ["source_id", "workspace_id"],
-            "path_vars": ["table"],
-        },
-        "preview": {
-            "method": "GET",
-            "path": "/databases/source/tables/{table}/preview",
-            "query": ["source_id", "workspace_id", "limit"],
-            "path_vars": ["table"],
-        },
-        "search": {"method": "GET", "path": "/databases/search", "query": ["source_id", "workspace_id", "q", "top_k"]},
-        "schema-gap": {
-            "method": "GET",
-            "path": "/databases/schema-gap",
-            "query": ["source_id", "workspace_id", "business", "layers"],
-        },
-        # 批量全表 schema/索引/DDL 快照（方案批次 2 / G18）
-        "schema-snapshot": {"method": "POST", "path": "/databases/schema-snapshot", "json_body": True},
-    },
     "datasource": {
-        "read": {"method": "POST", "path": "/datasource/read", "json_body": True},
-        "probe": {"method": "GET", "path": "/datasource/probe", "query": ["db_ref", "workspace_id"]},
-        "infer": {"method": "POST", "path": "/datasource/infer", "body": ["path", "sample_rows"]},
-        "current": {"method": "GET", "path": "/datasource/current"},
-        "meta": {"method": "GET", "path": "/datasource/meta"},
-        # 数据源管理（dw-datasource-onboarding skill）。test/create 的参数随类型
-        # 动态变化（csv 只传 path，mysql 传 host/port/...），走 --json-file 整体 body；
-        # workspace_id 从 env/--workspace-id 自动注入 body（setdefault 不覆盖显式值）
-        "types": {"method": "GET", "path": "/datasource/types"},
-        "list": {"method": "GET", "path": "/datasource/list", "query": ["workspace_id"]},
-        "test": {"method": "POST", "path": "/datasource/test", "json_body": True},
-        "create": {"method": "POST", "path": "/datasource/create", "json_body": True},
-        "bind": {"method": "POST", "path": "/datasource/bind", "json_body": True},
+        "current": {
+            "method": "GET", "path": "/v1/workspaces:current", "workspace_path": "/v1/workspaces/{workspace_id}:context",
+        },
+        "meta": {
+            "method": "GET", "path": "/v1/workspaces:current", "workspace_path": "/v1/workspaces/{workspace_id}:context",
+            "fixed": {"include_sources": "false"},
+        },
+        "types": {"method": "GET", "path": "/v1/data-source-types"},
+        "list": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources", "listed": True},
+        "probe": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}:probe"},
+        "context": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}"},
+        "catalog": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog"},
+        "schema": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog/tables/{table}/columns", "query": ["schema"]},
+        "schema-columns": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog/columns"},
+        "preview": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog/tables/{table}/preview", "query": ["limit"], "ints": ["limit"]},
+        "values": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog/tables/{table}/values", "query": ["columns", "limit"], "ints": ["limit"]},
+        "count": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog/tables/{table}/count"},
+        # 数据源接入（dw-datasource-onboarding skill）。test/create 的参数随类型动态变化（csv 只传 path，
+        # mysql 传 host/port/...），走 --json-file 整体 body。
+        "test": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/data-sources:test-connection", "json_body": True},
+        "create": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/data-sources", "json_body": True},
+        "infer": {
+            "method": "POST", "path": "/v1/workspaces/{workspace_id}/data-sources:infer-schema",
+            "body": ["path", "sample_rows"], "ints": ["sample_rows"],
+        },
+    },
+    "databases": {
+        "list": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog/schemas", "listed": True},
+        "tables": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog/tables", "listed": True},
+        "table": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog/tables/{table}"},
+        "preview": {
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog/tables/{table}/page", "query": ["offset", "limit"], "ints": ["offset", "limit"],
+        },
+        "search": {
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog/tables:search", "query": ["q", "top_k"], "ints": ["top_k"],
+        },
+        "schema-gap": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog:schema-gap", "query": ["business", "layers"]},
+        # 批量全表 schema/索引/DDL 快照（方案批次 2 / G18）
+        "schema-snapshot": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/catalog/tables:schema-snapshot", "json_body": True},
     },
     "sql": {
         "run": {
-            "method": "POST",
-            "path": "/sql/run",
-            "body": ["source_id", "db_ref", "sql", "limit", "role", "workspace_id"],
+            "method": "POST", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/sql:execute", "metadata_path": "/v1/workspaces/{workspace_id}/metadata-sql:execute",
+            "body": ["sql", "limit"], "ints": ["limit"], "text": ["sql"],
         },
         "explain": {
-            "method": "POST",
-            "path": "/sql/explain",
-            "body": ["source_id", "db_ref", "sql", "role", "workspace_id"],
+            "method": "POST", "path": "/v1/workspaces/{workspace_id}/data-sources/{source_id}/sql:preview", "metadata_path": "/v1/workspaces/{workspace_id}/metadata-sql:preview",
+            "body": ["sql", "mode"], "text": ["sql"],
         },
     },
     "dashboard": {
-        "dimensions": {"method": "GET", "path": "/dashboard/dimensions"},
-        "dashboards": {"method": "GET", "path": "/dashboard/dashboards"},
-        "dashboards-create": {"method": "POST", "path": "/dashboard/dashboards", "json_body": True},
-        "cards": {"method": "GET", "path": "/dashboard/dashboards/{id}/cards", "path_vars": ["id"]},
-        "render": {"method": "POST", "path": "/dashboard/cards/{id}/render", "path_vars": ["id"], "json_body": True},
-        "import-from-report": {"method": "POST", "path": "/dashboard/import-from-report", "json_body": True},
+        "dimensions": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/dimensions", "listed": True},
+        "dashboards": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/dashboards", "listed": True},
+        "dashboards-create": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/dashboards", "json_body": True},
+        "cards": {
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/dashboards/{dashboard_id}/cards", "rename": {"dashboard_id": "id"},
+        },
+        "render": {
+            "method": "POST", "path": "/v1/workspaces/{workspace_id}/dashboards/{dashboard_id}/cards/{card_id}:render", "json_body": True,
+        },
+        "import-from-report": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/dashboards:import-from-report", "json_body": True},
     },
     "inspection": {
-        "persist": {"method": "POST", "path": "/api/inspection/persist", "json_body": True, "absolute_path": True},
+        "persist": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/inspection-results:persist", "json_body": True},
         "findings": {
-            "method": "GET",
-            "path": "/api/inspection/findings",
-            "query": ["run_id", "q", "selector", "limit", "workspace_id"],
-            "absolute_path": True,
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/inspection-findings", "query": ["run_id", "q", "selector", "limit"],
+            "ints": ["limit"],
         },
-        "fix-persist": {
-            "method": "POST",
-            "path": "/api/inspection/fix/persist",
-            "json_body": True,
-            "absolute_path": True,
-        },
+        "fix-persist": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/inspection-fixes:persist", "json_body": True},
     },
     # ---- 指标语义层 V2（Ossie 导入/发布投影/双通路查询；旧 v1 metric 组已退役）----
     "metric-v2": {
-        "recall": {"method": "GET", "path": "/metrics/v2/recall", "query": ["q", "limit", "source_id", "db_ref"]},
-        "list": {"method": "GET", "path": "/metrics/v2/metrics"},
-        "get": {"method": "GET", "path": "/metrics/v2/metrics/{key}", "path_vars": ["key"]},
-        "context": {"method": "GET", "path": "/metrics/v2/metrics/{key}/context", "path_vars": ["key"]},
-        "releases": {"method": "GET", "path": "/metrics/v2/releases"},
-        "health": {"method": "GET", "path": "/metrics/v2/health"},
-        "queries": {"method": "GET", "path": "/metrics/v2/query-log", "query": ["limit"]},
-        "import-ossie": {"method": "POST", "path": "/metrics/v2/ossie/import", "json_body": True},
-        "publish": {"method": "POST", "path": "/metrics/v2/releases/publish", "json_body": True},
+        "recall": {
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/recall", "query": ["q", "limit", "source_id"], "ints": ["limit"],
+        },
+        "list": {
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics", "listed": True,
+            "query": ["keyword", "status", "sort", "order"],
+        },
+        "get": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/{metric_key}", "rename": {"metric_key": "key"}},
+        "context": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/{metric_key}/context", "rename": {"metric_key": "key"}},
+        "releases": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/releases", "listed": True},
+        "health": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/health"},
+        "queries": {
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/query-log", "query": ["limit"], "ints": ["limit"], "listed": True,
+        },
+        "import-ossie": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics:import-ossie", "json_body": True},
+        "publish": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics/releases:publish", "json_body": True},
         "confirm": {
-            "method": "POST",
-            "path": "/metrics/v2/concept-map/{id}/confirm",
-            "path_vars": ["id"],
-            "json_body": True,
+            "method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics/concept-maps/{mapping_id}:confirm", "json_body": True,
+            "rename": {"mapping_id": "id"},
         },
-        # 术语绑定（界面链路同端点）：bind 直接 confirmed，unbind 走 action=unbind
-        "terms": {"method": "GET", "path": "/metrics/v2/metrics/{key}/terms", "path_vars": ["key"]},
+        # 术语绑定：bind 直接生效；解绑是另一个接口
+        "terms": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/{metric_key}/terms", "rename": {"metric_key": "key"}},
         "bind-term": {
-            "method": "POST",
-            "path": "/metrics/v2/metrics/{key}/terms",
-            "path_vars": ["key"],
-            "json_body": True,
+            "method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics/{metric_key}/terms:bind", "json_body": True,
+            "rename": {"metric_key": "key"},
         },
-        "query": {"method": "POST", "path": "/metrics/v2/query", "json_body": True},
-        "explore": {"method": "POST", "path": "/metrics/v2/explore", "json_body": True},
+        "unbind-term": {
+            "method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics/{metric_key}/terms:unbind", "json_body": True,
+            "rename": {"metric_key": "key"},
+        },
+        "query": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics:query", "json_body": True},
+        "explore": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics:explore", "json_body": True},
         "feedback": {
-            "method": "POST",
-            "path": "/metrics/v2/query-log/{id}/feedback",
-            "path_vars": ["id"],
-            "json_body": True,
+            "method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics/query-log/{query_id}:feedback", "json_body": True,
+            "rename": {"query_id": "id"},
         },
     },
     # ---- 术语库 / 语义数据面（一期接线：指标召回术语扩展 + nl2sql 混合召回）----
     "glossary": {
-        "resolve": {"method": "GET", "path": "/glossary/resolve", "query": ["q", "limit"]},
+        "resolve": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/glossary:resolve", "query": ["q", "limit"], "ints": ["limit"]},
     },
     "semantic": {
-        "field-context": {"method": "POST", "path": "/semantic/field-context", "json_body": True},
+        "field-context": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/semantic/field-context", "json_body": True},
         "vector-recall": {
-            "method": "GET",
-            "path": "/semantic/vector-recall",
-            "query": ["source_id", "db_ref", "q", "limit"],
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/semantic/vector-recall", "query": ["source_id", "q", "limit"],
+            "ints": ["limit"],
         },
         "value-matches": {
-            "method": "GET",
-            "path": "/semantic/value-matches",
-            "query": ["source_id", "db_ref", "q", "limit"],
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/semantic/value-matches", "query": ["source_id", "q", "limit"],
+            "ints": ["limit"],
         },
-        "joins": {"method": "GET", "path": "/semantic/joins", "query": ["source_id", "status", "level"]},
-        "joins-confirm": {"method": "POST", "path": "/semantic/joins/confirm", "json_body": True},
+        "joins": {
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/semantic/joins", "query": ["source_id", "status", "level"],
+        },
+        "joins-confirm": {
+            "method": "POST", "path": "/v1/workspaces/{workspace_id}/semantic/joins/{join_node_id}:confirm", "json_body": True,
+        },
     },
     # ---- 数据分析四层链路（方案 docs/architecture/data-analysis-flow-target-v0.6.html）----
     "analysis": {
-        "runtime": {"method": "POST", "path": "/analysis/runtime", "json_body": True},
-        "sessions": {"method": "GET", "path": "/analysis/sessions"},
-        "session": {"method": "GET", "path": "/analysis/sessions/{id}", "path_vars": ["id"]},
+        "runtime": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/analyses", "json_body": True, "runtime": True},
+        "sessions": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/analyses", "query": ["session_id"], "listed": True},
+        "session": {
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/analyses/{analysis_id}", "rename": {"analysis_id": "id"},
+        },
     },
 }
+
+# `analysis runtime` 把任务协议的每个动作送到它各自的正式接口。技能脚本 runtime_cli.py 交上来的仍是
+# {"action", "payload"}：start 的 payload 就是请求体；其余动作把 payload.analysis_id 放进路径，剩下的
+# 参数原样作为请求体。
+_ANALYSIS_ACTIONS = {
+    "context": "context", "submit-plan": "submit-plan", "dispatch": "dispatch", "review-core": "review-core",
+    "compute-results": "compute-results", "read-results": "read-results", "fetch-prepare": "fetch-prepare",
+    "fetch-step": "step", "fetch-run": "run", "finish": "finish",
+}
+
+
+class _Usage(Exception):
+    """命令参数用错：消息原样输出给调用方，退出码 2。"""
+
+
+class _Request(NamedTuple):
+    """一条命令收集出来的请求；path 里的占位符还没有填。"""
+
+    method: str
+    path: str
+    query: dict[str, Any]
+    values: dict[str, Any]
+    body: dict[str, Any] | None
 
 
 def _emit(payload: dict) -> None:
@@ -193,34 +243,8 @@ def _emit(payload: dict) -> None:
 
 
 # --------------------------------------------------------------------------
-# IO 协议辅助（方案 §6.1：flag 为主，结构化参数走 @file / --json-file / stdin）
+# IO 协议辅助（flag 为主；结构化参数走 --json-file / stdin）
 # --------------------------------------------------------------------------
-def _resolve_value(val):
-    """解析参数值：`@file` 前缀 → 读文件并 JSON 解析；否则原样返回。
-
-    文件按 UTF-8 编码读取。文件不存在 → FileNotFoundError；
-    内容非合法 JSON → ValueError。
-    """
-    if isinstance(val, str) and val.startswith("@"):
-        text = Path(val[1:]).read_text(encoding="utf-8")
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"@file 内容不是合法 JSON: {val[1:]} ({exc})") from exc
-    return val
-
-
-def _convert_ints(params: dict, int_names: set[str]) -> dict:
-    """把 int 类参数值从 str 转 int（§6.1 类型转换）。非法值抛 ValueError。"""
-    out = {}
-    for k, v in params.items():
-        if k in int_names and isinstance(v, str):
-            out[k] = int(v)  # 非数字抛 ValueError（调用方转 exit 2）
-        else:
-            out[k] = v
-    return out
-
-
 def _read_json_body(json_file: str) -> dict:
     """读整体 JSON body：'-' = stdin，否则文件路径。非法 JSON 抛 ValueError。"""
     if json_file == "-":
@@ -239,112 +263,215 @@ def _read_json_body(json_file: str) -> dict:
     return parsed
 
 
+def _json_body(args: argparse.Namespace) -> dict:
+    if not args.json_file:
+        raise _Usage("该命令需要 --json-file <path> 或 -（stdin）")
+    return _read_json_body(args.json_file)
+
+
+def _convert_ints(params: dict, int_names: tuple[str, ...] | list[str]) -> dict:
+    """把 int 类参数值从 str 转 int。非法值抛 ValueError，消息里带参数名。"""
+    out = {}
+    for key, value in params.items():
+        try:
+            out[key] = int(value) if key in int_names and isinstance(value, str) else value
+        except ValueError as exc:
+            raise ValueError(f"{key}={value!r} 不是整数") from exc
+    return out
+
+
 def _call_api(
     method: str,
     path: str,
-    query_params: dict | None = None,
+    query: dict | None = None,
     body: dict | None = None,
     base: str = "",
     *,
-    absolute_path: bool = False,
+    idempotency_key: str | None = None,
 ) -> dict:
-    """调用 dataagent REST API。
+    """Call one ``/v1`` operation of the knowledge engine.
 
-    absolute_path=True 时 path 为完整 API 路径（如 /api/inspection/persist），
-    不再拼接 /api/dataagent 前缀。
+    Returns:
+        The success envelope ``{"request_id", "trace_id", "data"}``, or an error payload that always has
+        ``status: "error"`` and, when the engine answered, ``http_code`` with the stable ``error`` code.
     """
     base = base.rstrip("/") or _resolve_default_base()
-    # workspace 注入兜底（收敛点）：wait 等特判分支不经过通用 query 组装，历史上
-    # 两次漏传 workspace（json_body 一次、instance wait 一次）→ 多工作空间下必挂
-    # 400 WORKSPACE_CONTEXT_REQUIRED。未显式携带才注入；absolute_path 路由沿用
-    # 通用分支的"不注入"约定（inspection 等由 json_body 分支自行注入）。
-    _ws = _ACTIVE_WORKSPACE_ID
-    if _ws and not absolute_path and not (query_params or {}).get("workspace_id"):
-        query_params = {**(query_params or {}), "workspace_id": _ws}
-    url = f"{base}{path}" if absolute_path else f"{base}/api/dataagent{path}"
-    if query_params:
-        qs = {k: v for k, v in query_params.items() if v is not None}
-        if qs:
-            url += "?" + urllib.parse.urlencode(qs)
-
+    url = base + path
+    supplied = {key: value for key, value in (query or {}).items() if value is not None}
+    if supplied:
+        url += "?" + urllib.parse.urlencode(supplied)
     if method == "GET":
         req = urllib.request.Request(url)
     else:
         data = json.dumps(body or {}, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("Content-Type", "application/json; charset=utf-8")
+    req.add_header("Accept", "application/json")
+    if idempotency_key:
+        req.add_header("Idempotency-Key", idempotency_key)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        try:
-            err_body = json.loads(e.read().decode("utf-8"))
-        except Exception:
-            err_body = {"error": str(e)}
-        # Preserve the request context when reporting a server error.
-        sent_qs = {k: v for k, v in (query_params or {}).items() if v is not None}
-        return {"status": "error", "http_code": e.code, "sent_query": sent_qs, **err_body}
-    except urllib.error.URLError as e:
+        with urllib.request.urlopen(req, timeout=_TIMEOUT_S) as resp:
+            status = resp.status
+            payload = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return _http_error(exc)
+    except urllib.error.URLError as exc:
         return {
             "status": "error",
-            "error": f"connection failed: {e.reason}",
-            "hint": "is the DataSwarm API running on " + base + "?",
+            "error": f"connection failed: {exc.reason}",
+            "hint": "is the DataSwarm engine running on " + base + "?",
         }
-    except Exception as e:
-        return {"status": "error", "error": str(e)}
+    except (OSError, ValueError) as exc:
+        return {"status": "error", "error": f"connection failed: {exc}"}
+    if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
+        return payload
+    return {
+        "status": "error", "http_code": status, "error": "INVALID_RESPONSE",
+        "detail": "引擎的应答不是 /v1 信封，请确认知识引擎已经更新并重启",
+    }
 
 
-_SQL_ACTIONS = ("run", "explain")
+def _http_error(exc: urllib.error.HTTPError) -> dict:
+    """Turn an error response into the payload printed for a failed command."""
+    try:
+        envelope = json.loads(exc.read().decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        envelope = None
+    error = envelope.get("error") if isinstance(envelope, dict) else None
+    if not isinstance(error, dict):
+        return {
+            "status": "error", "http_code": exc.code, "error": f"HTTP_{exc.code}",
+            "detail": "引擎没有按 /v1 契约应答，请确认知识引擎已经更新并重启",
+        }
+    code = str(error.get("code") or "UNKNOWN_ERROR")
+    payload: dict[str, Any] = {
+        "status": "error", "http_code": exc.code, "error": code, "error_code": code,
+        "detail": error.get("message") or code, "retryable": bool(error.get("retryable")),
+        "request_id": envelope.get("request_id"), "trace_id": envelope.get("trace_id"),
+    }
+    if error.get("details"):
+        payload["details"] = error["details"]
+    return payload
 
 
-def _shim_sql_positional(argv: list[str]) -> list[str]:
-    """宽容解析模型常猜的简写：`dwcli sql "<SQL>"` → `dwcli sql run --sql "<SQL>"`。
+def _exit_code_for(result: dict) -> int:
+    """退出码：0 成功；1 引擎拒绝了请求；2 没连上引擎。
 
-    ROUTES 里 sql 组是 {run, explain, ddl} 三动作子命令，但模型经常直接
-    `dwcli sql "SHOW DATABASES"`（把 SQL 当位置参数）或 `dwcli sql run "SELECT …"`
-    （动作后裸 SQL），argparse 报 invalid choice / missing --sql，模型重试浪费
-    轮次。此处把动作位或首段非 flag 位置参数识别为 SQL 文本重写为 --sql 形式；
-    写操作交由服务端只读护栏拒绝并提示走 `sql ddl --confirm`。
+    ``WORKSPACE_CONTEXT_REQUIRED`` 也算 2：要先选定工作空间，重试同一个请求没有用。
     """
-    if len(argv) < 2 or argv[0] != "sql":
-        return argv
-    if argv[1] in ("-h", "--help"):
-        return argv
-    if argv[1].startswith("-"):
-        # `sql --sql "<SQL>"`：漏写动作 → 补 run（模型高频形态，
-        # argparse 报 invalid choice: --sql 会误导读模型以为语法不对）
-        return [argv[0], "run", *argv[1:]]
-    if argv[1] in _SQL_ACTIONS:
-        # 动作后裸 SQL：sql run "SELECT 1" --db-ref x → sql run --sql "SELECT 1" --db-ref x
-        if len(argv) >= 3 and not argv[2].startswith("-"):
-            return [argv[0], argv[1], "--sql", *argv[2:]]
-        return argv
-    # 动作位是 SQL 文本：分段收集（位置段并入 SQL；--flag 及其值原样保留）
-    sql_tokens: list[str] = []
-    rest: list[str] = []
-    i = 1
-    while i < len(argv):
-        tok = argv[i]
-        if tok.startswith("--"):
-            rest.append(tok)
-            if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
-                rest.append(argv[i + 1])
-                i += 2
-                continue
-        else:
-            sql_tokens.append(tok)
-        i += 1
-    if not sql_tokens:
-        return argv
-    return ["sql", "run", "--sql", " ".join(sql_tokens), *rest]
+    if (result.get("error_code") or result.get("error")) == "WORKSPACE_CONTEXT_REQUIRED":
+        return 2
+    if result.get("status") != "error":
+        return 0
+    return 1 if "http_code" in result else 2
+
+
+# --------------------------------------------------------------------------
+# 请求组装
+# --------------------------------------------------------------------------
+def _flag(name: str) -> str:
+    return f"--{name.replace('_', '-')}"
+
+
+def _request(route: dict[str, Any], args: argparse.Namespace) -> _Request:
+    """Collect the flags of one command; ``args.json_file`` must be given when the route takes one."""
+    path = route["metadata_path"] if getattr(args, "role", None) == "metadata" else route["path"]
+    query: dict[str, Any] = dict(route.get("fixed", {}))
+    query.update({name: getattr(args, name, None) for name in route.get("query", ())})
+    if route.get("listed"):
+        query.update({name: getattr(args, name, None) for name in ("page_size", "page_token")})
+    values = {name: getattr(args, name, None) for name in _PATH_VAR.findall(route["path"]) if name != "workspace_id"}
+    if route.get("json_body"):
+        body: dict[str, Any] = _json_body(args)
+    else:
+        body = {}
+        for name in route.get("body", ()):
+            value = getattr(args, name, None)
+            if value is None and name in route.get("text", ()):
+                value = _read_text(getattr(args, f"{name}_file", None), name)
+            if value is not None:
+                body[name] = value
+    try:
+        ints = route.get("ints", ())
+        query = _convert_ints(query, ints)
+        body = _convert_ints(body, ints)
+    except ValueError as exc:
+        raise _Usage(f"参数类型错误: {exc}") from exc
+    return _Request(route["method"], path, query, values, body)
+
+
+def _read_text(path: str | None, name: str) -> str | None:
+    """Read ``--<name>-file`` as raw text (``-`` is stdin); ``None`` when the flag was not given."""
+    if path is None:
+        return None
+    if path == "-":
+        return sys.stdin.buffer.read().decode("utf-8")
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise _Usage(f"读取 {_flag(name)}-file 失败: {exc}") from exc
+
+
+def _runtime_request(args: argparse.Namespace) -> _Request:
+    """Translate ``analysis runtime`` into the operation of its action."""
+    body = _json_body(args)
+    action = str(body.get("action") or "")
+    payload = body.get("payload")
+    if action == "start" and isinstance(payload, dict):
+        return _Request("POST", f"{_WORKSPACE}/analyses", {}, {}, payload)
+    analysis_id = str(payload.get("analysis_id") or "") if isinstance(payload, dict) else ""
+    if not analysis_id:
+        raise _Usage("payload.analysis_id 必填：start 的返回里有它")
+    path = f"{_WORKSPACE}/analyses/{{analysis_id}}"
+    if action == "status":
+        return _Request("GET", path, {}, {"analysis_id": analysis_id}, None)
+    if action not in _ANALYSIS_ACTIONS:
+        raise _Usage(f"不支持的分析动作: {action or '(空)'}")
+    rest = {key: value for key, value in (payload or {}).items() if key != "analysis_id"}
+    return _Request("POST", f"{path}:{_ANALYSIS_ACTIONS[action]}", {}, {"analysis_id": analysis_id}, rest)
+
+
+def _fill(route: dict[str, Any], template: str, values: dict[str, Any]) -> str:
+    """Put the path variables into ``template``; ``{workspace_id}`` is left for the caller."""
+    for name in _PATH_VAR.findall(template):
+        if name == "workspace_id":
+            continue
+        value = values.get(name)
+        if value is None or value == "":
+            hint = "：可用的数据源见 dwcli datasource current" if name == "source_id" else ""
+            raise _Usage(f"缺少必填参数 {_flag(route.get('rename', {}).get(name, name))}{hint}")
+        template = template.replace("{" + name + "}", urllib.parse.quote(str(value), safe=""))
+    return template
+
+
+def _all_pages(first: dict, method: str, path: str, query: dict, base: str) -> dict:
+    """列表接口自动取完后面的页：各页的 items 并成一页。
+
+    没取完时（后面的某一页失败，或者页数超过上限）保留 ``next_page_token``，调用方可以用
+    ``--page-token`` 接着取；某一页失败时另外带上 ``page_error``。
+    """
+    data = dict(first["data"])
+    items = list(data.get("items") or [])
+    token = data.get("next_page_token") or ""
+    later = {key: value for key, value in query.items() if key != "page_token"}
+    pages = 1
+    while token and pages < _MAX_PAGES:
+        page = _call_api(method, path, {**later, "page_token": token}, base=base)
+        if page.get("status") == "error":
+            data["page_error"] = {key: page[key] for key in ("error", "detail", "http_code", "details") if key in page}
+            break
+        items.extend(page["data"].get("items") or [])
+        pages += 1
+        token = page["data"].get("next_page_token") or ""
+    return {**first, "data": {**data, "items": items, "next_page_token": token}}
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dwcli",
-        description="数仓建仓 CLI — HTTP 客户端，调 /api/dataagent/*",
+        description="DataSwarm CLI — HTTP 客户端，调知识引擎的 /v1 接口",
     )
-    parser.add_argument("--workspace-id", default=os.environ.get("JIUWENSWARM_WORKSPACE_ID", ""), help="workspace id")
+    parser.add_argument("--workspace-id", default=os.environ.get(_WORKSPACE_ENV, ""), help="workspace id")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
         "--base",
@@ -372,53 +499,48 @@ def _build_parser() -> argparse.ArgumentParser:
         for act_name, route in actions.items():
             act_parser = act_sub.add_parser(act_name, help=f"{group_name} {act_name}")
             # 动作级注册：`dwcli datasource current --workspace-id x` 最常用形态。
-            # ROUTES query 里登记的 workspace_id 会跳过（下方循环），此处统一注册防重复。
             # default=SUPPRESS 同组级：未显式传参时保留全局从 env 解析的值。
             act_parser.add_argument(
                 "--workspace-id",
                 dest="workspace_id",
                 default=argparse.SUPPRESS,
-                help="workspace id（多工作空间；解析链 本参数 > env > 服务端默认）",
+                help="workspace id（解析链 本参数 > env JIUWENSWARM_WORKSPACE_ID > 引擎当前生效的空间）",
             )
 
-            # path 变量（如 table）。databases 组的 db 可从 --db-ref 推导（指针
-            # 自带库名，如 doris://olist），缺省不强制必填，main 里推导兜底
-            for pv in route.get("path_vars", []):
-                inferable = group_name == "databases" and pv == "db"
+            # 路径变量：参数名默认与变量同名，dest 固定用变量名
+            for name in _PATH_VAR.findall(route["path"]):
+                if name == "workspace_id":
+                    continue
+                if name == "source_id":
+                    default: Any = os.environ.get(_SOURCE_ENV) or None
+                    help_text = "数据源编号（没传时取 env JIUWENSWARM_SOURCE_ID；可用源见 dwcli datasource current）"
+                else:
+                    default, help_text = None, f"路径里的 {name}"
+                act_parser.add_argument(_flag(route.get("rename", {}).get(name, name)), dest=name, default=default,
+                                        help=help_text)
+
+            for name in (*route.get("query", ()), *(("page_size", "page_token") if route.get("listed") else ())):
+                act_parser.add_argument(_flag(name), default=None, help=f"查询参数 {name}")
+
+            # 正文参数（sql）可以从文件读原文：多行/含反引号内容经 shell 引号内联会被 cmd
+            # 拆散（Windows），统一写文件后 --sql-file 传
+            for name in route.get("body", ()):
+                act_parser.add_argument(_flag(name), default=None, help=f"请求体参数 {name}")
+            for name in route.get("text", ()):
                 act_parser.add_argument(
-                    f"--{pv.replace('_', '-')}",
-                    required=not inferable,
-                    default=None,
-                    help=f"路径变量 {pv}" + ("（缺省时从 --db-ref 推导）" if inferable else ""),
+                    f"{_flag(name)}-file", default=None, help=f"请求体参数 {name} 从文件读原文",
                 )
 
-            # query 参数
-            for q in route.get("query", []):
-                if q == "workspace_id":
-                    continue  # 已在动作级统一注册（上方），防重复定义
-                act_parser.add_argument(f"--{q.replace('_', '-')}", default=None, help=f"查询参数 {q}")
-
-            # body 参数
-            for b in route.get("body", []):
-                if b == "confirm":
-                    continue  # flag 单独处理
-                if b == "workspace_id":
-                    continue  # 已在动作级统一注册（上方），防重复定义
-                act_parser.add_argument(f"--{b.replace('_', '-')}", default=None, help=f"请求体参数 {b}")
-                # 文本内容参数（sql/code）支持从文件读原文：多行/含反引号内容经 shell
-                # 引号内联会被 cmd 拆散（Windows），统一写文件后 --sql-file/--code-file 传
-                if b in ("sql", "code"):
-                    act_parser.add_argument(
-                        f"--{b.replace('_', '-')}-file",
-                        default=None,
-                        help=f"请求体参数 {b} 从文件读原文（多行 SQL/代码推荐，避免 shell 引号拆散）",
-                    )
-
-            # flag（布尔）
-            for f in route.get("flag", []):
-                act_parser.add_argument(f"--{f.replace('_', '-')}", action="store_true", help=f"标志 {f}")
-
-            # 整体 JSON body 命令（§6.1：--json-file <path> / - = stdin）
+            if route.get("metadata_path"):
+                act_parser.add_argument(
+                    "--role", choices=("business", "metadata"), default="business",
+                    help="business 查数据源（默认）；metadata 查这个工作空间的元库",
+                )
+            if route["method"] == "POST":
+                act_parser.add_argument(
+                    "--idempotency-key", default=None,
+                    help="写操作的幂等键：重试时带同一个键，引擎重放上次的结果而不是再执行一遍",
+                )
             if route.get("json_body"):
                 act_parser.add_argument("--json-file", default=None, help="整体 JSON body：文件路径或 '-'（stdin）")
 
@@ -443,6 +565,51 @@ def _reject_removed_commands(argv: list[str]) -> None:
         sys.exit(2)
 
 
+_SQL_ACTIONS = ("run", "explain")
+
+
+def _shim_sql_positional(argv: list[str]) -> list[str]:
+    """宽容解析模型常猜的简写：`dwcli sql "<SQL>"` → `dwcli sql run --sql "<SQL>"`。
+
+    ROUTES 里 sql 组是 {run, explain, ddl} 三动作子命令，但模型经常直接
+    `dwcli sql "SHOW DATABASES"`（把 SQL 当位置参数）或 `dwcli sql run "SELECT …"`
+    （动作后裸 SQL），argparse 报 invalid choice / missing --sql，模型重试浪费
+    轮次。此处把动作位或首段非 flag 位置参数识别为 SQL 文本重写为 --sql 形式；
+    写操作交由服务端只读护栏拒绝并提示走 `sql ddl --confirm`。
+    """
+    if len(argv) < 2 or argv[0] != "sql":
+        return argv
+    if argv[1] in ("-h", "--help"):
+        return argv
+    if argv[1].startswith("-"):
+        # `sql --sql "<SQL>"`：漏写动作 → 补 run（模型高频形态，
+        # argparse 报 invalid choice: --sql 会误导读模型以为语法不对）
+        return [argv[0], "run", *argv[1:]]
+    if argv[1] in _SQL_ACTIONS:
+        # 动作后裸 SQL：sql run "SELECT 1" --source-id x → sql run --sql "SELECT 1" --source-id x
+        if len(argv) >= 3 and not argv[2].startswith("-"):
+            return [argv[0], argv[1], "--sql", *argv[2:]]
+        return argv
+    # 动作位是 SQL 文本：分段收集（位置段并入 SQL；--flag 及其值原样保留）
+    sql_tokens: list[str] = []
+    rest: list[str] = []
+    i = 1
+    while i < len(argv):
+        tok = argv[i]
+        if tok.startswith("--"):
+            rest.append(tok)
+            if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
+                rest.append(argv[i + 1])
+                i += 2
+                continue
+        else:
+            sql_tokens.append(tok)
+        i += 1
+    if not sql_tokens:
+        return argv
+    return ["sql", "run", "--sql", " ".join(sql_tokens), *rest]
+
+
 def main(argv: list[str] | None = None) -> None:
     # 编码统一（UTF-8 everywhere）L2 自兜底：Windows 管道模式（skill 链路
     # subprocess capture_output）下 stdio 默认回落 locale（中文系统 GBK），
@@ -464,146 +631,47 @@ def main(argv: list[str] | None = None) -> None:
         parser.print_help()
         sys.exit(2)
 
-    group = args.group
-    action = args.action
-    # env JIUWENSWARM_WORKSPACE_ID 是 AgentServer 给 bash 子进程注入的会话工作空间
-    # （workspace_context.current_workspace 解析链同源）——skill 脚本链
-    # （analysis_flow → dwcli_client → dwcli）不显式传 --workspace-id 时靠它兜底，
-    # 否则 HTTP 请求无 workspace 上下文，服务端 _with_workspace 落到全局默认空间，
-    # execute guard 会把「源确实绑定了本空间」误判为不在授权范围（ST run 实测）。
-    _ws = getattr(args, "workspace_id", None) or os.environ.get("JIUWENSWARM_WORKSPACE_ID", "").strip() or None
-    global _ACTIVE_WORKSPACE_ID
-    _ACTIVE_WORKSPACE_ID = _ws
-    route = ROUTES.get(group, {}).get(action)
-    if not route:
-        _emit({"error": f"unknown route: {group} {action}"})
-        sys.exit(2)
-
+    route = ROUTES[args.group][args.action]
     base = args.base or ""
+    # env JIUWENSWARM_WORKSPACE_ID 是 AgentServer 给 bash 子进程注入的会话工作空间：skill 脚本链
+    # 不显式传 --workspace-id 时靠它兜底，请求才会落在会话选定的空间里。
+    workspace_id = str(getattr(args, "workspace_id", "") or "").strip() or None
 
-    # 整体 JSON body 命令（§6.1：--json-file / stdin）
-    if route.get("json_body"):
-        jf = getattr(args, "json_file", None)
-        if not jf:
-            _emit({"error": "该命令需要 --json-file <path> 或 -（stdin）"})
-            sys.exit(2)
-        try:
-            body = _read_json_body(jf)
-        except (OSError, ValueError) as exc:
-            _emit({"error": str(exc)})
-            sys.exit(2)
-        # workspace_id 注入 body（setdefault，不覆盖调用方显式值）：服务端
-        # _with_workspace 只认 query/header，body 型 workspace_id 由各端点自行读取。
-        _ws = getattr(args, "workspace_id", None)
-        if body is not None and _ws and "workspace_id" not in body:
-            body["workspace_id"] = _ws
-        # query 同步注入：_with_workspace 的 workspace 解析只看 query/header，body 里的
-        # workspace_id 救不了 400（json_body 路由曾因此必挂——多工作空间环境一律报
-        # "workspace_id is required"，Agent 被迫弃用 dwcli 改手写 urllib 直调）。
-        json_query_params = {"workspace_id": _ws} if _ws else None
-        path = route["path"]
-        for pv in route.get("path_vars", []):
-            val = getattr(args, pv, None)
-            if val is not None:
-                path = path.replace(f"{{{pv}}}", urllib.parse.quote(str(val), safe=""))
-            else:
-                _emit(
-                    {
-                        "error": f"缺少路径变量 --{pv.replace('_', '-')}："
-                        "db-ref 未自带库名（如 doris:// 或 sqlite://…），请显式传入"
-                    }
-                )
-                sys.exit(2)
-        result = _call_api(
-            route["method"], path, json_query_params, body, base=base, absolute_path=route.get("absolute_path", False)
-        )
-        _emit(result)
-        sys.exit(_exit_code_for(result))
-
-    # 收集 query params
-    query_params = {}
-    for q in route.get("query", []):
-        val = getattr(args, q, None)
-        if val is not None:
-            query_params[q] = val
-    # 全局 --workspace-id：对所有 HTTP 路由生效（P4-1）。ROUTES 已登记 workspace_id
-    # 的路由按正常 query 处理；未登记的路由统一在此注入，防静默吞参（历史陷阱）。
-    _ws = getattr(args, "workspace_id", None)
-    if _ws and "workspace_id" not in query_params and not route.get("absolute_path", False):
-        query_params["workspace_id"] = _ws
     try:
-        query_params = _convert_ints(query_params, _INT_PARAM_NAMES)
-    except ValueError as exc:
-        _emit({"error": f"参数类型错误: {exc}"})
-        sys.exit(2)
-
-    # 收集 path vars → 替换 path 中的 {var}
-    path = route["path"]
-    missing_pv = None
-    for pv in route.get("path_vars", []):
-        val = getattr(args, pv, None)
-        if val is not None:
-            path = path.replace(f"{{{pv}}}", urllib.parse.quote(str(val), safe=""))
+        if route.get("runtime"):
+            request = _runtime_request(args)
         else:
-            missing_pv = pv
-    if missing_pv:
-        _emit(
-            {
-                "error": f"缺少路径变量 --{missing_pv.replace('_', '-')}："
-                "db-ref 未自带库名（如 doris:// 或 sqlite://…），请显式传入"
-            }
-        )
+            request = _request(route, args)
+        path = _fill(route, request.path, request.values)
+    except _Usage as exc:
+        _emit({"status": "error", "error": str(exc)})
+        sys.exit(2)
+    except (OSError, ValueError) as exc:
+        _emit({"status": "error", "error": str(exc)})
         sys.exit(2)
 
-    # 收集 body（值支持 @file 前缀，§6.1；文本参数 sql/code 另支持 --sql-file/--code-file 读原文）
-    body = {}
-    for b in route.get("body", []):
-        if b == "confirm":
-            body["confirm"] = getattr(args, "confirm", False)
-            continue
-        val = getattr(args, b, None)
-        if val is None and b in ("sql", "code"):
-            file_attr = getattr(args, f"{b}_file", None)
-            if file_attr is not None:
-                try:
-                    val = Path(file_attr).read_text(encoding="utf-8")
-                except OSError as exc:
-                    _emit({"error": f"读取 --{b}-file 失败: {exc}"})
-                    sys.exit(2)
-        if val is not None:
-            try:
-                body[b] = _resolve_value(val)
-            except (OSError, ValueError) as exc:
-                _emit({"error": str(exc)})
-                sys.exit(2)
-        elif b == "role":
-            body[b] = "business"
+    result: dict | None = None
+    if workspace_id and route.get("workspace_path"):
+        path = route["workspace_path"]
+    if "{workspace_id}" in path:
+        if not workspace_id:
+            # 没有指定工作空间：单工作空间时引擎直接给出它，多个时返回 WORKSPACE_CONTEXT_REQUIRED
+            result = _call_api("GET", _CURRENT_WORKSPACE, base=base)
+            if result.get("status") != "error":
+                workspace_id = str(result["data"]["workspace_id"])
+                result = None
+        if result is None:
+            path = path.replace("{workspace_id}", urllib.parse.quote(workspace_id or "", safe=""))
+    if result is None:
+        key = None
+        if request.method == "POST":
+            key = getattr(args, "idempotency_key", None) or os.environ.get(_IDEMPOTENCY_ENV) or uuid.uuid4().hex
+        result = _call_api(request.method, path, request.query, request.body, base=base, idempotency_key=key)
+        if route.get("listed") and result.get("status") != "error":
+            result = _all_pages(result, request.method, path, request.query, base)
 
-    # flag
-    for f in route.get("flag", []):
-        body[f] = getattr(args, f, False)
-
-    # json_body 路由：workspace_id 注入 body（setdefault，不覆盖调用方显式值）。
-    # 服务端 _with_workspace 只认 query/header，POST body 的 workspace_id 由
-    # 各端点自行读取（dashboard import-from-report 等场景）。
-    if body and getattr(args, "workspace_id", None) and "workspace_id" not in body:
-        body["workspace_id"] = getattr(args, "workspace_id")
-
-    result = _call_api(
-        route["method"], path, query_params, body or None, base=base, absolute_path=route.get("absolute_path", False)
-    )
-    _emit(result)
+    if result.get("status") == "error":
+        _emit({**result, "workspace_id": workspace_id})
+    else:
+        _emit(result["data"])
     sys.exit(_exit_code_for(result))
-
-
-def _exit_code_for(result: dict) -> int:
-    """退出码映射（§6.1）：0 成功；1 业务失败（HTTP 4xx/5xx 或 ok:false）；2 连接/参数错误。"""
-    if (result.get("error_code") or result.get("error")) == "WORKSPACE_CONTEXT_REQUIRED":
-        return 2
-    if result.get("ok") is False and result.get("status") != "error":
-        return 1
-    if result.get("status") != "error":
-        return 0
-    if "http_code" in result:
-        return 1
-    return 2

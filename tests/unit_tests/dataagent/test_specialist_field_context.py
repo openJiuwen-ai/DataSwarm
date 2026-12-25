@@ -59,26 +59,23 @@ def test_missing_snapshot_and_ambiguous_table_are_not_fresh_queries(profiles):
     assert not reads
 
 
-def test_profile_http_route_and_forbidden_status(profiles):
-    from io import BytesIO
-    from urllib.parse import urlparse
-    from dataswarm.knowledge.engine.semantic import api
+def test_profile_http_route_and_forbidden_status(profiles, monkeypatch):
+    from dataswarm.knowledge.engine.common import workspace_context
+    from dataswarm.knowledge.service.v1.domains import semantic  # noqa: F401  登记 /v1 语义接口
+    from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of
 
-    class Handler:
-        def __init__(self, sid):
-            raw = json.dumps({"source_id": sid, "tables": [{"table": "orders", "columns": ["c0"]}]}).encode()
-            self.headers = {"Content-Length": str(len(raw))}
-            self.rfile = BytesIO(raw)
+    context = workspace_context.WorkspaceContext("ws", "ws", "", "sqlite:///unused.db")
+    monkeypatch.setattr(workspace_context, "resolve", lambda workspace_id=None: context)
 
-        def _write_json(self, status, payload):
-            self.response = (status, payload)
+    def read(source_id):
+        return call("POST", "/v1/workspaces/ws/semantic/field-context",
+                    {"source_id": source_id, "tables": [{"table": "orders", "columns": ["c0"]}]})
 
-    handler = Handler("src")
-    api.handle_post(handler, urlparse("/api/dataagent/semantic/field-context"))
-    assert handler.response[0] == 200
-    forbidden = Handler("other")
-    api.handle_post(forbidden, urlparse("/api/dataagent/semantic/field-context"))
-    assert forbidden.response[0] == 403
+    status, payload = read("src")
+    assert status == 200 and data_of(payload)["source_id"] == "src"
+    # 不属于这个工作空间的数据源：404（不区分「不存在」和「不属于这个空间」），不会读到它的画像
+    status, payload = read("other")
+    assert (status, payload["error"]["code"]) == (404, "SOURCE_NOT_FOUND")
 
 
 def test_nl2sql_recall_calls_field_context_after_table_selection(monkeypatch):

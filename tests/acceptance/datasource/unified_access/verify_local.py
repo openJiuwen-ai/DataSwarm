@@ -1,5 +1,9 @@
 """Run installed skill scripts through real CLI/HTTP against isolated local sources.
 
+The skill scripts run as subprocesses and reach the engine over real HTTP through dwcli. The
+engine side is an in-process listener that serves only the formal ``/v1`` API through the same
+HTTP adapter the engine process uses (``dataswarm.knowledge.service.v1.http``).
+
 No existing service, database, model, or user runtime is modified. The temporary
 runtime copies the NL2SQL and shared skill directories from this checkout.
 """
@@ -20,7 +24,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
@@ -77,7 +80,8 @@ def verify(output: Path) -> dict:
                "JIUWENSWARM_DEPLOY_SCHEMA_DIR": str(ROOT / "deploy/schema"), "PYTHONUTF8": "1",
                "PYTHONIOENCODING": "utf-8", "DATASWARM_METRICS_EMB_ENABLED": "false"}
         with isolated_environment(env):
-            from dataswarm.knowledge.service import dispatch as api
+            from dataswarm.knowledge.service.v1 import http as v1_http, registry, router
+            from dataswarm.knowledge.service.v1.idempotency import MemoryIdempotencyStore
             from dataswarm.knowledge.engine.datasource import store
             from dataswarm.knowledge.engine.access.connectors.sqlalchemy_connector import clear_engine_cache
             from dataswarm.knowledge.engine.access import db_connector
@@ -106,23 +110,19 @@ def verify(output: Path) -> dict:
                     config = configs[kind]
                 store.insert_source("fixture", kind, "fixture", config, record["default_db"], workspace_id=kind)
 
+            # 进程内只提供 /v1：和引擎进程用同一个 HTTP 适配层（读请求 → 分发 → 写回信封）。
+            # 幂等记录放内存：这个临时运行时不需要往数据目录写任何东西
+            registry.load()
+            router.set_store(MemoryIdempotencyStore())
+
             class Handler(BaseHTTPRequestHandler):
-                def _query_arg(self, parsed, name):
-                    return parse_qs(parsed.query).get(name, [None])[0]
+                def _serve(self):
+                    if v1_http.is_route(self.path):
+                        v1_http.handle(self, self.command)
+                    else:
+                        self.send_error(404, "only the /v1 API is served")
 
-                def _write_json(self, status, body):
-                    data = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
-                    self.send_response(status)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
-
-                def do_POST(self):
-                    api.handle_post(self, urlparse(self.path))
-
-                def do_GET(self):
-                    api.handle_get(self, urlparse(self.path))
+                do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = _serve
 
                 def log_message(self, *_args):
                     pass
@@ -134,7 +134,9 @@ def verify(output: Path) -> dict:
             try:
                 child_env = {**os.environ, "DWAGENT_BASE": f"http://127.0.0.1:{server.server_port}"}
                 for kind, record in records.items():
+                    # 技能按已登记的数据源取数：每个夹具工作空间里登记的源叫 fixture
                     child_env["JIUWENSWARM_WORKSPACE_ID"] = kind
+                    child_env["JIUWENSWARM_SOURCE_ID"] = "fixture"
 
                     def run(script, *arguments):
                         command = [sys.executable, str(skills / "nl2sql/scripts" / script), *arguments]
@@ -187,11 +189,13 @@ def verify(output: Path) -> dict:
                 server.shutdown()
                 server.server_close()
                 thread.join(timeout=5)
+                router.set_store(None)
                 clear_engine_cache()
                 db_connector.close_all()
             hashes = {str(path.relative_to(skills)): hashlib.sha256(path.read_bytes()).hexdigest()
                       for path in skills.rglob("*") if path.is_file() and "__pycache__" not in path.parts}
-            report = {"status": "pass", "checkout": str(ROOT), "transport": "real CLI subprocess + HTTP controller",
+            report = {"status": "pass", "checkout": str(ROOT),
+                      "transport": "real CLI subprocess + HTTP to an in-process /v1 listener",
                       "runtime": "isolated temporary skill copy", "cases": cases, "runtime_hashes": hashes,
                       "limits": "No real model or external database/cloud source tested"}
             (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -1,7 +1,14 @@
 // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 import { useEffect, useState } from 'react';
 import { Table2, X } from 'lucide-react';
-import { workbenchRequest, type BusinessEdge, type BusinessItem, type WorkbenchData } from './workbenchApi';
+import {
+  workbenchHistory,
+  workbenchInspectUsage,
+  workbenchPreview,
+  type BusinessEdge,
+  type BusinessItem,
+  type WorkbenchData,
+} from './workbenchApi';
 import {
   columnLabel,
   describeMetric,
@@ -145,7 +152,7 @@ export function ChangeHistory({
     const controller = new AbortController();
     setData(undefined);
     setError('');
-    void workbenchRequest<HistoryData>(workspace, { action: 'history', id: identity }, controller.signal)
+    void workbenchHistory<HistoryData>(workspace, identity, controller.signal)
       .then((value) => {
         if (!controller.signal.aborted) setData(value);
       })
@@ -195,7 +202,7 @@ export function DataPreview({ workspace, identity }: { workspace: string; identi
           onClick={() => {
             setBusy(true);
             setError('');
-            void workbenchRequest<PreviewData>(workspace, { action: 'preview', id: identity })
+            void workbenchPreview<PreviewData>(workspace, identity)
               .then(setData)
               .catch((e: Error) => {
                 setData(undefined);
@@ -293,7 +300,7 @@ export function UsageInspector({
             onClick={() => {
               setBusy(true);
               setError('');
-              void workbenchRequest<UsageData>(workspace, { action: 'inspect-usage', question })
+              void workbenchInspectUsage<UsageData>(workspace, question)
                 .then(setData)
                 .catch((e: Error) => setError(e.message))
                 .finally(() => setBusy(false));

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -113,7 +114,8 @@ def api(tmp_path, monkeypatch):
         sqlalchemy_connector.clear_engine_cache("orders")
 
 
-def _run(installation, *arguments, body=None, env=None, executable=None):
+def _run(installation, *arguments, body=None, env=None, executable=None, text=None):
+    """Run the installed CLI. ``body`` is JSON written to stdin; ``text`` is raw stdin."""
     directory, python, _ = installation
     environment = {
         key: value for key, value in os.environ.items() if not key.startswith(("JIUWENSWARM_", "DWAGENT_", "PYTHON"))
@@ -121,9 +123,10 @@ def _run(installation, *arguments, body=None, env=None, executable=None):
     environment["DWAGENT_BASE"] = "http://127.0.0.1:1"
     environment.update(env or {})
     command = executable or [str(python), "-I", "-m", "dwcli"]
+    stdin = text.encode("utf-8") if text is not None else json.dumps(body, ensure_ascii=False).encode() if body else None
     result = subprocess.run(
         [*command, *arguments],
-        input=json.dumps(body, ensure_ascii=False).encode() if body else None,
+        input=stdin,
         cwd=directory,
         env=environment,
         capture_output=True,
@@ -163,35 +166,15 @@ def test_context_comes_from_server_and_is_workspace_scoped(standalone_install, a
 def test_stdin_query_utf8_and_readonly_failure(standalone_install, api):
     base, directory = api
     before = (directory / "sales-orders.db").read_bytes()
-    result, payload = _run(
-        standalone_install,
-        "--base",
-        base,
-        "datasource",
-        "read",
-        "--workspace-id",
-        "sales",
-        "--json-file",
-        "-",
-        body={"source_id": "orders", "sql": "SELECT amount, label AS 中文 FROM orders"},
-    )
+    command = ("--base", base, "sql", "run", "--workspace-id", "sales", "--source-id", "orders", "--sql-file", "-")
+    result, payload = _run(standalone_install, *command, text="SELECT amount, label AS 中文 FROM orders")
     assert result.returncode == 0, payload
     assert payload["rows"] == [[10, "销售✓"]]
     assert payload["columns"] == ["amount", "中文"]
-    result, payload = _run(
-        standalone_install,
-        "--base",
-        base,
-        "datasource",
-        "read",
-        "--workspace-id",
-        "sales",
-        "--json-file",
-        "-",
-        body={"source_id": "orders", "sql": "DELETE FROM orders"},
-    )
+    assert not {"request_id", "trace_id", "data", "error"} & set(payload), "the answer is the data of the envelope"
+    result, payload = _run(standalone_install, *command, text="DELETE FROM orders")
     assert result.returncode == 1, payload
-    assert payload["status"] == "error"
+    assert payload["status"] == "error" and "rows" not in payload
     assert (directory / "sales-orders.db").read_bytes() == before
 
 
@@ -199,11 +182,59 @@ def test_workspace_errors_and_connection_exit_codes(standalone_install, api):
     base, _ = api
     result, payload = _run(standalone_install, "--base", base, "datasource", "current")
     assert result.returncode == 2 and payload["error"] == "WORKSPACE_CONTEXT_REQUIRED"
-    assert payload["workspaces"] == ["sales", "other"]
+    assert payload["details"] == {"workspaces": ["sales", "other"]}
     result, payload = _run(standalone_install, "--base", base, "datasource", "current", "--workspace-id", "missing")
-    assert result.returncode == 1 and payload["status"] == "error"
+    assert result.returncode == 1 and payload["error"] == "WORKSPACE_NOT_FOUND"
+    assert payload["workspace_id"] == "missing" and payload["request_id"].startswith("req_")
     result, payload = _run(standalone_install, "datasource", "current")
     assert result.returncode == 2 and "connection failed" in payload["error"]
+
+
+def test_lists_are_fetched_to_the_last_page(standalone_install, api):
+    """列表接口是游标分页的：命令把后面的页取完再输出，调用方只读 items。"""
+    base, directory = api
+    for name in ("orders_bis", "orders_ter"):
+        path = directory / f"{name}.db"
+        shutil.copyfile(directory / "sales-orders.db", path)
+        spec = {"source_id": name, "type": "sqlite", "path": str(path)}
+        result, created = _run(standalone_install, "--base", base, "datasource", "create", "--workspace-id", "sales",
+                               "--json-file", "-", body=spec)
+        assert result.returncode == 0, created
+    result, payload = _run(standalone_install, "--base", base, "datasource", "list", "--workspace-id", "sales",
+                           "--page-size", "1")
+    assert result.returncode == 0, payload
+    assert sorted(item["source_id"] for item in payload["items"]) == ["orders", "orders_bis", "orders_ter"]
+    assert payload["next_page_token"] == "" and "page_error" not in payload
+
+
+def test_writes_are_idempotent_across_commands_with_the_same_key(standalone_install, api):
+    """连接在写入后断开时调用方重试：带同一把幂等键，引擎重放第一次的结果，不再登记一次。"""
+    base, directory = api
+    command = ("--base", base, "datasource", "create", "--workspace-id", "sales", "--idempotency-key", "retry-me",
+               "--json-file", "-")
+    # 另一个库文件：同一个物理库不能登记两次（SOURCE_ALREADY_BOUND）
+    path = directory / "sales-retry.db"
+    shutil.copyfile(directory / "sales-orders.db", path)
+    spec = {"source_id": "orders_retry", "type": "sqlite", "path": str(path)}
+    first, first_payload = _run(standalone_install, *command, body=spec)
+    again, again_payload = _run(standalone_install, *command, body=spec)
+    assert first.returncode == again.returncode == 0, (first_payload, again_payload)
+    assert again_payload == first_payload
+    other, other_payload = _run(standalone_install, *command, body={**spec, "source_id": "orders_other"})
+    assert other.returncode == 1 and other_payload["error"] == "IDEMPOTENCY_CONFLICT"
+    _result, listed = _run(standalone_install, "--base", base, "datasource", "list", "--workspace-id", "sales")
+    assert sorted(item["source_id"] for item in listed["items"]) == ["orders", "orders_retry"]
+
+
+def test_rejected_write_names_the_field(standalone_install, api):
+    base, directory = api
+    spec = {"source_id": "orders_bad", "type": "sqlite", "path": str(directory / "sales-orders.db"), "colour": "red"}
+    result, payload = _run(standalone_install, "--base", base, "datasource", "create", "--workspace-id", "sales",
+                           "--json-file", "-", body=spec)
+    assert result.returncode == 1, payload
+    assert payload["http_code"] == 422 and payload["error"] == "VALIDATION_FAILED"
+    [field] = payload["details"]["fields"]
+    assert (field["name"], field["reason"]) == ("body.colour", "unknown_field")
 
 
 def test_registry_failure_is_an_error_without_secret_detail(standalone_install, api, monkeypatch):

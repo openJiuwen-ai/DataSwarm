@@ -11,7 +11,8 @@
 | `versioning/` | 修订和发布的流程：新建指标和修订、导入 Ossie 模型、绑定术语、确认业务映射、发布 |
 | `semantic_link/` | 指标和物理语义层之间的读取：从语义快照取表和列、校验绑定、组装指标的语义上下文 |
 | `compiler.py`、`guard.py` | 把查询规格确定性地编译成 SQL，不调用模型；对编译结果依次做只读、对象范围、口径三项校验 |
-| `service.py`、`api_v2.py`、`api.py` | 查询的编排，以及 `/api/dataagent/metrics/v2/*` 的路由分发 |
+| `service.py` | 查询的编排：`query`、`compile_only`、`explore`、`record_feedback` |
+| 接口 | HTTP 路由在 `../../service/v1/domains/metrics.py`：指标、修订、发布批次、术语绑定、查询、召回、健康检查、查询记录与反馈 |
 | `intent.py`、`context.py` | 把自然语言问题解析成查询规格（需要调用模型）；给模型准备候选指标的目录 |
 | `generator.py` | 确定性编译覆盖不到时，由模型生成 SQL 的备用通路 |
 | `ossie.py`、`import_sources.py` | 导入 Apache Ossie 格式的语义模型 |
@@ -61,7 +62,7 @@ service.query / compile_only
 | 改动 | 主要验证位置 |
 |---|---|
 | 查询、编译、校验 | `tests/unit_tests/web/test_metrics_v2_e2e.py`、`test_metrics_v4_routing.py` |
-| 接口 | `tests/unit_tests/web/test_metrics_v2_api.py` |
+| 接口 | `tests/unit_tests/knowledge_engine/v1/test_edke_v1_metrics.py`、`tests/unit_tests/web/test_metrics_v2_api.py` |
 | 意图解析、候选指标目录 | `tests/unit_tests/web/test_metrics_v3_llm.py` |
 | 绑定与发布 | `tests/unit_tests/dataagent/test_metric_binding_generation_guard.py`、`test_semantic_availability.py` |
 | 绑定术语、业务映射 | `tests/unit_tests/web/test_metric_term_binding.py`、`test_metrics_glossary_expansion.py` |

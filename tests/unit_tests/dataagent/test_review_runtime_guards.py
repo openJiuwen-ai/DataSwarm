@@ -5,17 +5,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataswarm.knowledge.engine.knowledge import lifecycle as _lifecycle
-from dataswarm.knowledge.engine.knowledge import api, lifecycle, schema_enrichment, store
-from dataswarm.knowledge.engine.glossary import db as glossary_db
-from dataswarm.knowledge.engine.common import workspace_context
 from dataswarm.knowledge.engine.access.connectors.errors import QueryValidationError, SourceNotFoundError
-from tests.unit.channel._dataagent_test_helpers import make_handler
-from tests.unit_tests.dataagent.test_knowledge_binding_regressions import (
-    isolated as _isolated,
-    candidate,
-)
+from dataswarm.knowledge.engine.common import workspace_context
+from dataswarm.knowledge.engine.glossary import db as glossary_db
+from dataswarm.knowledge.engine.knowledge import lifecycle, schema_enrichment, store
+from dataswarm.knowledge.engine.knowledge import lifecycle as _lifecycle
+from dataswarm.knowledge.service.v1.domains import knowledge  # noqa: F401  登记 /v1 知识接口
+from tests.unit_tests.dataagent.test_knowledge_binding_regressions import candidate
+from tests.unit_tests.dataagent.test_knowledge_binding_regressions import isolated as _isolated
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of, memory_store
 
+_KNOWLEDGE = "/v1/workspaces/review/knowledge"
 
 
 def _deactivate_knowledge_for(ref: str) -> None:
@@ -86,18 +86,24 @@ def test_submit_uses_requested_workspace_not_request_context(isolated, monkeypat
     assert schema_enrichment._JOBS == {}
 
 
-@pytest.mark.parametrize("source_id,error", [("", "query_validation_failed"), ("missing", "source_not_found")])
-def test_invalid_source_api_returns_client_error_without_starting_job(isolated, monkeypatch, source_id, error):
+@pytest.mark.parametrize("source_id,expected,error", [
+    ("", 422, "QUERY_VALIDATION_FAILED"),
+    ("missing", 404, "SOURCE_NOT_FOUND"),
+])
+def test_invalid_source_api_returns_client_error_without_starting_job(isolated, monkeypatch, source_id, expected,
+                                                                        error):
+    """数据源参数无效时按稳定错误码拒绝（旧接口统一返回 400），任务没有启动。"""
     monkeypatch.setattr(
         workspace_context,
         "resolve",
         lambda ws: SimpleNamespace(workspace_id=ws, business_db_ref=""),
     )
-    h, response = make_handler("/api/dataagent/knowledge/schema-enrichment/run", {"source_id": source_id})
-    api.handle_post(h, h.parsed)
-    assert response.status == 400
-    assert response.payload["error"] == error
-    assert response.payload["detail"]
+    with memory_store():
+        status, payload = call("POST", f"{_KNOWLEDGE}/schema-enrichment:run", {"source_id": source_id},
+                               {"Idempotency-Key": "derive-invalid-source"})
+    assert status == expected
+    assert payload["error"]["code"] == error
+    assert payload["error"]["message"]
     assert not lifecycle._TARGETS and not schema_enrichment._JOBS
 
 
@@ -138,9 +144,10 @@ def test_derivation_api_internal_failure_is_not_reported_as_input_error(isolated
         raise RuntimeError("unexpected derivation failure")
 
     monkeypatch.setattr(schema_enrichment, "submit", fail)
-    h, response = make_handler("/api/dataagent/knowledge/schema-enrichment/run", {"source_id": "A"})
-    api.handle_post(h, h.parsed)
-    assert response.status == 500 and response.payload["error"] == "internal_error"
+    with memory_store():
+        status, payload = call("POST", f"{_KNOWLEDGE}/schema-enrichment:run", {"source_id": "A"},
+                               {"Idempotency-Key": "derive-internal-failure"})
+    assert status == 500 and payload["error"]["code"] == "INTERNAL_ERROR"
 
 
 def test_inactive_asset_public_detail_and_edit_are_blocked(isolated):
@@ -148,13 +155,9 @@ def test_inactive_asset_public_detail_and_edit_are_blocked(isolated):
     _deactivate_knowledge_for("sqlite:///A.db")  # 伪删除 A 源的知识（旧 sync_activation 是切到 B，等价效果是对 A 置 inactive）
     assert store.get_asset(asset["asset_id"])
     assert store.get_asset(asset["asset_id"], active_only=True) is None
-    for path in (
-        f"/api/dataagent/knowledge/assets/{asset['asset_id']}",
-        f"/api/dataagent/knowledge/{asset['asset_id']}",
-    ):
-        h, response = make_handler(path)
-        api.handle_get(h, h.parsed)
-        assert response.status == 404
+    # 旧的 /knowledge/{id} 写法已经退役，公共读取只剩 /v1 的这一个地址
+    status, payload = call("GET", f"{_KNOWLEDGE}/assets/{asset['asset_id']}")
+    assert status == 404 and payload["error"]["code"] == "NOT_FOUND"
     with pytest.raises(ValueError, match="inactive"):
         store.update_candidate(asset["asset_id"], {"content": "hidden edit"})
     _reactivate_knowledge_for("sqlite:///A.db")
@@ -234,8 +237,8 @@ def test_task_failure_exposes_category_without_exception_text(isolated, monkeypa
 
 
 def test_completed_document_batch_does_not_return_inactive_candidates(monkeypatch, tmp_path):
-    from tests.unit_tests.dataagent.test_business_knowledge import _prepare
     from dataswarm.knowledge.engine.knowledge import documents
+    from tests.unit_tests.dataagent.test_business_knowledge import _prepare
 
     _prepare(monkeypatch, tmp_path)
     asset = store.create_candidate(
@@ -346,10 +349,9 @@ def test_asset_list_projects_alignment_suggestions_with_readable_peer(isolated):
         },
     )
 
-    h, response = make_handler("/api/dataagent/knowledge/assets?status=candidate&page_size=10")
-    api.handle_get(h, h.parsed)
-    assert response.status == 200
-    rows = {row["asset_id"]: row for row in response.payload["assets"]}
+    status, payload = call("GET", f"{_KNOWLEDGE}/assets?status=candidate&page_size=10")
+    assert status == 200
+    rows = {row["asset_id"]: row for row in data_of(payload)["items"]}
     view = rows[asset["asset_id"]]["alignment"]
     assert [item["other_name"] for item in view] == ["客户姓氏", "客户城市", "", "客户电子邮箱地址", "客户注册名"]
     # 无投影的资产候选：名称/定义可见，但不可对齐且资产 id 不下发
@@ -441,9 +443,8 @@ def test_alignment_view_reason_hides_internal_ids(isolated):
         },
     )
 
-    h, response = make_handler("/api/dataagent/knowledge/assets?status=candidate&page_size=10")
-    api.handle_get(h, h.parsed)
-    rows = {row["asset_id"]: row for row in response.payload["assets"]}
+    _status, payload = call("GET", f"{_KNOWLEDGE}/assets?status=candidate&page_size=10")
+    rows = {row["asset_id"]: row for row in data_of(payload)["items"]}
     [item] = rows[asset["asset_id"]]["alignment"]
     assert item["other_id"] == projection
     assert item["other_name"] == "供应商联系人名字"

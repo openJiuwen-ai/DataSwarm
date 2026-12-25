@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 
 from dataswarm.knowledge.engine.metrics import embedding
-from dataswarm.knowledge.service.graph_settings import EMBED_API
-from tests.unit_tests.dataagent.test_graph_settings import isolated, service  # noqa: F401
+from tests.unit_tests.dataagent.test_graph_settings import TESTED, data, isolated, service  # noqa: F401
+
+EMBED_API = "/v1/settings/embedding"
 
 
 @pytest.fixture
@@ -47,7 +48,7 @@ def test_embedding_api_and_probe(service, provider, isolated, monkeypatch):  # n
     base, calls = provider
     service.headers["Origin"] = "null"
     assert service.get(EMBED_API, headers={"Origin": "https://unrelated.invalid"}).status_code == 403
-    before = service.get(EMBED_API).json()
+    before = data(service.get(EMBED_API))
     params = {
         "enabled": True,
         "base_url": base + "/embeddings",
@@ -55,31 +56,28 @@ def test_embedding_api_and_probe(service, provider, isolated, monkeypatch):  # n
         "api_key": "private-secret",
         "revision": 0,
     }
-    assert service.post(EMBED_API + "/test", json=params).json() == {"ok": True, "dims": 3, "model": "sample"}
-    assert service.get(EMBED_API).json() == before
+    assert data(service.post(EMBED_API + TESTED, json=params)) == {"ok": True, "dims": 3, "model": "sample"}
+    assert data(service.get(EMBED_API)) == before
     assert calls == [
         ("/v1/embeddings", "Bearer private-secret", {"input": ["ping"], "model": "sample", "encoding_format": "float"})
     ]
     for invalid in ["empty", "error"]:
-        result = service.post(EMBED_API, json={**params, "model": invalid})
+        result = service.put(EMBED_API, json={**params, "model": invalid})
         assert result.status_code == 422 and "private-secret" not in result.text
-        assert service.get(EMBED_API).json() == before
-    result = service.post(EMBED_API, json=params)
-    assert result.status_code == 200 and result.json()["api_key_set"]
+        assert data(service.get(EMBED_API)) == before
+    result = service.put(EMBED_API, json=params)
+    assert result.status_code == 200 and data(result)["api_key_set"]
     assert "private-secret" not in result.text
     assert "private-secret" not in (isolated / "config/embedding.json").read_text(encoding="utf8")
-    assert service.post(EMBED_API, json=params).status_code == 409
+    assert service.put(EMBED_API, json=params).status_code == 409
     monkeypatch.setenv("EMBED_MODEL", "old-model")
     assert embedding.embed_settings()["model"] == "sample"
-    assert (
-        service.post(
-            EMBED_API + "/test", json={"revision": 1, "enabled": True, "base_url": "https://different.invalid"}
-        ).status_code
-        == 400
-    )
-    assert service.post(EMBED_API, json={"revision": 1, "enabled": False, "clear_api_key": True}).status_code == 200
+    # 连接测试和保存收同一张表单：没填的字段沿用已保存的值，换了地址却没重新给密钥由引擎拒绝
+    changed = service.post(EMBED_API + TESTED, json={"revision": 1, "enabled": True, "base_url": "https://different.invalid"})
+    assert changed.status_code == 400 and changed.json()["error"]["code"] == "BAD_REQUEST"
+    assert service.put(EMBED_API, json={"revision": 1, "enabled": False, "clear_api_key": True}).status_code == 200
     assert embedding.embed_settings() == {"api_key": "", "base_url": "", "model": ""}
-    assert not service.get(EMBED_API).json()["api_key_set"]
+    assert not data(service.get(EMBED_API))["api_key_set"]
 
 
 @pytest.mark.asyncio

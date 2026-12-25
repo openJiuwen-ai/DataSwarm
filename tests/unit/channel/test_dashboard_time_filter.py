@@ -2,12 +2,15 @@
 """BI 看板时间过滤单测。"""
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from dataswarm.knowledge.engine.dashboard import db as dash_db
+from dataswarm.knowledge.service.v1.domains import dashboards as dashboards_v1  # noqa: F401  登记 /v1 看板接口
 from tests.unit.channel.conftest import SOURCE_ID, authorize_source
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of
+
+#: 夹具里的工作空间 ws_test 上看板 d_test 的渲染接口
+RENDER = "/v1/workspaces/ws_test/dashboards/d_test:render"
 
 
 def test_apply_time_range_replaces_both_placeholders():
@@ -58,6 +61,7 @@ def _bootstrap_sqlite_db(tmp_path, monkeypatch):
     monkeypatch.setenv("JIUWENSWARM_ORCH_DB", db_ref)
     # 重新加载 db 模块的 META_DB_REF / _is_sqlite
     import importlib
+
     import dataswarm.knowledge.engine.common.meta_db as orch_db
     importlib.reload(orch_db)
     # pin 单空间上下文（业务/元库都指向临时 sqlite）：多空间环境下
@@ -87,7 +91,7 @@ def _bootstrap_sqlite_db(tmp_path, monkeypatch):
 
 
 def test_render_card_with_time_range_returns_data(tmp_path, monkeypatch):
-    m, db_ref = _bootstrap_sqlite_db(tmp_path, monkeypatch)
+    m, _db_ref = _bootstrap_sqlite_db(tmp_path, monkeypatch)
     r = m.render_card("c_test", time_range=("2026-08-01", "2026-08-29"))
     assert r is not None
     assert r.get("error") is None
@@ -107,7 +111,7 @@ def _option_series(option):
 
 
 def test_render_card_different_time_range_changes_result(tmp_path, monkeypatch):
-    m, db_ref = _bootstrap_sqlite_db(tmp_path, monkeypatch)
+    m, _db_ref = _bootstrap_sqlite_db(tmp_path, monkeypatch)
     # 范围内
     r_in = m.render_card("c_test", time_range=("2026-08-01", "2026-08-29"))
     # 范围外
@@ -122,7 +126,7 @@ def test_render_card_different_time_range_changes_result(tmp_path, monkeypatch):
 
 
 def test_render_card_no_time_range_uses_wide_default(tmp_path, monkeypatch):
-    m, db_ref = _bootstrap_sqlite_db(tmp_path, monkeypatch)
+    m, _db_ref = _bootstrap_sqlite_db(tmp_path, monkeypatch)
     # 不传 time_range，占位符会被替换为极宽范围，查询不报错
     r = m.render_card("c_test")
     assert r is not None
@@ -137,7 +141,7 @@ def test_render_card_card_without_placeholder_uses_cache(tmp_path, monkeypatch):
     （因为走 cached 分支）；若缓存分支被删，render 会重新执行 SQL 并把
     echarts_option 覆盖回真实查询结果（非 sentinel），断言失败。
     """
-    m, db_ref = _bootstrap_sqlite_db(tmp_path, monkeypatch)
+    m, _db_ref = _bootstrap_sqlite_db(tmp_path, monkeypatch)
     m.create_card("d_test", {
         "card_id": "c_noplc",
         "title": "no placeholder",
@@ -182,7 +186,7 @@ def test_render_card_card_without_placeholder_uses_cache(tmp_path, monkeypatch):
 
 
 def test_render_dashboard_passes_time_range_to_cards(tmp_path, monkeypatch):
-    m, db_ref = _bootstrap_sqlite_db(tmp_path, monkeypatch)
+    m, _db_ref = _bootstrap_sqlite_db(tmp_path, monkeypatch)
     # render_dashboard 应透传 time_range
     r = m.render_dashboard("d_test", time_range=("2026-08-01", "2026-08-29"))
     assert r is not None
@@ -192,7 +196,7 @@ def test_render_dashboard_passes_time_range_to_cards(tmp_path, monkeypatch):
 
 
 def test_render_dashboard_different_time_range_changes_cards(tmp_path, monkeypatch):
-    m, db_ref = _bootstrap_sqlite_db(tmp_path, monkeypatch)
+    m, _db_ref = _bootstrap_sqlite_db(tmp_path, monkeypatch)
     r_in = m.render_dashboard("d_test", time_range=("2026-08-01", "2026-08-29"))
     r_out = m.render_dashboard("d_test", time_range=("2026-07-01", "2026-07-15"))
     c_in = r_in["cards"][0]["echarts_option"]
@@ -208,60 +212,29 @@ def test_render_dashboard_different_time_range_changes_cards(tmp_path, monkeypat
 # --------------------------------------------------------------------------
 # Task 4: API 层解析 time_range body
 # --------------------------------------------------------------------------
-class _FakeHandler:
-    def __init__(self, body: dict):
-        self._body = body
-        self.headers = {"Content-Length": str(len(json.dumps(body)))}
-        self.rfile = self._BytesBody(json.dumps(body).encode("utf-8"))
-        self.status = None
-        self.payload = None
-
-    class _BytesBody:
-        def __init__(self, b):
-            self._b = b
-            self._i = 0
-
-        def read(self, n):
-            d = self._b[self._i:self._i + n]
-            self._i += n
-            return d
-
-    def _write_json(self, status, payload):
-        self.status = status
-        self.payload = payload
-
-
-class _Parsed:
-    def __init__(self, path):
-        self.path = path
-
-
 def test_api_render_dashboard_with_time_range(tmp_path, monkeypatch):
-    import importlib
     _bootstrap_sqlite_db(tmp_path, monkeypatch)
-    import dataswarm.knowledge.engine.dashboard.api as dash_api
-    importlib.reload(dash_api)
     # 范围内
-    h_in = _FakeHandler({"force_refresh": False, "time_range": {"start": "2026-08-01", "end": "2026-08-29"}})
-    dash_api.handle_post(h_in, _Parsed("/api/dataagent/dashboard/dashboards/d_test/render"))
-    assert h_in.status == 200
+    status, inside = call("POST", RENDER, {
+        "force_refresh": False, "time_range": {"start": "2026-08-01", "end": "2026-08-29"},
+    })
+    assert status == 200, inside
     # 范围外
-    h_out = _FakeHandler({"force_refresh": False, "time_range": {"start": "2026-07-01", "end": "2026-07-15"}})
-    dash_api.handle_post(h_out, _Parsed("/api/dataagent/dashboard/dashboards/d_test/render"))
-    assert h_out.status == 200
-    s_in = _option_series(h_in.payload["cards"][0]["echarts_option"])
-    s_out = _option_series(h_out.payload["cards"][0]["echarts_option"])
+    status, outside = call("POST", RENDER, {
+        "force_refresh": False, "time_range": {"start": "2026-07-01", "end": "2026-07-15"},
+    })
+    assert status == 200, outside
+    s_in = _option_series(data_of(inside)["cards"][0]["echarts_option"])
+    s_out = _option_series(data_of(outside)["cards"][0]["echarts_option"])
     data_in = s_in[0]["data"] if s_in else []
     data_out = s_out[0]["data"] if s_out else []
     assert len(data_in) > 0 and len(data_out) == 0
 
 
-def test_api_render_dashboard_invalid_date_returns_400(tmp_path, monkeypatch):
-    import importlib
+def test_api_render_dashboard_invalid_date_returns_422(tmp_path, monkeypatch):
+    """日期格式不对由业务层拒绝：422 VALIDATION_FAILED，说明里带原因。"""
     _bootstrap_sqlite_db(tmp_path, monkeypatch)
-    import dataswarm.knowledge.engine.dashboard.api as dash_api
-    importlib.reload(dash_api)
-    h = _FakeHandler({"time_range": {"start": "2026/08/01", "end": "2026-08-29"}})
-    dash_api.handle_post(h, _Parsed("/api/dataagent/dashboard/dashboards/d_test/render"))
-    assert h.status == 400
-    assert "invalid" in str(h.payload).lower() or "bad_request" in str(h.payload).lower()
+    status, payload = call("POST", RENDER, {"time_range": {"start": "2026/08/01", "end": "2026-08-29"}})
+    assert status == 422, payload
+    assert payload["error"]["code"] == "VALIDATION_FAILED"
+    assert "invalid date format" in payload["error"]["message"]

@@ -187,10 +187,13 @@ for host, family in (("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6)):
 PYEOF
 }
 
-# 所有服务端口均可 bind（输出 1/0；unix 专用）
+# 指定端口均可 bind（输出 1/0；unix 专用）。不传参数时默认全部端口；
+# 启动终检只传四个服务端口——数据知识引擎此刻已被本脚本拉起、
+# 正监听 $ENGINE_PORT，把它算进 bind 检查会永久自阻塞。
 all_ports_bindable() {
   local p
-  for p in $WEB_PORT $GW_PORT $API_PORT $AGENT_PORT $ENGINE_PORT; do
+  local ports="${*:-$WEB_PORT $GW_PORT $API_PORT $AGENT_PORT $ENGINE_PORT}"
+  for p in $ports; do
     if ! port_bindable "$p"; then
       echo 0
       return
@@ -199,14 +202,15 @@ all_ports_bindable() {
   echo 1
 }
 
-# 等待 TIME_WAIT 残留散尽（最多 wait_s 秒；unix 专用）
+# 等待 TIME_WAIT 残留散尽（最多 wait_s 秒；unix 专用）；端口列表透传给 all_ports_bindable
 wait_ports_bindable() {
-  local wait_s="$1" waited=0
-  while [[ "$(all_ports_bindable)" != "1" && $waited -lt $wait_s ]]; do
+  local wait_s="$1"; shift
+  local waited=0
+  while [[ "$(all_ports_bindable "$@")" != "1" && $waited -lt $wait_s ]]; do
     sleep 2
     waited=$((waited + 2))
   done
-  [[ "$(all_ports_bindable)" == "1" ]]
+  [[ "$(all_ports_bindable "$@")" == "1" ]]
 }
 
 # ---------------------------------------------------------------------------
@@ -360,9 +364,10 @@ start_services() {
   local fe_logfile="logs/vite-${stamp}.log"
 
   # unix 下最后确认端口可 bind（含 TIME_WAIT 检查；win 的启动器有同样的
-  # bind 探测，但 Git Bash 下无便捷手段，保持原有行为）
-  if [[ "$PLATFORM" != "win" ]] && [[ "$(all_ports_bindable)" != "1" ]]; then
-    if ! wait_ports_bindable 30; then
+  # bind 探测，但 Git Bash 下无便捷手段，保持原有行为）。
+  # 只查四个服务端口：引擎此刻已在本脚本里先行启动并监听 $ENGINE_PORT。
+  if [[ "$PLATFORM" != "win" ]] && [[ "$(all_ports_bindable $WEB_PORT $GW_PORT $API_PORT $AGENT_PORT)" != "1" ]]; then
+    if ! wait_ports_bindable 30 $WEB_PORT $GW_PORT $API_PORT $AGENT_PORT; then
       err "端口 $WEB_PORT/$GW_PORT/$API_PORT/$AGENT_PORT 在 30s 内仍不可 bind（TIME_WAIT 残留或被占），中止启动"
       err "排查: lsof -nP -iTCP:16173,30000,30002,29092"
       exit 1

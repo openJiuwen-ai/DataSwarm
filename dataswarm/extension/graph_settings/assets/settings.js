@@ -44,15 +44,17 @@ async function send(action) {
   controls.forEach(node => {node.disabled = true;});
   status(read ? "正在读取配置…" : test ? "正在测试连接…" : "正在保存配置…");
   try {
-    const res = await fetch(endpoint + (test ? "/test" : ""), {
-      method: read ? "GET" : "POST",
+    const res = await fetch(test ? endpoint + ":test" : endpoint, {
+      method: read ? "GET" : test ? "POST" : "PUT",
       headers: read ? {} : {"Content-Type": "application/json"},
       body: read ? undefined : JSON.stringify(body),
       cache: "no-store", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(20000)
     });
-    const data = await res.json();
-    if (!res.ok) {
-      status(data.detail || "请求未完成，请重新读取配置。", true);
+    const payload = await res.json();
+    // /v1 的应答：成功时配置在 data 里，失败时说明在 error.message 里
+    const data = res.ok ? payload.data : payload.error;
+    if (!res.ok || !data) {
+      status((data && data.message) || "请求未完成，请重新读取配置。", true);
       return;
     }
     if (!test) {

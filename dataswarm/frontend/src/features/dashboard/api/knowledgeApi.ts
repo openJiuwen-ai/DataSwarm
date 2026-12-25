@@ -1,7 +1,6 @@
 // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-import { ensureDatasourceWorkspaceId, responseBelongsToCurrentWorkspace } from '../../../stores/datasourceWorkspaceStore';
+import { EngineApiError, engineRequest, fetchAllPages, pickDeclared, type EnginePage, type QueryValue } from '../../../utils/engineApi';
 import i18n from '../../../i18n';
-import { toDataApiUrl } from '../../../utils/dataEngineUrl';
 
 export class ExtractionAdmissionError extends Error {
   constructor(public readonly decision: string, public readonly estimatedBatches: number,
@@ -9,6 +8,17 @@ export class ExtractionAdmissionError extends Error {
     super(decision);
   }
 }
+
+const BASE = '/v1/workspaces/{workspace_id}/knowledge';
+/** 各列表接口 page_size 的上限（OpenAPI）：先按上限取完所有页，再在客户端切出页码窗口 */
+const ASSETS_PAGE_SIZE_MAX = 500;
+const DOCUMENTS_PAGE_SIZE_MAX = 200;
+const RETIRED_SOURCES_PAGE_SIZE_MAX = 500;
+/** 准入门禁的稳定错误码（409）→ 评审页沿用的 decision */
+const ADMISSION_DECISIONS: Record<string, string> = {
+  CONFIRMATION_REQUIRED: 'confirmation_required',
+  EXTRACTION_SCOPE_TOO_LARGE: 'extraction_scope_too_large',
+};
 
 export interface KnowledgeAsset {
   asset_id: string;
@@ -66,10 +76,20 @@ export interface KnowledgeDocument {
   extraction_failed_batches?: number | null;
 }
 
-/** 后端错误 → 中文引导文案（技术细节保留在括号里，方便排查）。 */
-function friendlyError(payload: Record<string, unknown>, statusText: string): Error {
-  const code = String(payload.error ?? '');
-  const raw = String(payload.detail ?? (code || statusText));
+/** 请求体校验失败（422 VALIDATION_FAILED）时服务端把逐字段的原因放在 details.fields 里，一并给用户看。 */
+function fieldMessages(details: Record<string, unknown>): string {
+  const fields = details.fields;
+  if (!Array.isArray(fields)) return '';
+  return fields
+    .map((field) => (typeof field === 'object' && field !== null ? (field as { message?: unknown }).message : undefined))
+    .filter((message): message is string => typeof message === 'string')
+    .join('；');
+}
+
+/** 后端错误 → 中文引导文案（技术细节保留在括号里，方便排查）。错误种类按稳定错误码判断，不靠文字。 */
+function friendlyError(error: EngineApiError): Error {
+  const code = error.code;
+  const raw = error.message + fieldMessages(error.details);
   const diagnostic = `${code} ${raw}`;
   if (diagnostic.includes('workspace_id is required') || diagnostic.includes('WORKSPACE_CONTEXT')) {
     return new Error('当前部署配置了多个工作空间，请先在数据源管理中选定工作空间后再使用业务知识');
@@ -80,23 +100,26 @@ function friendlyError(payload: Record<string, unknown>, statusText: string): Er
   if (diagnostic.includes('unsupported document type')) {
     return new Error('不支持的文件类型，请上传 PDF / DOCX / HTML / TXT / Markdown 格式的文档');
   }
-  if (diagnostic.includes('pdf_has_no_text_layer')) {
+  if (code === 'PDF_HAS_NO_TEXT_LAYER') {
     return new Error('该 PDF 无文字层（扫描件/纯图片），请先 OCR 生成文字版后再上传');
   }
-  if (diagnostic.includes('document_text_empty')) {
+  if (code === 'DOCUMENT_TEXT_EMPTY') {
     return new Error('文档没有可识别的文字内容（正文为空），请检查文件内容');
   }
-  if (diagnostic.includes('document_encoding_ambiguous')) {
+  if (code === 'DOCUMENT_ENCODING_AMBIGUOUS') {
     return new Error('无法可靠识别文档编码，请转换为 UTF-8 后重新上传');
   }
-  if (diagnostic.includes('document_text_corrupted')) {
+  if (code === 'DOCUMENT_TEXT_CORRUPTED') {
     return new Error('文档中无法可靠识别的文字比例过高，请检查文件内容或转换格式后重新上传');
   }
-  if (diagnostic.includes('document_quality_blocked')) {
+  if (code === 'DOCUMENT_QUALITY_BLOCKED') {
     return new Error('文档质量检查未通过，无法开始知识抽取');
   }
-  if (diagnostic.includes('document_chunking_empty')) {
+  if (code === 'DOCUMENT_CHUNKING_EMPTY') {
     return new Error('文档清洗后没有可用于抽取的正文片段，请检查文件内容');
+  }
+  if (code === 'DOCUMENT_SIZE_LIMIT') {
+    return new Error('文档超过大小上限，请拆分或压缩后重新上传');
   }
   if (diagnostic.includes('doc_already_exists') || diagnostic.includes('40901')) {
     return new Error('同名文档已存在，请勿重复导入');
@@ -126,34 +149,48 @@ function friendlyError(payload: Record<string, unknown>, statusText: string): Er
   return new Error(raw);
 }
 
-async function request<T>(url: string, init?: RequestInit, originWorkspaceId?: string): Promise<T> {
-  const workspaceId = originWorkspaceId ?? await ensureDatasourceWorkspaceId();
-  if (!workspaceId) throw new Error(i18n.t('datasourceWorkspace.selectRequired'));
-  // url 可能已带 query（listAssets/listDocuments 的分页参数）——追加须判 & 还是 ?，
-  // 双问号会让 workspace_id 被吞、请求落到 default 空间（两页空列表的根因）。
-  const target = workspaceId
-    ? `${url}${url.includes('?') ? '&' : '?'}workspace_id=${encodeURIComponent(workspaceId)}`
-    : url;
-  const response = await fetch(toDataApiUrl(target), {
-    ...init,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers },
-  });
-  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
-  if (!response.ok) {
-    if (payload.decision === 'confirmation_required' || payload.decision === 'extraction_scope_too_large') {
-      throw new ExtractionAdmissionError(String(payload.decision), Number(payload.estimated_batches),
-        String(payload.estimate_fingerprint));
+interface CallOptions {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  path?: Record<string, string | undefined>;
+  query?: Record<string, QueryValue>;
+  body?: unknown;
+}
+
+/**
+ * 发一次业务知识请求。`originWorkspaceId` 是调用方发起时所在的空间：显式给出时结果属于它，
+ * 不因用户 afterwards 切换空间而丢弃（请求层仍校验回显）；缺省时由请求层按当前空间解析并做跨空间保护。
+ */
+async function call<T>(template: string, options: CallOptions, originWorkspaceId?: string): Promise<T> {
+  try {
+    return await engineRequest<T>(template, { ...options, path: { ...options.path, workspace_id: originWorkspaceId } });
+  } catch (error) {
+    if (!(error instanceof EngineApiError)) throw error;
+    const decision = ADMISSION_DECISIONS[error.code];
+    if (decision) {
+      throw new ExtractionAdmissionError(
+        decision,
+        Number(error.details.estimated_batches) || 0,
+        String(error.details.estimate_fingerprint ?? ''),
+      );
     }
-    throw friendlyError(payload, response.statusText);
+    throw friendlyError(error);
   }
-  if (typeof payload.workspace_id === 'string' && payload.workspace_id !== workspaceId) {
-    throw new Error('workspace_changed');
-  }
-  // A successful mutation belongs to its origin even when the viewer moved.
-  if (originWorkspaceId === undefined && !responseBelongsToCurrentWorkspace(payload, workspaceId)) {
-    throw new Error('workspace_changed');
-  }
-  return payload as T;
+}
+
+function pageNumber(page: EnginePage<unknown> | undefined, key: string): number | undefined {
+  const value = page?.[key];
+  return typeof value === 'number' ? value : undefined;
+}
+
+function pageCounters(page: EnginePage<unknown> | undefined, key: string): Record<string, number> | undefined {
+  const value = page?.[key];
+  return typeof value === 'object' && value !== null ? (value as Record<string, number>) : undefined;
+}
+
+/** 取完所有页后按调用方的页码切窗口：page / pageSize 缺省或非正数表示不分页（与旧接口一致）。 */
+function pageWindow<T>(all: T[], page?: number, pageSize?: number): T[] {
+  if (!page || !pageSize || page <= 0 || pageSize <= 0) return all;
+  return all.slice((page - 1) * pageSize, page * pageSize);
 }
 
 export interface RetiredSource {
@@ -188,37 +225,67 @@ export interface KnowledgeAssetGroup {
   title: string;
 }
 
-function buildQuery(params: Record<string, string | number | undefined>): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value === undefined || value === '') continue;
-    if (typeof value === 'number' && value <= 0) continue;
-    search.set(key, String(value));
-  }
-  const query = search.toString();
-  return query ? `?${query}` : '';
+/** 列表第一页里的计数（各页相同，服务端按整个工作空间算），有就带上。 */
+function listCounters(first: EnginePage<unknown> | undefined): Partial<AssetListResult> {
+  const status_counts = pageCounters(first, 'status_counts');
+  const type_counts = pageCounters(first, 'type_counts');
+  const pending_count = pageNumber(first, 'pending_count');
+  return {
+    ...(status_counts ? { status_counts } : {}),
+    ...(type_counts ? { type_counts } : {}),
+    ...(pending_count !== undefined ? { pending_count } : {}),
+  };
 }
 
 export const knowledgeApi = {
-  cloneCandidate: (assetId: string) => request<{ asset: KnowledgeAsset; incoming_references: Array<{ asset_id: string; title: string; status: string }> }>(
-    `/api/dataagent/knowledge/assets/${encodeURIComponent(assetId)}/clone-candidate`,
-    { method: 'POST', body: JSON.stringify({}) },
+  cloneCandidate: (assetId: string) => call<{ asset: KnowledgeAsset; incoming_references: Array<{ asset_id: string; title: string; status: string }> }>(
+    `${BASE}/assets/{asset_id}:clone`,
+    { method: 'POST', path: { asset_id: assetId }, body: {} },
   ),
   /** grouped/resolution_pending/exclude_pending 为评审目录分区专用（可独立或组合）：
    *  grouped=1 同标题 ∪ 同义判定链成组；resolution_pending=1 只返回有待决策的候选；
    *  exclude_pending=1 排除待澄清候选（【待审核】页签与待澄清目录互斥分区）。
-   *  参数后端未上线时被忽略、返回现状逐候选响应——前端按无 groups 字段回退，
-   *  待审核页签另按行内 resolution_pending 标记回退过滤。 */
-  listAssets: (params?: { status?: string; type?: string; page?: number; pageSize?: number;
-    grouped?: boolean; resolutionPending?: boolean; excludePending?: boolean }) =>
-    request<AssetListResult>(`/api/dataagent/knowledge/assets${buildQuery({
-      status: params?.status, type: params?.type, page: params?.page, page_size: params?.pageSize,
-      grouped: params?.grouped ? 1 : undefined,
-      resolution_pending: params?.resolutionPending ? 1 : undefined,
-      exclude_pending: params?.excludePending ? 1 : undefined,
-    })}`),
+   *  接口是游标分页（items / next_page_token）：这里按上限取完所有页，再按 page / pageSize
+   *  切窗口并回显页码，评审页的页码语义不变；计数（status_counts 等）取第一页的。 */
+  listAssets: async (params?: { status?: string; type?: string; page?: number; pageSize?: number;
+    grouped?: boolean; resolutionPending?: boolean; excludePending?: boolean }): Promise<AssetListResult> => {
+    const query: Record<string, QueryValue> = {
+      status: params?.status,
+      type: params?.type,
+      grouped: params?.grouped ? 'true' : undefined,
+      resolution_pending: params?.resolutionPending ? 'true' : undefined,
+      exclude_pending: params?.excludePending ? 'true' : undefined,
+    };
+    const page = params?.page ?? 0;
+    const pageSize = params?.pageSize ?? 0;
+    if (params?.grouped) {
+      const { items, pages } = await fetchAllPages<KnowledgeAssetGroup>(`${BASE}/assets`, { pageSize: ASSETS_PAGE_SIZE_MAX, query });
+      const first = pages[0];
+      // 分组形态只有组（assets 与旧接口一样为空）；total 随组内成员走，页数按 total_groups 算
+      return {
+        assets: [],
+        total: pageNumber(first, 'total') ?? items.reduce((sum, group) => sum + group.member_count, 0),
+        page,
+        page_size: pageSize,
+        groups: pageWindow(items, page, pageSize),
+        total_groups: pageNumber(first, 'total_groups') ?? items.length,
+        ...listCounters(first),
+      };
+    }
+    const { items, pages } = await fetchAllPages<KnowledgeAsset>(`${BASE}/assets`, { pageSize: ASSETS_PAGE_SIZE_MAX, query });
+    const first = pages[0];
+    const filtered_total = pageNumber(first, 'filtered_total');
+    return {
+      assets: pageWindow(items, page, pageSize),
+      // total 是排除前全量（页签计数语义）；exclude_pending 时页数按 filtered_total 算
+      total: pageNumber(first, 'total') ?? items.length,
+      page,
+      page_size: pageSize,
+      ...listCounters(first),
+      ...(filtered_total !== undefined ? { filtered_total } : {}),
+    };
+  },
   upload: async (file: File, sourceId: string, originWorkspaceId?: string) => {
-    const workspaceId = originWorkspaceId ?? await ensureDatasourceWorkspaceId();
     if (file.size > 30 * 1024 * 1024) throw new Error(i18n.t('knowledge.list.fileTooLarge'));
     return new Promise<{ version_id: string; quality: { chunk_count: number } }>((resolve, reject) => {
     const reader = new FileReader();
@@ -227,9 +294,9 @@ export const knowledgeApi = {
       try {
         const dataUrl = String(reader.result ?? '');
         const contentBase64 = dataUrl.split(',', 2)[1] ?? '';
-        resolve(await request('/api/dataagent/knowledge/documents/upload', {
-          method: 'POST', body: JSON.stringify({ file_name: file.name, content_base64: contentBase64, source_id: sourceId }),
-        }, workspaceId));
+        resolve(await call(`${BASE}/documents:upload`, {
+          method: 'POST', body: { file_name: file.name, content_base64: contentBase64, source_id: sourceId },
+        }, originWorkspaceId));
       } catch (error) { reject(error); }
     };
     reader.readAsDataURL(file);
@@ -237,42 +304,53 @@ export const knowledgeApi = {
   },
   /** 批量提交后台抽取：立即返回，状态由文档列表轮询反映。 */
   extractBatch: (versionIds: string[], workspaceId?: string, fingerprint = '') =>
-    request<{ queued: string[]; skipped: Array<{ version_id: string; reason: string }> }>(
-      '/api/dataagent/knowledge/documents/extract',
-      { method: 'POST', body: JSON.stringify({ version_ids: versionIds, estimate_fingerprint: fingerprint }) }, workspaceId,
+    call<{ queued: string[]; skipped: Array<{ version_id: string; reason: string }> }>(
+      `${BASE}/documents:extract`,
+      { method: 'POST', body: { version_ids: versionIds, estimate_fingerprint: fingerprint } }, workspaceId,
     ),
   extract: (versionId: string, workspaceId?: string, fingerprint = '') =>
-    request<{ candidates: KnowledgeAsset[]; invalid_candidates: unknown[]; status?: string;
+    call<{ candidates: KnowledgeAsset[]; invalid_candidates: unknown[]; status?: string;
       failed_batches?: Array<{ evidence_ids: string[]; reason: string }> }>(
-      `/api/dataagent/knowledge/documents/${encodeURIComponent(versionId)}/candidates/extract`,
-      { method: 'POST', body: JSON.stringify({ estimate_fingerprint: fingerprint }) }, workspaceId,
+      `${BASE}/documents/{version_id}:extract`,
+      { method: 'POST', path: { version_id: versionId }, body: { estimate_fingerprint: fingerprint } }, workspaceId,
     ),
   createAsset: (payload: { asset_type: string; title: string; content: string; scope?: Record<string, unknown>; payload?: Record<string, unknown> }) =>
-    request<{ asset: KnowledgeAsset }>('/api/dataagent/knowledge/assets', {
-      method: 'POST', body: JSON.stringify({ ...payload, source: { origin: 'manual' } }),
+    call<{ asset: KnowledgeAsset }>(`${BASE}/assets`, {
+      method: 'POST', body: { ...payload, source: { origin: 'manual' } },
     }),
+  /** 只传接口声明的字段（title / content / scope / source / payload），PATCH …/knowledge/assets/{asset_id}。 */
   update: (assetId: string, payload: { title?: string; content?: string; scope?: Record<string, unknown>; payload?: Record<string, unknown>; source?: Record<string, unknown> }) =>
-    request<{ asset: KnowledgeAsset }>(`/api/dataagent/knowledge/assets/${encodeURIComponent(assetId)}/update`, {
-      method: 'POST', body: JSON.stringify(payload),
+    call<{ asset: KnowledgeAsset }>(`${BASE}/assets/{asset_id}`, {
+      method: 'PATCH', path: { asset_id: assetId }, body: pickDeclared(payload, ['title', 'content', 'scope', 'source', 'payload']),
     }),
   transition: (assetId: string, action: 'approve' | 'publish' | 'retire', resolution = '') =>
-    request<{ asset: KnowledgeAsset }>(`/api/dataagent/knowledge/assets/${encodeURIComponent(assetId)}/transition`, {
-      method: 'POST', body: JSON.stringify({ action, resolution }),
+    call<{ asset: KnowledgeAsset }>(`${BASE}/assets/{asset_id}:transition`, {
+      method: 'POST', path: { asset_id: assetId }, body: { action, resolution },
     }),
-  /** 已退役条目按来源文档聚合（供「按文档清理」下拉）。 */
-  retiredSources: () => request<{ sources: RetiredSource[] }>('/api/dataagent/knowledge/retired/sources'),
+  /** 已退役条目按来源文档聚合（供「按文档清理」下拉）；列表 items 拼回 sources。 */
+  retiredSources: async (): Promise<{ sources: RetiredSource[] }> => {
+    const { items } = await fetchAllPages<RetiredSource>(`${BASE}/retired/sources`, { pageSize: RETIRED_SOURCES_PAGE_SIZE_MAX });
+    return { sources: items };
+  },
   /** 物理清理已退役条目（审计事件保留）；三种条件至少给一个。 */
   purgeRetired: (payload: { older_than_days?: number; document_version_id?: string; all?: boolean }) =>
-    request<{ deleted: number; asset_ids: string[] }>('/api/dataagent/knowledge/retired/purge', {
-      method: 'POST', body: JSON.stringify(payload),
+    call<{ deleted: number; asset_ids: string[] }>(`${BASE}/retired:purge`, {
+      method: 'POST', body: payload,
     }),
   /** 提交知识派生后台任务（L1 schema 正则 + L2 LLM 深化）；绑定数据源时服务端也会自动触发。 */
-  runDerivation: () => request<{ status: string; reason?: string; message?: string }>(
-    '/api/dataagent/knowledge/schema-enrichment/run', { method: 'POST', body: '{}' }),
-  listDocuments: (params?: { page?: number; pageSize?: number }) =>
-    request<{ documents: KnowledgeDocument[]; total: number; page: number; page_size: number }>(
-      `/api/dataagent/knowledge/documents${buildQuery({ page: params?.page, page_size: params?.pageSize })}`),
+  runDerivation: () => call<{ status: string; reason?: string; message?: string }>(
+    `${BASE}/schema-enrichment:run`, { method: 'POST', body: {} }),
+  /** 文档列表是游标分页：取完所有页后按 page / pageSize 切窗口并回显页码。 */
+  listDocuments: async (params?: { page?: number; pageSize?: number }): Promise<{ documents: KnowledgeDocument[]; total: number; page: number; page_size: number }> => {
+    const { items, pages } = await fetchAllPages<KnowledgeDocument>(`${BASE}/documents`, { pageSize: DOCUMENTS_PAGE_SIZE_MAX });
+    return {
+      documents: pageWindow(items, params?.page, params?.pageSize),
+      total: pageNumber(pages[0], 'total') ?? items.length,
+      page: params?.page ?? 0,
+      page_size: params?.pageSize ?? 0,
+    };
+  },
   deleteDocument: (versionId: string) =>
-    request<{ version_id: string; retired_candidates: string[]; retire_failed: string[] }>(
-      `/api/dataagent/knowledge/documents/${encodeURIComponent(versionId)}`, { method: 'DELETE' }),
+    call<{ version_id: string; retired_candidates: string[]; retire_failed: string[] }>(
+      `${BASE}/documents/{version_id}`, { method: 'DELETE', path: { version_id: versionId } }),
 };

@@ -41,6 +41,7 @@ _DW_COMMON_DIR = (Path(__file__).resolve().parent.parent.parent
 if str(_DW_COMMON_DIR) not in sys.path:
     sys.path.insert(0, str(_DW_COMMON_DIR))
 import dw_cli  # noqa: E402
+import dw_client
 import dw_paths  # noqa: E402
 from dataswarm.knowledge.engine.common.validation_feedback import load_file  # noqa: E402
 
@@ -67,8 +68,16 @@ def _dwcli(args: list[str], *, json_body: dict | None = None) -> dict:
     except subprocess.TimeoutExpired as e:
         raise RuntimeError(f"dwcli 超时（{DWCLI_TIMEOUT}s）") from e
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-        raise RuntimeError(detail[-1] if detail else f"dwcli exit {proc.returncode}")
+        # dwcli 把引擎的拒绝写成一行 JSON：稳定码在 error，422 的字段明细在
+        # details.fields——那是修请求的唯一线索，不能只留 error+detail
+        try:
+            failed = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            failed = None
+        if isinstance(failed, dict) and failed.get("error"):
+            raise RuntimeError(dw_client._err_msg(failed))
+        lines = (proc.stderr or proc.stdout or "").strip().splitlines()
+        raise RuntimeError(lines[-1] if lines else f"dwcli exit {proc.returncode}")
     try:
         return json.loads(proc.stdout)
     except json.JSONDecodeError as e:
@@ -108,8 +117,7 @@ def _run(fn, args: argparse.Namespace) -> int:
 # 只读子命令
 # =========================================================================
 def cmd_list(args: argparse.Namespace) -> int:
-    payload = _dwcli(["metric-v2", "list"])
-    metrics = payload.get("metrics") or []
+    metrics = _dwcli(["metric-v2", "list"]).get("items") or []
 
     def _card(m: dict) -> dict:
         cr = m.get("current_revision") or {}
@@ -154,14 +162,13 @@ def cmd_context(args: argparse.Namespace) -> int:
 
 
 def cmd_releases(_args: argparse.Namespace) -> int:
-    payload = _dwcli(["metric-v2", "releases"])
     cards = [{
         "release_id": r.get("release_id"), "label": r.get("label"),
         "status": r.get("status"), "projection_status": r.get("projection_status"),
         "revisions": len(r.get("revision_ids_json") or "[]") > 2,
         "published_at": r.get("published_at"),
         "error_code": r.get("error_code") or None,
-    } for r in payload.get("releases") or []]
+    } for r in _dwcli(["metric-v2", "releases"]).get("items") or []]
     _emit({"count": len(cards), "releases": cards})
     return 0
 
@@ -172,8 +179,7 @@ def cmd_health(_args: argparse.Namespace) -> int:
 
 
 def cmd_queries(args: argparse.Namespace) -> int:
-    payload = _dwcli(["metric-v2", "queries", "--limit", str(args.limit)])
-    rows = payload.get("queries") or []
+    rows = _dwcli(["metric-v2", "queries", "--limit", str(args.limit)]).get("items") or []
     cards = [{
         "query_id": q.get("query_id"), "question": (q.get("question") or "")[:80],
         "path": q.get("path"), "authoritative": bool(q.get("authoritative")),
@@ -247,12 +253,10 @@ def cmd_terms(args: argparse.Namespace) -> int:
 def cmd_bind_term(args: argparse.Namespace) -> int:
     """绑定 / 解绑业务术语（绑定直接生效，不需要再 confirm）。"""
     body: dict = {"term_id": args.term_id}
-    if args.unbind:
-        body["action"] = "unbind"
-    else:
-        body["bound_by"] = args.by or "agent"
-    payload = _dwcli(["metric-v2", "bind-term", "--key", args.key,
-                      "--json-file", "-"], json_body=body)
+    action = "unbind-term"
+    if not args.unbind:
+        action, body["bound_by"] = "bind-term", args.by or "agent"
+    payload = _dwcli(["metric-v2", action, "--key", args.key, "--json-file", "-"], json_body=body)
     if payload.get("error"):
         _emit({"error": payload.get("detail") or payload.get("error")})
         return 2

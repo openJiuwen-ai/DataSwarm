@@ -7,9 +7,9 @@ from copy import deepcopy
 import pytest
 import yaml
 
-from dataswarm.knowledge.engine.metrics import api_v2, ossie, semantic_link, store
+from dataswarm.knowledge.engine.metrics import ossie, semantic_link, store
 from tests.unit_tests.web.conftest import OSSIE_EXAMPLE, WORKSPACE, write_published_snapshot
-from tests.unit_tests.web.test_metrics_v2_api import FakeHandler, PREFIX
+from tests.unit_tests.web.test_metrics_v2_api import PREFIX, FakeHandler
 
 
 def _extension(node, **values):
@@ -28,8 +28,8 @@ def _document():
 
 
 def _post(document, **options):
-    handler = FakeHandler(f"{PREFIX}/ossie/import", {"content": yaml.safe_dump(document), **options})
-    api_v2.handle_post(handler, handler.parsed)
+    handler = FakeHandler(f"{PREFIX}:import-ossie", {"content": yaml.safe_dump(document), **options})
+    handler._serve("POST")
     return handler.response
 
 
@@ -102,7 +102,8 @@ def test_invalid_source_fails_before_writing_metrics(e2e, change):
         if change == "ambiguous":
             _extension(doc["datasets"][0], datasource_alias="legacy")
     result = _post(doc)
-    assert result.status == 400, result.payload
+    # 源解析不通过是 422 QUERY_PLAN_INVALID：请求格式没问题，是映射和方言对不上
+    assert result.status == 422, result.payload
     assert store.list_defs(WORKSPACE) == []
 
 
@@ -110,7 +111,8 @@ def test_dialect_alone_never_authorizes_a_missing_source(e2e):
     doc = _document()
     _extension(doc["datasets"][0], datasource_alias="")
     result = _post(doc, target_db_type="sqlite")
-    assert result.status == 400, result.payload
+    # 源解析不通过是 422 QUERY_PLAN_INVALID：请求格式没问题，是映射和方言对不上
+    assert result.status == 422, result.payload
     assert store.list_defs(WORKSPACE) == []
 
 
@@ -201,7 +203,8 @@ def test_each_dataset_uses_its_own_source_and_dialect(e2e, monkeypatch):
 
 def test_explicit_dialect_does_not_skip_source_authorization(e2e):
     result = _post(_document(), source_id="unavailable", target_db_type="sqlite")
-    assert result.status == 400, result.payload
+    # 源解析不通过是 422 QUERY_PLAN_INVALID：请求格式没问题，是映射和方言对不上
+    assert result.status == 422, result.payload
     assert store.list_defs(WORKSPACE) == []
 
 
@@ -213,7 +216,8 @@ def test_reimport_cannot_silently_rebind_existing_revision(e2e):
                      "SELECT 'second',workspace_id,source_type,'second',config,?,'second',created_at,updated_at "
                      "FROM dw_datasources", (f"sqlite://{e2e['tmp_path'] / 'second.db'}",))
     result = _post(_document(), source_id="second")
-    assert result.status == 400, result.payload
+    # 源解析不通过是 422 QUERY_PLAN_INVALID：请求格式没问题，是映射和方言对不上
+    assert result.status == 422, result.payload
     assert len(_bindings()) == 3
     assert all(b.datasource_ref == e2e["business_ref"] for b in _bindings())
 

@@ -877,10 +877,10 @@ def _verdict_reconciled(entry: dict, other: dict, asset_id: str) -> bool:
 def _verdict_blocks(entry: dict, asset_id: str) -> bool:
     """单条 alert/block 判定是否仍阻塞待澄清（对方活跃且未被双向调和）。
 
-    待澄清判定口径的单条收敛点：``api._is_resolution_pending``（待澄清分区 /
+    待澄清判定口径的单条收敛点：``review_projection.is_resolution_pending``（待澄清分区 /
     pending_count / 行标记）与 ``_unresolved_clarification``（发布守卫）共用，
     两处结论恒一致——否则会出现「卡片离开待澄清页签但发布仍被拦」的分裂。
-    对方解析链与 ``api._other_is_active`` 同款（知识资产 active 且未退役，或
+    对方解析链与 ``review_projection.resolve_other`` 同款（知识资产 active 且未退役，或
     glossary 术语 ``status=active``，含 ``term_knowledge_<asset_id>`` 投影
     形态）；对方为知识资产时复用同一次 ``get_asset`` 查询做
     ``_verdict_reconciled`` 调和，不新增查询；对方是 glossary 术语（无判定
@@ -909,7 +909,7 @@ def _verdict_blocks(entry: dict, asset_id: str) -> bool:
 def _unresolved_clarification(asset: dict) -> bool:
     """候选是否存在未完成澄清的判定（publish 门禁：待澄清条目不允许发布）。
 
-    口径与 ``api._is_resolution_pending`` 的 b 分支一致（单条判定收敛于
+    口径与 ``review_projection.is_resolution_pending`` 的 b 分支一致（单条判定收敛于
     ``_verdict_blocks``）：``conflict_verdicts`` / ``alignment_suggestion`` 中
     存在未调和的 alert/block 且对方条目仍活跃的判定，且候选未携带决策完成
     标记（``source.clarify_done``）。标记代表澄清流程已完成，alert 判定降级

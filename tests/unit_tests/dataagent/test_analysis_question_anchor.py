@@ -1,16 +1,16 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """Semantic-first interpretation, immutable intent and bounded question reminders."""
-from copy import deepcopy
 from contextlib import nullcontext
-from io import BytesIO
-import json
-from types import SimpleNamespace
+from copy import deepcopy
 
 import pytest
 
-from dataswarm.knowledge.engine.analysis import contracts, fetch_service as fetch, runtime_api, task_store, trace_view
+from dataswarm.knowledge.engine.analysis import contracts, runtime_api, task_store, trace_view
+from dataswarm.knowledge.engine.analysis import fetch_service as fetch
 from dataswarm.knowledge.engine.analysis.handoff import acceptance_ledger, question_anchor, runtime_status
+from dataswarm.knowledge.service.v1.domains import analysis as analysis_routes  # noqa: F401  登记 /v1 分析接口
 from tests.unit_tests.dataagent import test_analysis_task_execution as execution_tests
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of
 
 runtime = execution_tests.runtime
 
@@ -222,29 +222,31 @@ async def test_session_retrieval_failure_keeps_failure_instead_of_prompting_plan
 
 
 def test_http_runtime_keeps_semantics_first_and_rejects_intent_updates(runtime):
-    from dataswarm.knowledge.engine.analysis import api
+    base = "/v1/workspaces/ws/analyses"
 
-    def post(action, payload):
-        body = json.dumps({"action": action, "payload": payload}).encode("utf-8")
-        responses = []
-        handler = SimpleNamespace(headers={"Content-Length": str(len(body))}, rfile=BytesIO(body),
-                                  _write_json=lambda status, result: responses.append((status, result)))
-        api.handle_post(handler, SimpleNamespace(path="/api/dataagent/analysis/runtime"))
-        return responses[0]
+    def run(action, payload=None, analysis_id=None):
+        """经 /v1 路由执行一个任务协议动作：原来是一个地址加 action，现在每个动作是一个显式接口。"""
+        if action == "start":
+            return call("POST", base, payload)
+        if action == "status":
+            return call("GET", f"{base}/{analysis_id}")
+        return call("POST", f"{base}/{analysis_id}:{action}", payload)
 
-    status, started = post("start", {"question_raw": "比较金额"})
+    status, payload = run("start", {"question_raw": "比较金额"})
     assert status == 200
-    aid = started["analysis_id"]
-    status, trace = post("status", {"analysis_id": aid})
+    aid = data_of(payload)["analysis_id"]
+    status, payload = run("status", analysis_id=aid)
+    trace = data_of(payload)
     assert status == 200 and trace["intent"] is None and trace["question"] == "比较金额"
-    assert post("context", {"analysis_id": aid, "attempt_id": "public"})[0] == 200
-    assert post("submit-plan", {"analysis_id": aid, "intent": _intent(), "tasks": [_task()]})[0] == 200
+    assert run("context", {"attempt_id": "public"}, aid)[0] == 200
+    assert run("submit-plan", {"intent": _intent(), "tasks": [_task()]}, aid)[0] == 200
     saved = task_store.get(aid)
     for field, value in (("question_std", "改写后的理解"), ("conditions", {"time": "other"}),
                          ("unknowns", []), ("goals", ["另一个目标"])):
         changed = {**_intent(), field: value}
-        status, rejected = post("submit-plan", {"analysis_id": aid, "intent": changed, "tasks": [_task()]})
-        assert status == 400 and "不支持修改" in rejected["detail"]
+        status, rejected = run("submit-plan", {"intent": changed, "tasks": [_task()]}, aid)
+        assert status == 400 and "不支持修改" in rejected["error"]["message"]
         assert task_store.get(aid) == saved
-    status, rejected = post("finish", {"analysis_id": aid, "prepare_report": False})
-    assert status == 400 and "unsupported action fields" in rejected["detail"]
+    # 模型不能让接口替它准备报告：账本拒绝这个字段，并把原因告诉模型
+    status, rejected = run("finish", {"prepare_report": False}, aid)
+    assert status == 400 and "unsupported action fields" in rejected["error"]["message"]

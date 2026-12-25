@@ -3,21 +3,23 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from pathlib import Path
 import sqlite3
 import sys
+from pathlib import Path
 
 import pytest
 import sqlglot
 
-from dataswarm.knowledge.engine.datasource import access, store
+from dataswarm.knowledge.engine.access import db_connector
 from dataswarm.knowledge.engine.access.connectors import sqlalchemy_connector
 from dataswarm.knowledge.engine.access.connectors.errors import QueryValidationError, SourceNotFoundError
-from dataswarm.knowledge.engine.sql import service as sql_service
-from dataswarm.knowledge.engine.access import db_connector
-from dataswarm.knowledge.engine.common import workspace_context
 from dataswarm.knowledge.engine.access.sql_accounting import admission_scope
 from dataswarm.knowledge.engine.access.sql_dialect_ops import bounded_sql, time_bucket
+from dataswarm.knowledge.engine.common import workspace_context
+from dataswarm.knowledge.engine.datasource import access, store
+from dataswarm.knowledge.engine.sql import service as sql_service
+from dataswarm.knowledge.service.v1.domains import data_sources  # noqa: F401 —— 导入即登记接口
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of
 
 
 @pytest.fixture
@@ -143,13 +145,15 @@ def test_deleted_source_is_rejected_before_business_connection(source, monkeypat
 
 
 def test_inspection_source_resolution_requires_registered_identity(source, monkeypatch):
-    from dataswarm.knowledge.engine.governance.http import InspectionHandlerMixin
+    from dataswarm.knowledge.engine.access.connectors.errors import QueryValidationError, SourceNotFoundError
+    from dataswarm.knowledge.engine.governance import inspection_api
 
-    monkeypatch.setattr(InspectionHandlerMixin, "_inspection_db_allowed", lambda _path: True)
-    assert InspectionHandlerMixin._resolve_inspection_db("", "test", "")[1] == "query_validation_failed"
-    assert InspectionHandlerMixin._resolve_inspection_db("", "test", "other")[1] == "source_not_found"
-    ref, error = InspectionHandlerMixin._resolve_inspection_db("", "test", "orders")
-    assert error is None and ref == source["config"]["path"]
+    monkeypatch.setattr(inspection_api, "db_allowed", lambda _path: True)
+    with pytest.raises(QueryValidationError):
+        inspection_api.resolve_db("", "test", "")
+    with pytest.raises(SourceNotFoundError):
+        inspection_api.resolve_db("", "test", "other")
+    assert inspection_api.resolve_db("", "test", "orders") == source["config"]["path"]
 
 
 def test_dashboard_sql_requires_active_source_before_connection(source, monkeypatch):
@@ -175,11 +179,25 @@ def test_nl2sql_client_reaches_same_service_without_local_ref_parser(source, mon
     spec.loader.exec_module(client)
     monkeypatch.setenv("JIUWENSWARM_SOURCE_ID", "orders")
     monkeypatch.setattr(client.db_connector, "parse_db_ref", lambda *a: pytest.fail("local ref parser used"))
+    calls = []
 
-    def transport(*args):
-        assert args[:2] == ("datasource", "read")
-        body = json.loads(Path(args[3]).read_text(encoding="utf-8"))
-        assert body["source_id"] == "orders" and "db_ref" not in body
+    def option(command, name):
+        return command[command.index(name) + 1] if name in command else None
+
+    def transport(*args, stdin=None):
+        """替身 dwcli：每种读取是一个命令，命令行上只有数据源编号、没有连接串；数据来自授权取数层。"""
+        command, source_id = list(args[:-2]), args[-1]
+        assert args[-2] == "--source-id" and source_id == "orders" and "--db-ref" not in command
+        calls.append(tuple(command[:2]))
+        limit = option(command, "--limit")
+        body = {"source_id": source_id, "limit": int(limit) if limit is not None else None}
+        if command[0] == "datasource":
+            body["operation"] = command[1]
+            if "--table" in command:
+                body["dataset"] = option(command, "--table")
+        else:
+            body["operation"] = "query" if command[1] == "run" else "preflight"
+            body["sql"] = stdin
         return access.read(body)
 
     monkeypatch.setattr(client.db_connector, "_dwcli", transport)
@@ -188,6 +206,8 @@ def test_nl2sql_client_reaches_same_service_without_local_ref_parser(source, mon
     assert client.query('SELECT COUNT(*) FROM "order.detail"')["rows"] == [[3]]
     schema = client.schema_columns()
     assert len(schema["tables"]) == 2
+    assert calls == [("datasource", "context"), ("datasource", "schema"), ("sql", "run"),
+                     ("datasource", "schema-columns")]
 
 
 def test_nl2sql_semantic_reads_require_explicit_source_before_transport(monkeypatch):
@@ -245,27 +265,18 @@ def test_metric_recall_without_a_source_searches_the_whole_workspace(monkeypatch
     assert calls == [("metric-v2", "recall", "--q", "orders", "--limit", "5")]
 
 
-def test_http_source_read_preserves_query_contract(source):
-    from io import BytesIO
-    from urllib.parse import urlparse
-    from dataswarm.knowledge.engine.datasource import controller
+def test_http_source_read_preserves_query_contract(source, monkeypatch):
+    """经 ``/v1`` 路由取数（旧 ``/datasource/read`` 的 ``operation=query``）：data 就是授权取数层的载荷。"""
+    from dataswarm.knowledge.engine.metrics import store as metrics_store
 
-    body = {"operation": "query", "source_id": "orders", "db_ref": source["db_ref"],
-            "sql": 'SELECT amount FROM "order.detail" ORDER BY id', "limit": 2}
-    encoded = json.dumps(body).encode()
-
-    class Handler:
-        headers = {"Content-Length": str(len(encoded))}
-        rfile = BytesIO(encoded)
-
-        def _write_json(self, status, payload):
-            self.status, self.payload = status, payload
-
-    handler = Handler()
-    controller.handle_post(handler, urlparse("/api/dataagent/datasource/read"))
-    assert handler.status == 200 and handler.payload["rows"] == [[12], [7]]
-    assert handler.payload["truncated"] is True
-    assert handler.payload["data_scope"]["complete"] is True
+    monkeypatch.setattr(metrics_store, "log_query", lambda entry: None)  # 旁路记账不写元库
+    status, payload = call("POST", "/v1/workspaces/test/data-sources/orders/sql:execute",
+                           {"sql": 'SELECT amount FROM "order.detail" ORDER BY id', "limit": 2})
+    assert status == 200
+    result = data_of(payload)
+    assert result["ok"] is True and result["rows"] == [[12], [7]]
+    assert result["truncated"] is True
+    assert result["data_scope"]["complete"] is True
 
 
 def test_sampled_preflight_skips_without_scanning_and_aggregate_keeps_partial_scope(source, monkeypatch):

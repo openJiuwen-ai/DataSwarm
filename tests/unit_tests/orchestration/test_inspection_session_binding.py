@@ -3,16 +3,19 @@
 
 from __future__ import annotations
 
-import io
 import json
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 
 from dataswarm.knowledge.engine.access import db_connector as real_dc
+from dataswarm.knowledge.engine.common import workspace_context
+from dataswarm.knowledge.engine.governance import inspection_api
 from dataswarm.knowledge.engine.governance import inspection_service as svc
-from dataswarm.knowledge.engine.governance.http import InspectionHandlerMixin
+from dataswarm.knowledge.service.v1 import router
+from dataswarm.knowledge.service.v1.domains import inspection  # noqa: F401 —— 显式导入，登记巡检接口
+from dataswarm.knowledge.service.v1.request import V1Request
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import data_of, memory_store
 
 _DDL = Path(__file__).resolve().parents[3] / "deploy" / "schema" / "ddl"
 
@@ -134,25 +137,31 @@ def test_existing_table_gets_binding_columns(monkeypatch, tmp_path):
 # --------------------------------------------------------------------------
 # HTTP 路由
 # --------------------------------------------------------------------------
+_RUNS = "/v1/workspaces/ws-a/inspection-runs"
+
+
+@pytest.fixture
+def workspace(monkeypatch):
+    """测试进程的数据目录里没有登记工作空间：替身出一个 ``ws-a``。"""
+    context = workspace_context.WorkspaceContext("ws-a", "测试工作空间", "", "sqlite:///unused.db")
+    monkeypatch.setattr(workspace_context, "resolve", lambda workspace_id=None: context)
+
+
 def _post(path: str, body, monkeypatch, *, meta=("sqlite:///meta.db", None)) -> tuple[int, dict]:
-    handler = object.__new__(InspectionHandlerMixin)
+    """经 /v1 路由调用会话绑定接口：替换引擎的元库解析，幂等记录放内存。"""
     raw = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
-    handler.headers = {"Content-Length": str(len(raw))}
-    handler.rfile = io.BytesIO(raw)
-    sent: dict = {}
-
-    def write_json(status, payload):
-        sent["status"], sent["payload"] = status, payload
-
-    handler._write_json = write_json
-    handler._parse_query = lambda q: {k: v[0] for k, v in parse_qs(q).items()}
-    monkeypatch.setattr(InspectionHandlerMixin, "_inspection_meta_ref", staticmethod(lambda ws=None: meta))
-    parsed = urlparse(path)
-    handler._handle_inspection_api_post(parsed)
-    return sent["status"], sent["payload"]
+    monkeypatch.setattr(inspection_api, "meta_ref", lambda workspace_id=None: meta)
+    with memory_store():
+        response = router.dispatch(V1Request(
+            method="POST",
+            path=path,
+            raw_body=raw,
+            headers={"content-type": "application/json", "idempotency-key": "binding-1"},
+        ))
+    return response.status, response.body
 
 
-def test_assistant_session_route(monkeypatch):
+def test_assistant_session_route(monkeypatch, workspace):
     calls = []
 
     def fake_bind(ref, run_id, sid):
@@ -160,15 +169,15 @@ def test_assistant_session_route(monkeypatch):
         return {"status": "ok", "run_id": run_id, "assistant_session_id": sid, "affected_rows": 1}
 
     monkeypatch.setattr(svc, "bind_assistant_session", fake_bind)
-    status, payload = _post(
-        "/api/inspection/runs/run-1/assistant-session?workspace_id=ws-a", {"session_id": "s-gov"}, monkeypatch
-    )
+    status, payload = _post(f"{_RUNS}/run-1:assistant-session", {"session_id": "s-gov"}, monkeypatch)
     assert status == 200
-    assert payload == {"run_id": "run-1", "assistant_session_id": "s-gov", "affected_rows": 1}
+    assert data_of(payload) == {
+        "run_id": "run-1", "assistant_session_id": "s-gov", "affected_rows": 1, "workspace_id": "ws-a",
+    }
     assert calls == [("sqlite:///meta.db", "run-1", "s-gov")]
 
 
-def test_origin_session_deleted_route(monkeypatch):
+def test_origin_session_deleted_route(monkeypatch, workspace):
     monkeypatch.setattr(
         svc,
         "mark_origin_session_deleted",
@@ -179,33 +188,32 @@ def test_origin_session_deleted_route(monkeypatch):
             "affected_rows": 1,
         },
     )
-    status, payload = _post(
-        "/api/inspection/runs/run-1/origin-session-deleted", {"session_id": "s-origin"}, monkeypatch
-    )
+    status, payload = _post(f"{_RUNS}/run-1:origin-session-deleted", {"session_id": "s-origin"}, monkeypatch)
     assert status == 200
-    assert payload["origin_session_deleted_at"] == "2026-12-14T11:00:00"
+    assert data_of(payload)["origin_session_deleted_at"] == "2026-12-14T11:00:00"
 
 
 @pytest.mark.parametrize(
-    ("path", "body", "error"),
+    ("path", "body", "status", "code"),
     [
-        ("/api/inspection/runs/run-1/assistant-session", {}, "session_id_required"),
-        ("/api/inspection/runs/run-1/assistant-session", b"{", "invalid_json"),
-        ("/api/inspection/runs/..%2F/assistant-session", {"session_id": "s"}, "invalid_run_id"),
+        # 缺 session_id：请求体校验拒绝（旧实现 400 session_id_required）
+        (f"{_RUNS}/run-1:assistant-session", {}, 422, "VALIDATION_FAILED"),
+        (f"{_RUNS}/run-1:assistant-session", b"{", 400, "INVALID_JSON"),
+        (f"{_RUNS}/..%2F:assistant-session", {"session_id": "s"}, 400, "INSPECTION_INVALID_RUN_ID"),
     ],
 )
-def test_binding_routes_reject_bad_requests(monkeypatch, path, body, error):
-    status, payload = _post(path, body, monkeypatch)
-    assert status == 400
-    assert payload["error"] == error
+def test_binding_routes_reject_bad_requests(monkeypatch, workspace, path, body, status, code):
+    got_status, payload = _post(path, body, monkeypatch)
+    assert got_status == status
+    assert payload["error"]["code"] == code
 
 
-def test_binding_route_reports_missing_metadata_db(monkeypatch):
+def test_binding_route_reports_missing_metadata_db(monkeypatch, workspace):
     status, payload = _post(
-        "/api/inspection/runs/run-1/assistant-session",
+        f"{_RUNS}/run-1:assistant-session",
         {"session_id": "s"},
         monkeypatch,
-        meta=(None, "metadata_db_not_configured"),
+        meta=(None, inspection_api.ErrorCode.METADATA_DB_NOT_CONFIGURED),
     )
     assert status == 400
-    assert payload["error"] == "metadata_db_not_configured"
+    assert payload["error"]["code"] == inspection_api.ErrorCode.METADATA_DB_NOT_CONFIGURED

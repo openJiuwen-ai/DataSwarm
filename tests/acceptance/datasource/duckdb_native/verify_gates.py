@@ -1,27 +1,27 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""DuckDB 原生文件验收：临时实例、API 分发、SQL 分析与知识候选。
+"""DuckDB 原生文件验收：临时实例、/v1 接口、SQL 分析与知识候选。
 
 脚本自行生成 240 行订单和多 schema 数据，所有文件及工作空间均位于临时目录。
-API 通过进程内 handler 调用；不启动 HTTP 服务，不调用 LLM 或云平台。
+接口经统一客户端 ``KnowledgeEngineClient(LocalTransport())`` 在进程内调用 ``/v1``（和 HTTP 调用走同一个
+分发函数）；不启动 HTTP 服务，不调用 LLM 或云平台。
 """
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
-from contextlib import ExitStack, contextmanager
-from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from functools import partial
 import hashlib
-import io
 import json
 import os
-from pathlib import Path
 import socket
 import sys
 import tempfile
+from collections import defaultdict
+from contextlib import ExitStack, contextmanager
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from functools import partial
+from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import parse_qs, quote, urlencode, urlparse
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
@@ -112,55 +112,41 @@ def questions():
     }
 
 
-class Handler:
-    def __init__(self, body, workspace):
-        raw = json.dumps(body or {}).encode("utf-8")
-        self.rfile = io.BytesIO(raw)
-        self.headers = {"Content-Length": str(len(raw)), "X-Workspace-Id": workspace}
-        self.response = None
-
-    @staticmethod
-    def _query_arg(parsed, key):
-        return (parse_qs(parsed.query).get(key) or [""])[0]
-
-    def _write_json(self, status, body):
-        self.response = status, body
-
-
 class Harness:
     def __init__(self, temp):
-        from dataswarm.knowledge.service import dispatch as api
-        from dataswarm.knowledge.engine.datasource import store
+        from dataswarm.knowledge.client.engine_client import EngineError, KnowledgeEngineClient
         from dataswarm.knowledge.engine.access import db_connector
         from dataswarm.knowledge.engine.common import workspace_context, workspace_store
+        from dataswarm.knowledge.engine.datasource import store
+        from dataswarm.knowledge.service.v1 import registry
+        from dataswarm.knowledge.service.v1.local import LocalTransport
 
-        self.api, self.store = api, store
+        self.store = store
         self.dbc, self.wc, self.ws = db_connector, workspace_context, workspace_store
+        # 经统一客户端调 /v1：不经过网络，但身份、校验、幂等和 envelope 与 HTTP 调用是同一套逻辑
+        registry.load()
+        self.client, self.error = KnowledgeEngineClient(LocalTransport()), EngineError
         self.path = temp / "native orders.duckdb"
         self.rows = make_fixture(self.path)
         self.initial_hash = hashlib.sha256(self.path.read_bytes()).hexdigest()
         self.ref = ""
 
-    def request(self, method, route, body=None, workspace="consumer", expected=200):
-        handler = Handler(body, workspace)
-        getattr(self.api, "handle_" + method)(handler, urlparse("/api/dataagent/" + route))
-        require(handler.response is not None, "API dispatch produced no response")
-        status, result = handler.response
-        require(status == expected, f"API status {status}: {result}")
-        if expected == 200:
-            require(result.get("ok") is not False, f"API operation failed: {result}")
-        return result
+    def request(self, method, path, body=None, **query):
+        """Call one ``/v1`` operation; returns the ``data`` of the success envelope."""
+        return self.client.call(method, path, body=body, query=query or None)
 
-    def request_raw(self, method, route, body=None, workspace="consumer"):
-        handler = Handler(body, workspace)
-        getattr(self.api, "handle_" + method)(handler, urlparse("/api/dataagent/" + route))
-        require(handler.response is not None, "API dispatch produced no response")
-        _, result = handler.response
-        return result
+    def rejection(self, method, path, body=None):
+        """Call an operation the engine must refuse; returns the :class:`EngineError` it raised."""
+        try:
+            self.client.call(method, path, body=body)
+        except self.error as error:
+            return error
+        raise AssertionError(f"The engine accepted {method} {path}")
 
     @contextmanager
     def scope(self):
-        token = self.wc.set_current("consumer")
+        # 数据源只属于登记它的工作空间，引擎层的后续读取都在这个空间里进行
+        token = self.wc.set_current("owner")
         try:
             yield
         finally:
@@ -169,19 +155,22 @@ class Harness:
     def lifecycle(self):
         self.ws.create_workspace("Owner", workspace_id="owner")
         self.ws.create_workspace("Consumer", workspace_id="consumer")
-        self.request("post", "datasource/test", {"type": "duckdb", "location": str(self.path)}, "owner")
-        result = self.request("post", "datasource/create", {
-            "type": "duckdb", "source_id": "native-orders", "workspace_id": "owner",
-            "location": str(self.path)}, "owner")
-        require(result.get("ok") is True, "Create did not register the owner source")
+        sources = "/v1/workspaces/owner/data-sources"
+        self.request("POST", f"{sources}:test-connection", {"type": "duckdb", "location": str(self.path)})
+        result = self.request("POST", sources, {"type": "duckdb", "source_id": "native-orders",
+                                                "location": str(self.path)})
+        require(result["source_id"] == "native-orders" and result["workspace_id"] == "owner",
+                "Create did not register the owner source")
         require(result.get("schema_derivation") == {"status": "queued"}, "Create did not schedule schema enrichment")
         require(result.get("semantic_collection", {}).get("run_id") == "captured-semantic-1",
                 "Create did not return the captured semantic run")
         self.ref = result["db_ref"]
-        # 多源改造：注册即绑定，datasource/bind 已退役（SOURCE_BINDING_REMOVED）
-        bound = self.request_raw("post", "datasource/bind", {"source_id": "native-orders", "workspace_id": "consumer"})
-        require(bound.get("ok") is False and bound.get("error_code") == "SOURCE_BINDING_REMOVED",
-                "Retired bind must report SOURCE_BINDING_REMOVED")
+        # 跨工作空间绑定已退役：没有 /v1 接口，数据源只属于登记它的工作空间
+        retired = self.rejection("POST", "/v1/workspaces/consumer/data-sources:bind")
+        require(retired.status == 404 and retired.code == "NOT_FOUND", "Retired bind still has a /v1 operation")
+        refused = self.rejection("GET", "/v1/workspaces/consumer/data-sources/native-orders")
+        require(refused.status == 404 and refused.code == "SOURCE_NOT_FOUND",
+                "Another workspace could read the source")
         require(self.scheduled_derivations == [
             {"workspace_id": "owner", "db_ref": self.ref, "source_id": "native-orders"}],
             "Schema enrichment scheduling lost registered source arguments")
@@ -194,19 +183,19 @@ class Harness:
                 "Binding duplicated source ownership")
         with self.scope():
             require(set(self.dbc.tables(self.ref)["tables"]) == TABLES, "Saved ref lost schema-qualified table names")
-        return {"saved_and_bound": True, "cross_workspace": True, "tables": len(TABLES)}
+        return {"registered_in_owner": True, "other_workspace_refused": True, "bind_retired": True,
+                "tables": len(TABLES)}
 
     def browsing(self):
-        # 多源：databases 路由用 source_id 选源（不再有「单绑定库名」）
-        prefix = "databases/native-orders/tables?source_id=native-orders"
-        names = {entry["name"] for entry in self.request("get", prefix, workspace="owner")["tables"]}
+        # 数据源编号是路径的一段；表名（带引号、点、斜杠和空格）整体编码成一个路径段
+        tables_path = "/v1/workspaces/owner/data-sources/native-orders/catalog/tables"
+        names = {entry["name"] for entry in self.request("GET", tables_path)["items"]}
         require(names == TABLES, "Browsing lost schemas, the view, or quoted identifiers")
         for table in TABLES:
-            route_base = "databases/native-orders/tables/" + quote(table, safe="")
-            detail = self.request("get", route_base + "?source_id=native-orders", workspace="owner")
+            table_path = tables_path + "/" + quote(table, safe="")
+            detail = self.request("GET", table_path)["table"]
             require(detail.get("ddl_supported") is True and bool(detail.get("ddl")), f"Persisted DDL missing: {table}")
-            preview = self.request("get", route_base + "/preview?source_id=native-orders&"
-                                   + urlencode({"limit": 2, "offset": 0}), workspace="owner")
+            preview = self.request("GET", table_path + "/page", limit=2, offset=0)
             require(bool(preview["rows"]), f"Empty preview for {table}")
             if table == FACT:
                 columns = {column["name"]: column for column in detail["columns"]}
@@ -219,9 +208,6 @@ class Harness:
                 require(preview["rows"] == [[999, 17]], "Duplicate table name resolved to the wrong schema")
             elif table == ODD_TABLE:
                 require(preview["rows"] == [["quoted-name-row"]], "Quoted identifier resolved incorrectly")
-        full_ref = "databases/native-orders/tables?source_id=native-orders"
-        require({entry["name"] for entry in self.request("get", full_ref, workspace="owner")["tables"]} == TABLES,
-                "Encoded source route failed")
         return {"tables_and_views": 4, "schemas": 3, "quoted_names": True, "preview": True}
 
     def analysis(self):
@@ -240,7 +226,7 @@ class Harness:
     def knowledge(self):
         from dataswarm.knowledge.engine.knowledge import schema_candidates, store as knowledge
 
-        snapshot = self.request("post", "databases/schema-snapshot", {"source_id": "native-orders"}, "owner")
+        snapshot = self.request("POST", "/v1/workspaces/owner/data-sources/native-orders/catalog/tables:schema-snapshot", {})
         require(snapshot["table_count"] == 4, "Schema snapshot lost a table or view")
         require(all(entry.get("create_sql") and entry["metadata_status"]["create_sql"] == "available"
                     and not entry.get("error") for entry in snapshot["tables"]), "Snapshot DDL status is inaccurate")
@@ -330,6 +316,11 @@ def isolated_runtime(temp):
         token = wc.set_current(None)
         stack.callback(wc.reset, token)
         stack.callback(dbc.close_all)
+        # 登记数据源有副作用，必须带幂等键；幂等记录放内存，不写任何数据目录
+        from dataswarm.knowledge.service.v1 import router
+        from dataswarm.knowledge.service.v1.idempotency import MemoryIdempotencyStore
+        stack.callback(router.set_store, None)
+        router.set_store(MemoryIdempotencyStore())
         harness = Harness(temp)
         harness.scheduled_derivations = scheduled
         harness.scheduled_semantic_runs = semantic_runs
@@ -343,7 +334,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     report = {"source": "duckdb", "checks": [], "sql_analysis": "Five fixed SQL questions; Python/Decimal baseline",
-              "boundaries": ["In-process API dispatch; no network HTTP or browser.", "No LLM or GLM API calls.",
+              "boundaries": [("Actual /v1 operations through KnowledgeEngineClient(LocalTransport()); "
+                              "no network HTTP listener or browser."), "No LLM or GLM API calls.",
                             ("Background enrichment submission is captured without starting LLM tasks; "
                               "rule-based candidate derivation/store execute synchronously."),
                             ("Semantic task startup is captured; collection is covered by the "

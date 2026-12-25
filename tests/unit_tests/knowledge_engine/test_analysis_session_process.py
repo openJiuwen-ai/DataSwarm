@@ -11,10 +11,14 @@ import urllib.request
 
 import pytest
 
+# 显式导入域模块，登记 /v1 的分析接口（注册表 DOMAINS 由集成者统一加）。
+# 派生的知识服务子进程为了取回 _serve 也会导入本模块，所以子进程里同样完成登记。
+from dataswarm.knowledge.service.v1.domains import analysis as analysis_routes  # noqa: F401
+
 
 def _serve(connection):
-    from dataswarm.knowledge.service import __main__ as engine
     from dataswarm.knowledge.engine.analysis import fetch_service
+    from dataswarm.knowledge.service import __main__ as engine
 
     fetch_service.service.build_context = lambda *_a, **_k: {
         "route": "full_context", "packs": {"schema_tables": [
@@ -160,11 +164,15 @@ def test_plugin_dispatch_and_usage_across_process_boundary(service_process):
 
 def test_internal_budget_operations_require_instance_token(service_process):
     port, _pid, _token, _restart = service_process
-    request = urllib.request.Request(f"http://127.0.0.1:{port}/internal/analysis/session",
-        data=json.dumps({"operation": "reserve-model"}).encode(), headers={"Content-Type": "application/json"})
+    # 预占额度的操作是宿主专属接口：操作在地址里，请求体只有操作自己的参数
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/workspaces/owner/analysis-sessions/chat-owner:reserve-model",
+        data=json.dumps({"analysis_id": "analysis-nope"}).encode(), headers={"Content-Type": "application/json"})
     with pytest.raises(urllib.error.HTTPError) as denied:
         urllib.request.urlopen(request, timeout=5)
-    assert denied.value.code == 403
+    # 旧的内部接口对缺令牌回答 403；/v1 把「没通过认证」统一为 401，没带令牌的请求到不了账本
+    assert denied.value.code == 401
+    assert json.loads(denied.value.read())["error"]["code"] == "AUTHENTICATION_FAILED"
 
 
 def test_service_restart_recovers_ownership_and_budget_without_a_new_analysis(service_process):

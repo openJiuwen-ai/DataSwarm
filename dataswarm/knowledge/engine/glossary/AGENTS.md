@@ -7,7 +7,7 @@
 | 文件 | 职责 |
 |---|---|
 | `db.py` | 术语表 `dw_ontology_terms` 的读写。这张表是术语的唯一真相源：新建、修改、软删除、批量导入、按关键词查找 |
-| `api.py` | `/api/dataagent/glossary/*` 的路由分发：术语的增删改查、导入、检索（`resolve`）、重建投影（`reindex`）、对账（`reconcile`） |
+| 接口 | HTTP 路由在 `../../service/v1/domains/glossary.py`：术语的增删改查、批量导入（`terms:import`）、检索（`glossary:resolve`）、重建投影（`glossary:reindex`）。对账（`sync.reconcile`）由后台循环驱动，没有 HTTP 入口 |
 | `recall.py` | 术语检索 `resolve`：精确别名、向量、模糊匹配三路一起查，再合并打分 |
 | `sync.py` | 术语的两个投影：图（Semantica/Neo4j）和向量（FAISS）。术语写入后同步更新投影；引擎启动后由后台循环对账 |
 
@@ -52,6 +52,7 @@
 | 图和向量投影、对账 | `tests/unit_tests/dataagent/test_glossary_sync.py` |
 | 检索 `resolve` | `tests/unit_tests/dataagent/test_glossary_recall.py`、`test_glossary_recall_scope.py` |
 | 新建术语时和已有术语消歧 | `tests/unit_tests/dataagent/test_glossary_disambiguation.py` |
+| `/v1` 接口 | `tests/unit_tests/knowledge_engine/v1/test_edke_v1_glossary.py` |
 
 ## 文档同步
 

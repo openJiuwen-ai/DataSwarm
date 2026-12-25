@@ -1,5 +1,5 @@
 diff --git a/jiuwenswarm/agents/harness/common/prompt/shell_environment.py b/jiuwenswarm/agents/harness/common/prompt/shell_environment.py
-index 1e4560cd8c03ac0249d7c375b4c73f030f65f2ee..93ba9ff833a637b9506ef106191e7f2f8463a46b 100644
+index 1e4560cd8..93ba9ff83 100644
 --- a/jiuwenswarm/agents/harness/common/prompt/shell_environment.py
 +++ b/jiuwenswarm/agents/harness/common/prompt/shell_environment.py
 @@ -11,7 +11,11 @@ import threading
@@ -125,7 +125,7 @@ index 1e4560cd8c03ac0249d7c375b4c73f030f65f2ee..93ba9ff833a637b9506ef106191e7f2f
              return f"""Shell 能力：
  - PowerShell：{_status(language, powershell)}
 diff --git a/jiuwenswarm/agents/harness/common/rails/permissions/generated_artifact_delivery.py b/jiuwenswarm/agents/harness/common/rails/permissions/generated_artifact_delivery.py
-index e0bf02b43d17892ba0470b77e92be90772d6b70c..e03c0a5583c842e8fcb6d87dfeb971db8225aa9d 100644
+index e0bf02b43..e03c0a558 100644
 --- a/jiuwenswarm/agents/harness/common/rails/permissions/generated_artifact_delivery.py
 +++ b/jiuwenswarm/agents/harness/common/rails/permissions/generated_artifact_delivery.py
 @@ -6,6 +6,7 @@ from __future__ import annotations
@@ -171,7 +171,7 @@ index e0bf02b43d17892ba0470b77e92be90772d6b70c..e03c0a5583c842e8fcb6d87dfeb971db
              parsed = stripped
      if isinstance(parsed, str):
 diff --git a/jiuwenswarm/agents/harness/common/rails/project_memory/files.py b/jiuwenswarm/agents/harness/common/rails/project_memory/files.py
-index d21101bd555e71b886349f32571caa2aa25c90ef..7466e6380b66fa2445f45ff04e885c8e96fab3ad 100644
+index d21101bd5..7466e6380 100644
 --- a/jiuwenswarm/agents/harness/common/rails/project_memory/files.py
 +++ b/jiuwenswarm/agents/harness/common/rails/project_memory/files.py
 @@ -37,7 +37,7 @@ from dataclasses import dataclass, field
@@ -184,7 +184,7 @@ index d21101bd555e71b886349f32571caa2aa25c90ef..7466e6380b66fa2445f45ff04e885c8e
  from jiuwenswarm.common.paths import logger
  
 diff --git a/jiuwenswarm/agents/harness/common/rails/stream_event_rail.py b/jiuwenswarm/agents/harness/common/rails/stream_event_rail.py
-index c67c41176c52688682ad9dfdfa71b0f44a215e7b..188e235b335dc391cd64e47e05e1bee26aae54a6 100644
+index c67c41176..188e235b3 100644
 --- a/jiuwenswarm/agents/harness/common/rails/stream_event_rail.py
 +++ b/jiuwenswarm/agents/harness/common/rails/stream_event_rail.py
 @@ -77,6 +77,7 @@ from jiuwenswarm.common.tool_display import (
@@ -211,7 +211,7 @@ index c67c41176c52688682ad9dfdfa71b0f44a215e7b..188e235b335dc391cd64e47e05e1bee2
              # 无论是否填了 call_goal，都写回清洗后的 arguments，避免执行侧拿到该字段。
              if tc is not None:
 diff --git a/jiuwenswarm/agents/harness/common/session_ops_service.py b/jiuwenswarm/agents/harness/common/session_ops_service.py
-index 539ad4864bd0888f44a78eb58821c432464beadd..f56d463d2d7eda405b8ebedf6419c4a45fa79482 100644
+index 539ad4864..f56d463d2 100644
 --- a/jiuwenswarm/agents/harness/common/session_ops_service.py
 +++ b/jiuwenswarm/agents/harness/common/session_ops_service.py
 @@ -671,6 +671,7 @@ def fork_session(
@@ -223,7 +223,7 @@ index 539ad4864bd0888f44a78eb58821c432464beadd..f56d463d2d7eda405b8ebedf6419c4a4
      metadata["moa_enabled"] = source_meta.get("moa_enabled") is True
      source_moa_model_enabled = source_meta.get("moa_model_enabled")
 diff --git a/jiuwenswarm/agents/harness/common/tools/command_tools.py b/jiuwenswarm/agents/harness/common/tools/command_tools.py
-index 72a46e978af01d1d471246e0533ba9206c76e530..6e13ce5a02c3648ad0b9a3aee8fff27bb03d6fd9 100644
+index 72a46e978..6e13ce5a0 100644
 --- a/jiuwenswarm/agents/harness/common/tools/command_tools.py
 +++ b/jiuwenswarm/agents/harness/common/tools/command_tools.py
 @@ -648,12 +648,40 @@ def _normalize_shell_type(shell_type: str) -> str:
@@ -435,7 +435,7 @@ index 72a46e978af01d1d471246e0533ba9206c76e530..6e13ce5a02c3648ad0b9a3aee8fff27b
          except Exception as exc:
              return f"[ERROR]: command failed to start: {exc}"
 diff --git a/jiuwenswarm/agents/harness/common/tools/cron/cron_runtime.py b/jiuwenswarm/agents/harness/common/tools/cron/cron_runtime.py
-index 01ac693b0dd4a43176e445e103b3fbaddf75cdbe..83055df10d261b89018f26053b1aa1b783673e66 100644
+index 01ac693b0..83055df10 100644
 --- a/jiuwenswarm/agents/harness/common/tools/cron/cron_runtime.py
 +++ b/jiuwenswarm/agents/harness/common/tools/cron/cron_runtime.py
 @@ -1,3 +1,4 @@
@@ -460,7 +460,7 @@ index 01ac693b0dd4a43176e445e103b3fbaddf75cdbe..83055df10d261b89018f26053b1aa1b7
              app_id=app_id,
              user_id=user_id,
 diff --git a/jiuwenswarm/agents/harness/common/tools/cron/cron_tools.py b/jiuwenswarm/agents/harness/common/tools/cron/cron_tools.py
-index fccbe2f4a9279319e027ef0c061e1d6d706ab2a1..b5147353f349d6266b8223e4ec4cc204fab56e2b 100644
+index fccbe2f4a..b5147353f 100644
 --- a/jiuwenswarm/agents/harness/common/tools/cron/cron_tools.py
 +++ b/jiuwenswarm/agents/harness/common/tools/cron/cron_tools.py
 @@ -1,3 +1,4 @@
@@ -514,7 +514,7 @@ index fccbe2f4a9279319e027ef0c061e1d6d706ab2a1..b5147353f349d6266b8223e4ec4cc204
              self._pending_view_for_route().pop(job_id, None)
              self._pending_deletes_for_route().add(job_id)
 diff --git a/jiuwenswarm/agents/harness/common/tools/send_file_to_user.py b/jiuwenswarm/agents/harness/common/tools/send_file_to_user.py
-index 2015bb38b9abe6032a166e78f92297ca1f8027cb..804eb5c007e41e12a792e4ead0d1712ceaffecfb 100644
+index 2015bb38b..804eb5c00 100644
 --- a/jiuwenswarm/agents/harness/common/tools/send_file_to_user.py
 +++ b/jiuwenswarm/agents/harness/common/tools/send_file_to_user.py
 @@ -954,11 +954,17 @@ class SendFileToolkit:
@@ -540,7 +540,7 @@ index 2015bb38b9abe6032a166e78f92297ca1f8027cb..804eb5c007e41e12a792e4ead0d1712c
                          "target_channels": {
 diff --git a/jiuwenswarm/agents/harness/common/tools/shell_discovery.py b/jiuwenswarm/agents/harness/common/tools/shell_discovery.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..2d792eaeab8a795747e4cf704d50900aadaf3c2f
+index 000000000..2d792eaea
 --- /dev/null
 +++ b/jiuwenswarm/agents/harness/common/tools/shell_discovery.py
 @@ -0,0 +1,61 @@
@@ -606,7 +606,7 @@ index 0000000000000000000000000000000000000000..2d792eaeab8a795747e4cf704d50900a
 +    path = shutil.which("bash")
 +    return path if path and (allow_wsl or not is_wsl_bash_path(path)) else None
 diff --git a/jiuwenswarm/channels/desktop/desktop_app.py b/jiuwenswarm/channels/desktop/desktop_app.py
-index 209e3bbf857402a2910b5bd24854859b5be6b66a..d06a3f2e95ff267145877f7a50905c1761253f1e 100644
+index 209e3bbf8..d06a3f2e9 100644
 --- a/jiuwenswarm/channels/desktop/desktop_app.py
 +++ b/jiuwenswarm/channels/desktop/desktop_app.py
 @@ -1,3 +1,4 @@
@@ -690,7 +690,7 @@ index 209e3bbf857402a2910b5bd24854859b5be6b66a..d06a3f2e95ff267145877f7a50905c17
                  webview.FileDialog.OPEN,
 diff --git a/jiuwenswarm/channels/file_dialog_filters.py b/jiuwenswarm/channels/file_dialog_filters.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..04f462475b39e40e8b0f78ad0c5173463a2047a1
+index 000000000..04f462475
 --- /dev/null
 +++ b/jiuwenswarm/channels/file_dialog_filters.py
 @@ -0,0 +1,30 @@
@@ -725,7 +725,7 @@ index 0000000000000000000000000000000000000000..04f462475b39e40e8b0f78ad0c517346
 +
 +__all__ = ["normalize_file_extensions"]
 diff --git a/jiuwenswarm/channels/web/app_web.py b/jiuwenswarm/channels/web/app_web.py
-index a3838d10e838cdfc4b3b03d55cd56813071ab669..996bd25463a21d7119422b55a805f430fcbe7261 100644
+index a3838d10e..996bd2546 100644
 --- a/jiuwenswarm/channels/web/app_web.py
 +++ b/jiuwenswarm/channels/web/app_web.py
 @@ -11,6 +11,8 @@ import argparse
@@ -824,7 +824,7 @@ index a3838d10e838cdfc4b3b03d55cd56813071ab669..996bd25463a21d7119422b55a805f430
      # The add-ins change this machine, so only a server that is this machine's alone offers them: the desktop's, or
      # one that listens on the loopback only (jiuwenswarm-start and jiuwenswarm-web by default; a deployment for
 diff --git a/jiuwenswarm/channels/web/frontend/index.html b/jiuwenswarm/channels/web/frontend/index.html
-index 94c1e3dcf014a2b09968197fa566551db424722c..55463b93648156ee5e40b8e43b270fa67d59b0f0 100644
+index 94c1e3dcf..55463b936 100644
 --- a/jiuwenswarm/channels/web/frontend/index.html
 +++ b/jiuwenswarm/channels/web/frontend/index.html
 @@ -6,7 +6,7 @@
@@ -837,7 +837,7 @@ index 94c1e3dcf014a2b09968197fa566551db424722c..55463b93648156ee5e40b8e43b270fa6
      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
      <!--
 diff --git a/jiuwenswarm/channels/web/frontend/src/App.tsx b/jiuwenswarm/channels/web/frontend/src/App.tsx
-index 8ba019c7f660ddcd394604988a581ce291f820bb..6bf994d0b88224aa4bdb17d76590d80a0fe9e336 100644
+index 8ba019c7f..6bf994d0b 100644
 --- a/jiuwenswarm/channels/web/frontend/src/App.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/App.tsx
 @@ -252,11 +252,12 @@ import {
@@ -1049,7 +1049,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/AgentPanel/FileViewer.tsx b/jiuwenswarm/channels/web/frontend/src/components/AgentPanel/FileViewer.tsx
-index f8dab25bffb64a9fdaa9dd120b234b6ece688458..bb6cfa801eef70fdec255b97271e219edb1f2f16 100644
+index f8dab25bf..bb6cfa801 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/AgentPanel/FileViewer.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/AgentPanel/FileViewer.tsx
 @@ -419,7 +419,7 @@ export function FileViewer({ filePath, fileName, reloadNonce = 0 }: FileViewerPr
@@ -1063,7 +1063,7 @@ index f8dab25bffb64a9fdaa9dd120b234b6ece688458..bb6cfa801eef70fdec255b97271e219e
                disabled={saving}
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/AnalysisEffortSelector.css b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/AnalysisEffortSelector.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..e536eaf0394c5222fd20d2c21618d105f4139e10
+index 000000000..e536eaf03
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/AnalysisEffortSelector.css
 @@ -0,0 +1,221 @@
@@ -1290,7 +1290,7 @@ index 0000000000000000000000000000000000000000..e536eaf0394c5222fd20d2c21618d105
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/AnalysisEffortSelector.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/AnalysisEffortSelector.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..de9732a02043d82273dc33e4c50886852302fd50
+index 000000000..de9732a02
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/AnalysisEffortSelector.tsx
 @@ -0,0 +1,191 @@
@@ -1486,7 +1486,7 @@ index 0000000000000000000000000000000000000000..de9732a02043d82273dc33e4c5088685
 +  );
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css
-index b355b1e99128284b8a7164376e3af67bff44fc42..f48874eadcc7387a5b2598ae9a03b365f2128768 100644
+index b355b1e99..f48874ead 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css
 @@ -1776,7 +1776,7 @@
@@ -1546,7 +1546,7 @@ index b355b1e99128284b8a7164376e3af67bff44fc42..f48874eadcc7387a5b2598ae9a03b365
     ChatPanel - Message file download item
     =========================== */
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
-index 0032b72af4d26d32719ebaf79604c461f86f02b6..71d41cab5e0abb6940cbb81312b655c50f70f10f 100644
+index 0032b72af..71d41cab5 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
 @@ -1,4 +1,3 @@
@@ -1664,7 +1664,7 @@ index 0032b72af4d26d32719ebaf79604c461f86f02b6..71d41cab5e0abb6940cbb81312b655c5
                  <WebUIHost
                    slotId="conversation.input.model.before"
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/MediaRenderer.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/MediaRenderer.tsx
-index ca10c6c016aebbba59b7016b0ee65d59a0f02dff..61f7b6e1d4193f6e73a938d2e173079bf9abd770 100644
+index ca10c6c01..61f7b6e1d 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/MediaRenderer.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/MediaRenderer.tsx
 @@ -1,4 +1,6 @@
@@ -1820,7 +1820,7 @@ index ca10c6c016aebbba59b7016b0ee65d59a0f02dff..61f7b6e1d4193f6e73a938d2e173079b
  
  function OverflowMenu({ items }: { items: MediaItem[] }) {
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WelcomeBrand.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WelcomeBrand.tsx
-index 062b97aa6543ca41f836295e5284da3fc93eb045..a3ab75c81b1769d43f6c9f88486f087f9785e9f4 100644
+index 062b97aa6..a3ab75c81 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WelcomeBrand.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WelcomeBrand.tsx
 @@ -15,8 +15,7 @@ import {
@@ -1865,7 +1865,7 @@ index 062b97aa6543ca41f836295e5284da3fc93eb045..a3ab75c81b1769d43f6c9f88486f087f
  }
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WorkspaceSelector.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WorkspaceSelector.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..6314df9196f21018710801091c9e7c4fb343286f
+index 000000000..6314df919
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WorkspaceSelector.tsx
 @@ -0,0 +1,81 @@
@@ -1951,7 +1951,7 @@ index 0000000000000000000000000000000000000000..6314df9196f21018710801091c9e7c4f
 +  );
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/CronPanel/index.tsx b/jiuwenswarm/channels/web/frontend/src/components/CronPanel/index.tsx
-index eb51b7a5d680e6f33c2aaf53c0e005b46089e632..5d0e7ecb89eb0b890dad9fb00745c1263396cd0c 100644
+index eb51b7a5d..5d0e7ecb8 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/CronPanel/index.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/CronPanel/index.tsx
 @@ -5,6 +5,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, TrendingUp, Newspaper, Briefcas
@@ -1985,7 +1985,7 @@ index eb51b7a5d680e6f33c2aaf53c0e005b46089e632..5d0e7ecb89eb0b890dad9fb00745c126
        setSuccess(t('cron.success.created'));
        setDrawer(null);
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/GoalBar/EditGoalModal.tsx b/jiuwenswarm/channels/web/frontend/src/components/GoalBar/EditGoalModal.tsx
-index e86e0dfa98205b04a0e259faf579474b3fb03b38..d983121ba2328cf3338098f9912ad0352ddf9fea 100644
+index e86e0dfa9..d983121ba 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/GoalBar/EditGoalModal.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/GoalBar/EditGoalModal.tsx
 @@ -41,7 +41,7 @@ export function EditGoalModal({ initialObjective, onCancel, onSave }: EditGoalMo
@@ -1998,7 +1998,7 @@ index e86e0dfa98205b04a0e259faf579474b3fb03b38..d983121ba2328cf3338098f9912ad035
            value={value}
            onChange={(e) => setValue(e.target.value)}
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionPrompt.tsx b/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionPrompt.tsx
-index fda0eb029ba9dc34e40ef5951e5a2f71bd4e0308..62a922321a271d15b9badeb79ecc389f0e95762b 100644
+index fda0eb029..62a922321 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionPrompt.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionPrompt.tsx
 @@ -5,7 +5,7 @@
@@ -2061,7 +2061,7 @@ index fda0eb029ba9dc34e40ef5951e5a2f71bd4e0308..62a922321a271d15b9badeb79ecc389f
                rows={2}
                disabled={submitting}
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionSlot.css b/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionSlot.css
-index 4ef423b2549cc8c007f2305265350a82d363f575..694053d86040a7961aebc80d389a7cf09d45ec70 100644
+index 4ef423b25..694053d86 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionSlot.css
 +++ b/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionSlot.css
 @@ -58,7 +58,7 @@
@@ -2090,7 +2090,7 @@ index 4ef423b2549cc8c007f2305265350a82d363f575..694053d86040a7961aebc80d389a7cf0
    box-shadow: none;
  }
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/SessionSidebar.css b/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/SessionSidebar.css
-index e97dcbde8da9b8406ea2e70b7d2fc81dfcee5406..b23cf650b89ebc99c11f3365cdd00d599617e1a6 100644
+index e97dcbde8..b23cf650b 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/SessionSidebar.css
 +++ b/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/SessionSidebar.css
 @@ -82,7 +82,9 @@
@@ -2129,7 +2129,7 @@ index e97dcbde8da9b8406ea2e70b7d2fc81dfcee5406..b23cf650b89ebc99c11f3365cdd00d59
  
  /* 仅"个人上下文"等需要多行换行显示的标签使用（如「我的\n上下文」/「My\nContext」） */
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx b/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx
-index 3d187dc2b265bae1bb5dc9305d0fded98863ba90..e8438f942012233c422d511c242d7cbfce36cb56 100644
+index 3d187dc2b..e8438f942 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx
 @@ -5,6 +5,7 @@ import { CircleAlert } from 'lucide-react';
@@ -2161,7 +2161,7 @@ index 3d187dc2b265bae1bb5dc9305d0fded98863ba90..e8438f942012233c422d511c242d7cbf
  
      setDeletingSessionId(sessionId);
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/SkillPanel/index.tsx b/jiuwenswarm/channels/web/frontend/src/components/SkillPanel/index.tsx
-index 81da27efdde3d523abe62fd56f59c16c25665a06..d00c99ec99b8331615f2b7608eaa10e012f81370 100644
+index 81da27efd..d00c99ec9 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/SkillPanel/index.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/SkillPanel/index.tsx
 @@ -106,6 +106,7 @@ import type {
@@ -2182,7 +2182,7 @@ index 81da27efdde3d523abe62fd56f59c16c25665a06..d00c99ec99b8331615f2b7608eaa10e0
  
        setActionTarget(`uninstall:${pluginName}`);
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/subagent/Subagent.css b/jiuwenswarm/channels/web/frontend/src/components/subagent/Subagent.css
-index 7af8d2ca904c75dd8f7bc8248eaa83d5098d68e7..d28d3eb0af3fdd15ec99eb6cb240450f361e5d4a 100644
+index 7af8d2ca9..d28d3eb0a 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/subagent/Subagent.css
 +++ b/jiuwenswarm/channels/web/frontend/src/components/subagent/Subagent.css
 @@ -423,7 +423,6 @@
@@ -2219,7 +2219,7 @@ index 7af8d2ca904c75dd8f7bc8248eaa83d5098d68e7..d28d3eb0af3fdd15ec99eb6cb240450f
    line-height: 1.75;
  }
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ui/Input/Input.css b/jiuwenswarm/channels/web/frontend/src/components/ui/Input/Input.css
-index 54d626e8f4aa7dd7c2a409f0f7706b4c10dd4f2c..ccedf46437ee38639fcfeec5e096d64b95d86b8c 100644
+index 54d626e8f..ccedf4643 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/ui/Input/Input.css
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ui/Input/Input.css
 @@ -118,7 +118,7 @@
@@ -2233,7 +2233,7 @@ index 54d626e8f4aa7dd7c2a409f0f7706b4c10dd4f2c..ccedf46437ee38639fcfeec5e096d64b
  }
 diff --git a/jiuwenswarm/channels/web/frontend/src/config/branding/assets/welcome.svg b/jiuwenswarm/channels/web/frontend/src/config/branding/assets/welcome.svg
 new file mode 100644
-index 0000000000000000000000000000000000000000..c24a7b7df564d3db6f087368f0a9d3102da12565
+index 000000000..c24a7b7df
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/config/branding/assets/welcome.svg
 @@ -0,0 +1,101 @@
@@ -2340,7 +2340,7 @@ index 0000000000000000000000000000000000000000..c24a7b7df564d3db6f087368f0a9d310
 +</svg>
 diff --git a/jiuwenswarm/channels/web/frontend/src/config/branding/assistantAvatar.ts b/jiuwenswarm/channels/web/frontend/src/config/branding/assistantAvatar.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1203fcccf4062809e21cdfe174390974b0a637fd
+index 000000000..1203fcccf
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/config/branding/assistantAvatar.ts
 @@ -0,0 +1,6 @@
@@ -2352,7 +2352,7 @@ index 0000000000000000000000000000000000000000..1203fcccf4062809e21cdfe174390974
 +export const assistantAvatar: string = brandingInjection().branding?.assistantAvatar ?? defaultAssistantAvatar;
 diff --git a/jiuwenswarm/channels/web/frontend/src/config/branding/custom.ts b/jiuwenswarm/channels/web/frontend/src/config/branding/custom.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..bff680bc649584a87bbd65ef109a7f2d5cf22d42
+index 000000000..bff680bc6
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/config/branding/custom.ts
 @@ -0,0 +1,26 @@
@@ -2384,7 +2384,7 @@ index 0000000000000000000000000000000000000000..bff680bc649584a87bbd65ef109a7f2d
 +export default custom;
 diff --git a/jiuwenswarm/channels/web/frontend/src/config/branding/default.ts b/jiuwenswarm/channels/web/frontend/src/config/branding/default.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5e6da0b6516222bcbeca3ee92f4f5ffd93f340c7
+index 000000000..5e6da0b65
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/config/branding/default.ts
 @@ -0,0 +1,48 @@
@@ -2438,7 +2438,7 @@ index 0000000000000000000000000000000000000000..5e6da0b6516222bcbeca3ee92f4f5ffd
 +export default defaultBranding;
 diff --git a/jiuwenswarm/channels/web/frontend/src/config/branding/empty.ts b/jiuwenswarm/channels/web/frontend/src/config/branding/empty.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..93e346b70f68e2d2bcc1fbb957e7e9523b06d07e
+index 000000000..93e346b70
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/config/branding/empty.ts
 @@ -0,0 +1,13 @@
@@ -2457,7 +2457,7 @@ index 0000000000000000000000000000000000000000..93e346b70f68e2d2bcc1fbb957e7e952
 +export default empty;
 diff --git a/jiuwenswarm/channels/web/frontend/src/config/branding/identity.ts b/jiuwenswarm/channels/web/frontend/src/config/branding/identity.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c60519226d29b1f517145b52e018e77fc88954a2
+index 000000000..c60519226
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/config/branding/identity.ts
 @@ -0,0 +1,11 @@
@@ -2474,7 +2474,7 @@ index 0000000000000000000000000000000000000000..c60519226d29b1f517145b52e018e77f
 +export const productName: string = brandingInjection().branding?.productName ?? DEFAULT_PRODUCT_NAME;
 diff --git a/jiuwenswarm/channels/web/frontend/src/config/branding/index.ts b/jiuwenswarm/channels/web/frontend/src/config/branding/index.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..cfe6347709e79cd51224c3857d8b9a68944de5f3
+index 000000000..cfe634770
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/config/branding/index.ts
 @@ -0,0 +1,15 @@
@@ -2495,7 +2495,7 @@ index 0000000000000000000000000000000000000000..cfe6347709e79cd51224c3857d8b9a68
 +export type { BrandingConfig, BrandingInjection };
 diff --git a/jiuwenswarm/channels/web/frontend/src/config/branding/injection.ts b/jiuwenswarm/channels/web/frontend/src/config/branding/injection.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5617764f439f5b15940eb60af8def19d473caa67
+index 000000000..5617764f4
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/config/branding/injection.ts
 @@ -0,0 +1,17 @@
@@ -2518,7 +2518,7 @@ index 0000000000000000000000000000000000000000..5617764f439f5b15940eb60af8def19d
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/config/branding/install.ts b/jiuwenswarm/channels/web/frontend/src/config/branding/install.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d101f347eae61b845b966391d22da177d583d93b
+index 000000000..d101f347e
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/config/branding/install.ts
 @@ -0,0 +1,19 @@
@@ -2543,7 +2543,7 @@ index 0000000000000000000000000000000000000000..d101f347eae61b845b966391d22da177
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/config/branding/locales/en.json b/jiuwenswarm/channels/web/frontend/src/config/branding/locales/en.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..1232799ecfcbfa9c4f3d4259a2bfa8c14e6856b0
+index 000000000..1232799ec
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/config/branding/locales/en.json
 @@ -0,0 +1,9 @@
@@ -2558,7 +2558,7 @@ index 0000000000000000000000000000000000000000..1232799ecfcbfa9c4f3d4259a2bfa8c1
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/config/branding/locales/zh.json b/jiuwenswarm/channels/web/frontend/src/config/branding/locales/zh.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed1d2ef3104abc4ce46cc8f4a31a27f8b1dbd613
+index 000000000..ed1d2ef31
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/config/branding/locales/zh.json
 @@ -0,0 +1,9 @@
@@ -2572,7 +2572,7 @@ index 0000000000000000000000000000000000000000..ed1d2ef3104abc4ce46cc8f4a31a27f8
 +  }
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/ClawHubSearchModal/index.tsx b/jiuwenswarm/channels/web/frontend/src/features/ClawHubSearchModal/index.tsx
-index 7a9b2a8c14e5bce8aa3eaee2be020b619b5b23fd..f0a089f624a7f1b0c261ef0bcd2999904aca2553 100644
+index 7a9b2a8c1..f0a089f62 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/ClawHubSearchModal/index.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/features/ClawHubSearchModal/index.tsx
 @@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
@@ -2597,7 +2597,7 @@ index 7a9b2a8c14e5bce8aa3eaee2be020b619b5b23fd..f0a089f624a7f1b0c261ef0bcd299990
              // 用户确认后重新调用，带 force=true
              await handleInstall(item, true);
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/OnlineSkillSearchPanel/index.tsx b/jiuwenswarm/channels/web/frontend/src/features/OnlineSkillSearchPanel/index.tsx
-index 78b62af6b6c648addbcfbb53968ea8ebd90fe092..1b59f8990ec9485f27e76f48c2c89337f18c17a4 100644
+index 78b62af6b..1b59f8990 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/OnlineSkillSearchPanel/index.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/features/OnlineSkillSearchPanel/index.tsx
 @@ -4,6 +4,7 @@ import { webRequest } from '../../services/webClient';
@@ -2627,7 +2627,7 @@ index 78b62af6b6c648addbcfbb53968ea8ebd90fe092..1b59f8990ec9485f27e76f48c2c89337
                    continue;
                  }
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/SkillEvolutionModal/index.tsx b/jiuwenswarm/channels/web/frontend/src/features/SkillEvolutionModal/index.tsx
-index ec773684b11d409bc6f6be312ef903ffa22956fc..2ebfab7fbe571dbdf5e3d4f89f7f9b5d812f8415 100644
+index ec773684b..2ebfab7fb 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/SkillEvolutionModal/index.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/features/SkillEvolutionModal/index.tsx
 @@ -1,6 +1,7 @@
@@ -2650,7 +2650,7 @@ index ec773684b11d409bc6f6be312ef903ffa22956fc..2ebfab7fbe571dbdf5e3d4f89f7f9b5d
        setEntries((prev) => prev.filter((entry) => entry.id !== entryId));
      },
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/SkillNetSearchModal/index.tsx b/jiuwenswarm/channels/web/frontend/src/features/SkillNetSearchModal/index.tsx
-index cbc1d94e9bed9f1cc3c7c23d792a91fc973187f0..7f730ecfb93ed2d481d053924cd1692be99eaf7a 100644
+index cbc1d94e9..7f730ecfb 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/SkillNetSearchModal/index.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/features/SkillNetSearchModal/index.tsx
 @@ -8,6 +8,7 @@ import { webRequest } from "../../services/webClient";
@@ -2698,7 +2698,7 @@ index cbc1d94e9bed9f1cc3c7c23d792a91fc973187f0..7f730ecfb93ed2d481d053924cd1692b
              />
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/_shared/ui/Feedback.css b/jiuwenswarm/channels/web/frontend/src/features/_shared/ui/Feedback.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..cf85996e73b6cdfa321851cb66ee6aff6747aeb2
+index 000000000..cf85996e7
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/features/_shared/ui/Feedback.css
 @@ -0,0 +1,120 @@
@@ -2824,7 +2824,7 @@ index 0000000000000000000000000000000000000000..cf85996e73b6cdfa321851cb66ee6aff
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/_shared/ui/Feedback.tsx b/jiuwenswarm/channels/web/frontend/src/features/_shared/ui/Feedback.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..b66443b7604e557907c84a0155d16c50e71e5be8
+index 000000000..b66443b76
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/features/_shared/ui/Feedback.tsx
 @@ -0,0 +1,219 @@
@@ -3048,7 +3048,7 @@ index 0000000000000000000000000000000000000000..b66443b7604e557907c84a0155d16c50
 +  );
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPage.css b/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPage.css
-index 55bb1c401d9978d72be84a903aa45a9139440fd2..98cfdb2b3a9098b3a733fb0f1f309f8a6efe88e8 100644
+index 55bb1c401..98cfdb2b3 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPage.css
 +++ b/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPage.css
 @@ -393,7 +393,7 @@
@@ -3112,7 +3112,7 @@ index 55bb1c401d9978d72be84a903aa45a9139440fd2..98cfdb2b3a9098b3a733fb0f1f309f8a
    grid-template-columns: minmax(0, 1fr) auto;
  }
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPageLayout.tsx b/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPageLayout.tsx
-index 50311d41cd4f511327a7f133fe4a299f444e37a6..9c821151637e668328b95345a7dc9a42f8f0ee99 100644
+index 50311d41c..9c8211516 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPageLayout.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPageLayout.tsx
 @@ -1,4 +1,4 @@
@@ -3134,7 +3134,7 @@ index 50311d41cd4f511327a7f133fe4a299f444e37a6..9c821151637e668328b95345a7dc9a42
    const [inlineOperations, setInlineOperations] = useState<ReadonlyMap<string, number>>(() => new Map());
    const registerInlineFeedback = useCallback((operation: string) => {
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/components/SettingsSection.tsx b/jiuwenswarm/channels/web/frontend/src/features/settings/components/SettingsSection.tsx
-index faadc51d319a87d0f67a0942a148927acb2a7a68..9cc990cc837f25dd9ee297054b2ca55783aeac52 100644
+index faadc51d3..9cc990cc8 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/settings/components/SettingsSection.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/features/settings/components/SettingsSection.tsx
 @@ -6,16 +6,19 @@ export function SettingsSection({
@@ -3160,7 +3160,7 @@ index faadc51d319a87d0f67a0942a148927acb2a7a68..9cc990cc837f25dd9ee297054b2ca557
            <div>
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/KnowledgeExtractionSettings.tsx b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/KnowledgeExtractionSettings.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..8dc601fa6ba09e63ac68792f0084bc620fe5550a
+index 000000000..8dc601fa6
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/KnowledgeExtractionSettings.tsx
 @@ -0,0 +1,381 @@
@@ -3546,7 +3546,7 @@ index 0000000000000000000000000000000000000000..8dc601fa6ba09e63ac68792f0084bc62
 +  );
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/definition.ts b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/definition.ts
-index 1e31d78d8540af86be9dc241572119436e725805..340df81458e1991b9b9d7962d4f7045509935021 100644
+index 1e31d78d8..340df8145 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/definition.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/definition.ts
 @@ -2,6 +2,7 @@ import { createElement } from 'react';
@@ -3570,18 +3570,17 @@ index 1e31d78d8540af86be9dc241572119436e725805..340df81458e1991b9b9d7962d4f70455
  };
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/services/knowledgeExtractionApi.ts b/jiuwenswarm/channels/web/frontend/src/features/settings/services/knowledgeExtractionApi.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..feb51400a97f58f0dff8fdce435a40a80ecb1498
+index 000000000..98e3b7cd1
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/features/settings/services/knowledgeExtractionApi.ts
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,29 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +/** 知识提取模型配置（config.yaml knowledge_extraction 节点）的前端通道。
-+ *  dataagent HTTP API，非 workspace 级配置——不带 workspace_id，
-+ *  相对路径在 dev（vite /api 代理）与 release（app_web 一体）双形态一致。 */
++ *  经知识引擎正式接口 `/v1/settings/knowledge-extraction` 读写，实例级配置——不带 workspace_id。 */
 +
++import { engineRequest } from '../../../utils/dataEngineApi';
 +
-+import { toDataApiUrl } from '../../../utils/dataEngineUrl';
 +export interface KnowledgeExtractionConfig {
 +  model_name: string;
 +  api_base: string;
@@ -3596,31 +3595,16 @@ index 0000000000000000000000000000000000000000..feb51400a97f58f0dff8fdce435a40a8
 +  config: KnowledgeExtractionConfig;
 +}
 +
-+const ENDPOINT = '/api/dataagent/knowledge/extraction-config';
-+
-+async function request<T>(url: string, init?: RequestInit): Promise<T> {
-+  const response = await fetch(toDataApiUrl(url), {
-+    ...init,
-+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers },
-+  });
-+  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
-+  if (!response.ok) {
-+    throw new Error(String(payload.detail ?? payload.error ?? response.statusText));
-+  }
-+  return payload as T;
-+}
++const ENDPOINT = '/v1/settings/knowledge-extraction';
 +
 +export const knowledgeExtractionApi = {
-+  getConfig: () => request<KnowledgeExtractionConfigState>(ENDPOINT),
++  getConfig: () => engineRequest<KnowledgeExtractionConfigState>(ENDPOINT),
 +  saveConfig: (config: KnowledgeExtractionConfig) =>
-+    request<KnowledgeExtractionConfigState>(ENDPOINT, {
-+      method: 'POST',
-+      body: JSON.stringify(config),
-+    }),
-+  clearConfig: () => request<KnowledgeExtractionConfigState>(ENDPOINT, { method: 'DELETE' }),
++    engineRequest<KnowledgeExtractionConfigState>(ENDPOINT, { method: 'PUT', body: config }),
++  clearConfig: () => engineRequest<KnowledgeExtractionConfigState>(ENDPOINT, { method: 'DELETE' }),
 +};
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/settingsNavigation.ts b/jiuwenswarm/channels/web/frontend/src/features/settings/settingsNavigation.ts
-index 96cf8cd75e8cab72de1d6dd1acaa5a2dd716a5b3..bf906a6a43658206b45fd7aae799b950c8d74ce7 100644
+index 96cf8cd75..bf906a6a4 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/settings/settingsNavigation.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/features/settings/settingsNavigation.ts
 @@ -6,7 +6,9 @@ export type SettingsModuleTarget =
@@ -3635,7 +3619,7 @@ index 96cf8cd75e8cab72de1d6dd1acaa5a2dd716a5b3..bf906a6a43658206b45fd7aae799b950
  
  export const SETTINGS_MODULE_NAVIGATION_EVENT = 'jiuwen:settings-module';
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/webui/react/WebUIInstanceView.tsx b/jiuwenswarm/channels/web/frontend/src/features/webui/react/WebUIInstanceView.tsx
-index 0641d7cacf4a679023c74cda8fb76e3771d50001..1982abd93ba5479dbe453ce5a70ec77a39259425 100644
+index 0641d7cac..1982abd93 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/webui/react/WebUIInstanceView.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/features/webui/react/WebUIInstanceView.tsx
 @@ -9,6 +9,7 @@ import { WebUISchemaRenderer } from '../renderer/SchemaRenderer.tsx';
@@ -3655,7 +3639,7 @@ index 0641d7cacf4a679023c74cda8fb76e3771d50001..1982abd93ba5479dbe453ce5a70ec77a
      browserClientCapabilities.subscribe,
      () => !frame?.activationGeneration || browserClientCapabilities.acceptsFrame({
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/webui/react/appearanceBrand.tsx b/jiuwenswarm/channels/web/frontend/src/features/webui/react/appearanceBrand.tsx
-index d3f302554cd9813ee2ada36f94415ebad109c2a9..5ed59a3ac435242f82d3f6dd9340f275e6570c9d 100644
+index d3f302554..5ed59a3ac 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/webui/react/appearanceBrand.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/features/webui/react/appearanceBrand.tsx
 @@ -7,8 +7,10 @@ import { createContext, useCallback, useContext, useEffect, useState, useSyncExt
@@ -3672,7 +3656,7 @@ index d3f302554cd9813ee2ada36f94415ebad109c2a9..5ed59a3ac435242f82d3f6dd9340f275
  /** Provided by the startup gate, which owns the appearance preparation. */
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/webui/react/useWorkspaceSelection.ts b/jiuwenswarm/channels/web/frontend/src/features/webui/react/useWorkspaceSelection.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..86c8daa99b2d73d5e765f733bfc0c69957f43765
+index 000000000..86c8daa99
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/features/webui/react/useWorkspaceSelection.ts
 @@ -0,0 +1,52 @@
@@ -3729,7 +3713,7 @@ index 0000000000000000000000000000000000000000..86c8daa99b2d73d5e765f733bfc0c699
 +  }, [bindNode, connected, frameId, tree]);
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/workspace/projectRegistryClient.ts b/jiuwenswarm/channels/web/frontend/src/features/workspace/projectRegistryClient.ts
-index 6a49679f31104d9130c2149960685e2674453d73..647d6851b564a79c3099480ef45eb5e0436ea024 100644
+index 6a49679f3..647d6851b 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/workspace/projectRegistryClient.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/features/workspace/projectRegistryClient.ts
 @@ -23,11 +23,12 @@ export const projectRegistryClient = {
@@ -3759,7 +3743,7 @@ index 6a49679f31104d9130c2149960685e2674453d73..647d6851b564a79c3099480ef45eb5e0
    pinSession: (sessionId: string, pinned: boolean) => webRequest<{ pinned: boolean; pin_order: number }>('session.pin', { session_id: sessionId, pinned }),
    renameSession: (sessionId: string, title: string) => webRequest<{ session_id: string; title: string }>('session.rename', { session_id: sessionId, title }),
 diff --git a/jiuwenswarm/channels/web/frontend/src/hooks/useWebSocket.ts b/jiuwenswarm/channels/web/frontend/src/hooks/useWebSocket.ts
-index f2b008a2a3592060105729a99d48d4c24367b555..0ba06bc58078de9a719446c0a589bedb863e62ec 100644
+index f2b008a2a..0ba06bc58 100644
 --- a/jiuwenswarm/channels/web/frontend/src/hooks/useWebSocket.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/hooks/useWebSocket.ts
 @@ -88,6 +88,7 @@ import { usePtcStore } from '../features/ptc/ptcStore';
@@ -3802,7 +3786,7 @@ index f2b008a2a3592060105729a99d48d4c24367b555..0ba06bc58078de9a719446c0a589bedb
            ...buildExtensionSendPayload(sessionId),
            ...agentSelectionPayload,
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
-index 6a880af2319ffbb74568fc8f135a1c6eb8d1bc2a..2fa77ea10e237cefeda3df7ec9069a10b9373816 100644
+index 6a880af23..2fa77ea10 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 @@ -14,6 +14,18 @@
@@ -3922,7 +3906,7 @@ index 6a880af2319ffbb74568fc8f135a1c6eb8d1bc2a..2fa77ea10e237cefeda3df7ec9069a10
        "webProxyNotConfigured": "Not configured (proxy recommended)",
        "programLabel": "Program Path",
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
-index a05219623bb855e43b1731126caf07e15a5fe771..4332ddc65c31b181d0e701f20f2215071e739267 100644
+index a05219623..4332ddc65 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 @@ -14,6 +14,18 @@
@@ -4068,7 +4052,7 @@ index a05219623bb855e43b1731126caf07e15a5fe771..4332ddc65c31b181d0e701f20f221507
      "downloadSource": "下载源",
      "downloaded": "已下载",
 diff --git a/jiuwenswarm/channels/web/frontend/src/index.css b/jiuwenswarm/channels/web/frontend/src/index.css
-index d64e72c0807305fd1716383d8db4cab323808cbf..afa190e01b355db880777b5ae4c158bed69778bd 100644
+index d64e72c08..afa190e01 100644
 --- a/jiuwenswarm/channels/web/frontend/src/index.css
 +++ b/jiuwenswarm/channels/web/frontend/src/index.css
 @@ -37,6 +37,14 @@ body {
@@ -4121,7 +4105,7 @@ index d64e72c0807305fd1716383d8db4cab323808cbf..afa190e01b355db880777b5ae4c158be
    border-radius: 6px;
    background: var(--color-surface-popover);
 diff --git a/jiuwenswarm/channels/web/frontend/src/main.tsx b/jiuwenswarm/channels/web/frontend/src/main.tsx
-index 58dae6cc44a6c6b61a5262a85bf1ee821d4e22a4..fdd5040de7ff34566456ae77a9b5bbbe4bb083d3 100644
+index 58dae6cc4..fdd5040de 100644
 --- a/jiuwenswarm/channels/web/frontend/src/main.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/main.tsx
 @@ -1,4 +1,5 @@
@@ -4131,7 +4115,7 @@ index 58dae6cc44a6c6b61a5262a85bf1ee821d4e22a4..fdd5040de7ff34566456ae77a9b5bbbe
  import { reportPainted } from './features/webuiExtensionsV2/desktopStartup';
  import ReactDOM from 'react-dom/client';
 diff --git a/jiuwenswarm/channels/web/frontend/src/multi-session/sidebar/ConversationSidebar.css b/jiuwenswarm/channels/web/frontend/src/multi-session/sidebar/ConversationSidebar.css
-index 692a98288e47a0e0f3687fd47e0644e0af709e12..231276ec18d1d5cf6b5857f4f4ce2fb9b7b2a9da 100644
+index 692a98288..231276ec1 100644
 --- a/jiuwenswarm/channels/web/frontend/src/multi-session/sidebar/ConversationSidebar.css
 +++ b/jiuwenswarm/channels/web/frontend/src/multi-session/sidebar/ConversationSidebar.css
 @@ -128,6 +128,13 @@
@@ -4149,7 +4133,7 @@ index 692a98288e47a0e0f3687fd47e0644e0af709e12..231276ec18d1d5cf6b5857f4f4ce2fb9
  .conversation-sidebar__mode-trigger:focus-visible {
    outline: 2px solid var(--color-action-primary);
 diff --git a/jiuwenswarm/channels/web/frontend/src/multi-session/sidebar/ConversationSidebar.tsx b/jiuwenswarm/channels/web/frontend/src/multi-session/sidebar/ConversationSidebar.tsx
-index 728569d9efe02b4f0fadf43798654148daa5039e..49763adce88be3aa442e2f1a57d73f5e67a5d26e 100644
+index 728569d9e..49763adce 100644
 --- a/jiuwenswarm/channels/web/frontend/src/multi-session/sidebar/ConversationSidebar.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/multi-session/sidebar/ConversationSidebar.tsx
 @@ -1,7 +1,7 @@
@@ -4430,7 +4414,7 @@ index 728569d9efe02b4f0fadf43798654148daa5039e..49763adce88be3aa442e2f1a57d73f5e
                  type="button"
 diff --git a/jiuwenswarm/channels/web/frontend/src/multi-session/state/createWorkspaceSession.ts b/jiuwenswarm/channels/web/frontend/src/multi-session/state/createWorkspaceSession.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f55dbb347a64639d343d22820535b42b0d2faf29
+index 000000000..f55dbb347
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/multi-session/state/createWorkspaceSession.ts
 @@ -0,0 +1,24 @@
@@ -4459,7 +4443,7 @@ index 0000000000000000000000000000000000000000..f55dbb347a64639d343d22820535b42b
 +  return { ...created, workspace_id: workspaceId };
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/multi-session/state/newConversationLifecycle.ts b/jiuwenswarm/channels/web/frontend/src/multi-session/state/newConversationLifecycle.ts
-index 8de1851f280b7ce674f5dba90fc211d0373a3bff..46275c142c2dcbefdffafe7070a564c667bafc2d 100644
+index 8de1851f2..46275c142 100644
 --- a/jiuwenswarm/channels/web/frontend/src/multi-session/state/newConversationLifecycle.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/multi-session/state/newConversationLifecycle.ts
 @@ -118,7 +118,7 @@ export function registerCreatedConversation(
@@ -4481,7 +4465,7 @@ index 8de1851f280b7ce674f5dba90fc211d0373a3bff..46275c142c2dcbefdffafe7070a564c6
      moa_model_enabled: settings.moaModelEnabled !== false,
 diff --git a/jiuwenswarm/channels/web/frontend/src/multi-session/state/useWorkspaceSessions.ts b/jiuwenswarm/channels/web/frontend/src/multi-session/state/useWorkspaceSessions.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..17babd08d40ff205df74021bb4ce39e496c0a8a3
+index 000000000..17babd08d
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/multi-session/state/useWorkspaceSessions.ts
 @@ -0,0 +1,42 @@
@@ -4529,10 +4513,10 @@ index 0000000000000000000000000000000000000000..17babd08d40ff205df74021bb4ce39e4
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/stores/datasourceWorkspaceStore.ts b/jiuwenswarm/channels/web/frontend/src/stores/datasourceWorkspaceStore.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b8811c0a21e48de653c4179bc4dcd646e41cd3ad
+index 000000000..5843ac509
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/stores/datasourceWorkspaceStore.ts
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,162 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +/**
 + * 数据源工作空间 store。
@@ -4545,7 +4529,7 @@ index 0000000000000000000000000000000000000000..b8811c0a21e48de653c4179bc4dcd646
 + */
 +import { create } from 'zustand';
 +import i18n from '../i18n';
-+import { toDataApiUrl } from '../utils/dataEngineUrl';
++import { EngineApiError, engineRequest } from '../utils/dataEngineApi';
 +
 +export interface DatasourceWorkspaceSummary {
 +  workspace_id: string;
@@ -4605,6 +4589,35 @@ index 0000000000000000000000000000000000000000..b8811c0a21e48de653c4179bc4dcd646
 +  }
 +}
 +
++/** 按游标取完 `/v1/workspaces` 的全部页。 */
++async function fetchWorkspaces(signal: AbortSignal, cache: RequestCache): Promise<DatasourceWorkspaceSummary[]> {
++  const items: DatasourceWorkspaceSummary[] = [];
++  let token = '';
++  for (;;) {
++    const page = await engineRequest<{ items?: unknown; next_page_token?: string }>('/v1/workspaces', {
++      query: { page_size: 500, page_token: token },
++      signal,
++      cache,
++    });
++    if (
++      !Array.isArray(page.items) ||
++      page.items.some(
++        (workspace) =>
++          !workspace ||
++          typeof (workspace as { workspace_id?: unknown }).workspace_id !== 'string' ||
++          !(workspace as { workspace_id: string }).workspace_id,
++      )
++    ) {
++      throw new Error(i18n.t('datasourceWorkspace.invalidResponse'));
++    }
++    const rows = page.items as DatasourceWorkspaceSummary[];
++    items.push(...rows);
++    token = typeof page.next_page_token === 'string' ? page.next_page_token : '';
++    if (!token || rows.length === 0) break;
++  }
++  return items;
++}
++
 +export const useDatasourceWorkspaceStore = create<DatasourceWorkspaceState>((set, get) => ({
 +  workspaces: [],
 +  currentWorkspaceId: readInitialWorkspaceId(),
@@ -4622,25 +4635,8 @@ index 0000000000000000000000000000000000000000..b8811c0a21e48de653c4179bc4dcd646
 +      const controller = new AbortController();
 +      const timer = setTimeout(() => controller.abort(), WORKSPACE_TIMEOUT_MS);
 +      try {
-+        const response = await fetch(toDataApiUrl('/api/dataagent/workspaces'), {
-+          signal: controller.signal,
-+          headers: { Accept: 'application/json' },
-+          // 后端 JSON 未带 Cache-Control，显式禁用浏览器启发式缓存，
-+          // 保证打开选择器时的强制重拉拿到最新绑定状态
-+          cache: 'no-store',
-+        });
-+        const payload = (await response.json()) as Record<string, unknown>;
-+        if (!response.ok) {
-+          throw new Error(typeof payload.error === 'string' ? payload.error : `${response.status}`);
-+        }
-+        if (
-+          !Array.isArray(payload.workspaces) ||
-+          payload.workspaces.some(
-+            (workspace) => !workspace || typeof workspace.workspace_id !== 'string' || !workspace.workspace_id,
-+          )
-+        )
-+          throw new Error(i18n.t('datasourceWorkspace.invalidResponse'));
-+        const workspaces = payload.workspaces as DatasourceWorkspaceSummary[];
++        // 显式禁用浏览器启发式缓存，保证打开选择器时的强制重拉拿到最新绑定状态
++        const workspaces = await fetchWorkspaces(controller.signal, 'no-store');
 +        const current = get().currentWorkspaceId;
 +        // A configured default, the system default, or the only workspace has
 +        // defined selection semantics. Multiple workspaces without either
@@ -4684,7 +4680,7 @@ index 0000000000000000000000000000000000000000..b8811c0a21e48de653c4179bc4dcd646
 +  return owner ? owner === workspaceId : ['', 'default', DEFAULT_WORKSPACE_ID].includes(workspaceId);
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/stores/sessionStore.ts b/jiuwenswarm/channels/web/frontend/src/stores/sessionStore.ts
-index 43b065002f08bfaa77d38bfbe2125bd307e686c8..02a62d684f79b4b624238a273f28f467ff39ff93 100644
+index 43b065002..02a62d684 100644
 --- a/jiuwenswarm/channels/web/frontend/src/stores/sessionStore.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/stores/sessionStore.ts
 @@ -798,6 +798,7 @@ export interface AppMarketPreview {
@@ -4742,7 +4738,7 @@ index 43b065002f08bfaa77d38bfbe2125bd307e686c8..02a62d684f79b4b624238a273f28f467
      saveAgentSelectionIntent(sessionId, intent);
      set((state) => {
 diff --git a/jiuwenswarm/channels/web/frontend/src/stores/workspaceStore.ts b/jiuwenswarm/channels/web/frontend/src/stores/workspaceStore.ts
-index c832982b2aaead8deeca56d7725f7ef1abacd94c..0e8616a0ceb5c68eb77d8f0bda08a0f8dc7eafce 100644
+index c832982b2..0e8616a0c 100644
 --- a/jiuwenswarm/channels/web/frontend/src/stores/workspaceStore.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/stores/workspaceStore.ts
 @@ -2,13 +2,24 @@ import { create } from 'zustand';
@@ -4847,7 +4843,7 @@ index c832982b2aaead8deeca56d7725f7ef1abacd94c..0e8616a0ceb5c68eb77d8f0bda08a0f8
        // cron 会话由 cronStore 在对应定时任务节点展示。WebSocket / metadata
        // 的增量更新不能把它临时插入项目普通会话列表，否则在下一次全量刷新前
 diff --git a/jiuwenswarm/channels/web/frontend/src/styles/themes/default/light.css b/jiuwenswarm/channels/web/frontend/src/styles/themes/default/light.css
-index 60a4bc6e717492c5bd9be7134b33cb4f748cc510..71a35661bc5c49676ce04963e9aa557eed23e5d2 100644
+index 60a4bc6e7..71a35661b 100644
 --- a/jiuwenswarm/channels/web/frontend/src/styles/themes/default/light.css
 +++ b/jiuwenswarm/channels/web/frontend/src/styles/themes/default/light.css
 @@ -89,7 +89,7 @@
@@ -4872,7 +4868,7 @@ index 60a4bc6e717492c5bd9be7134b33cb4f748cc510..71a35661bc5c49676ce04963e9aa557e
    --color-tag-info-surface: #deecff;
    /* 技能版本管理“默认”徽标：2026-09-23 用户指定的精确色值 */
 diff --git a/jiuwenswarm/channels/web/frontend/src/types/index.ts b/jiuwenswarm/channels/web/frontend/src/types/index.ts
-index 53beea355883b5beec257dba7df438146e16efd5..9b21d1b2543aa45ff0abf1cd3370408d3e12f452 100644
+index 53beea355..9b21d1b25 100644
 --- a/jiuwenswarm/channels/web/frontend/src/types/index.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/types/index.ts
 @@ -37,6 +37,7 @@ export interface Session {
@@ -4892,20 +4888,148 @@ index 53beea355883b5beec257dba7df438146e16efd5..9b21d1b2543aa45ff0abf1cd3370408d
    /** 后端保存的会话级装备快照，用于刷新页面后恢复插件/MCP选择。 */
    session_equipment?: {
      agent_template_name?: string;
+diff --git a/jiuwenswarm/channels/web/frontend/src/utils/dataEngineApi.ts b/jiuwenswarm/channels/web/frontend/src/utils/dataEngineApi.ts
+new file mode 100644
+index 000000000..322f677d8
+--- /dev/null
++++ b/jiuwenswarm/channels/web/frontend/src/utils/dataEngineApi.ts
+@@ -0,0 +1,121 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++/**
++ * 数据知识引擎正式 `/v1` 接口的请求层。
++ *
++ * 成功信封 `{request_id, trace_id, data}` 只把 `data` 交给调用方；失败信封转成 EngineApiError，
++ * 业务语义看稳定的 `code`，不看 message 的文字。有副作用的 POST 自动带 Idempotency-Key。
++ */
++import { toDataApiUrl } from './dataEngineUrl';
++
++export class EngineApiError extends Error {
++  readonly code: string;
++  readonly status: number;
++  readonly details: Record<string, unknown>;
++  readonly retryable: boolean;
++  readonly requestId: string;
++  readonly traceId: string;
++
++  constructor(init: {
++    code: string;
++    status: number;
++    message: string;
++    details?: Record<string, unknown>;
++    retryable?: boolean;
++    requestId?: string;
++    traceId?: string;
++  }) {
++    super(init.message);
++    this.name = 'EngineApiError';
++    this.code = init.code;
++    this.status = init.status;
++    this.details = init.details ?? {};
++    this.retryable = init.retryable === true;
++    this.requestId = init.requestId ?? '';
++    this.traceId = init.traceId ?? '';
++  }
++}
++
++export type EngineQueryValue = string | number | boolean | null | undefined;
++
++export interface EngineRequestOptions {
++  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
++  query?: Record<string, EngineQueryValue>;
++  body?: unknown;
++  headers?: Record<string, string>;
++  signal?: AbortSignal;
++  cache?: RequestCache;
++  errorMessage?: string;
++}
++
++function isRecord(value: unknown): value is Record<string, unknown> {
++  return typeof value === 'object' && value !== null && !Array.isArray(value);
++}
++
++function newIdempotencyKey(): string {
++  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
++  const bytes = crypto.getRandomValues(new Uint8Array(16));
++  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
++  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
++}
++
++function buildQuery(query: Record<string, EngineQueryValue> | undefined): string {
++  if (!query) return '';
++  const search = new URLSearchParams();
++  for (const [key, value] of Object.entries(query)) {
++    if (value === undefined || value === null || value === '') continue;
++    search.set(key, String(value));
++  }
++  const text = search.toString();
++  return text ? `?${text}` : '';
++}
++
++function toApiError(response: Response, payload: unknown, fallbackMessage?: string): EngineApiError {
++  const envelope = isRecord(payload) ? payload : undefined;
++  const error = isRecord(envelope?.error) ? envelope.error : undefined;
++  const code = typeof error?.code === 'string' && error.code ? error.code : `HTTP_${response.status}`;
++  const message =
++    typeof error?.message === 'string' && error.message
++      ? error.message
++      : fallbackMessage ?? `${response.status} ${response.statusText}`.trim();
++  return new EngineApiError({
++    code,
++    status: response.status,
++    message,
++    details: isRecord(error?.details) ? error.details : {},
++    retryable: error?.retryable === true,
++    requestId: typeof envelope?.request_id === 'string' ? envelope.request_id : '',
++    traceId: typeof envelope?.trace_id === 'string' ? envelope.trace_id : '',
++  });
++}
++
++/** 向知识引擎 `/v1` 接口发一次请求，成功时返回信封里的 `data`；失败抛 EngineApiError。 */
++export async function engineRequest<T = Record<string, unknown>>(
++  url: string,
++  options: EngineRequestOptions = {},
++): Promise<T> {
++  const method = options.method ?? 'GET';
++  const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };
++  const init: RequestInit = { method, headers, signal: options.signal };
++  if (options.cache) init.cache = options.cache;
++  if (options.body !== undefined) {
++    headers['Content-Type'] = 'application/json';
++    init.body = JSON.stringify(options.body);
++  }
++  if (method === 'POST') headers['Idempotency-Key'] = newIdempotencyKey();
++
++  const response = await fetch(toDataApiUrl(`${url}${buildQuery(options.query)}`), init);
++  const text = await response.text();
++  let payload: unknown;
++  try {
++    payload = text ? JSON.parse(text) : undefined;
++  } catch {
++    payload = undefined;
++  }
++  if (!response.ok) throw toApiError(response, payload, options.errorMessage);
++  const envelope = isRecord(payload) ? payload : undefined;
++  const data = envelope?.data;
++  if (!isRecord(data)) {
++    throw new Error(options.errorMessage ?? `知识引擎返回了无效的响应（HTTP ${response.status}）`);
++  }
++  return data as T;
++}
 diff --git a/jiuwenswarm/channels/web/frontend/src/utils/dataEngineUrl.ts b/jiuwenswarm/channels/web/frontend/src/utils/dataEngineUrl.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b284a1268edf6c8d60a58d01cc07703f8863fd1b
+index 000000000..5e740227f
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/utils/dataEngineUrl.ts
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,28 @@
 +/**
 + * 数据域接口的地址。
 + *
-+ * 数据域的接口（`/api/dataagent/`、`/api/inspection/`）由数据知识引擎提供，页面直接请求引擎，
-+ * 不经过接口服务转发。引擎默认与页面在同一台主机上，端口是 30003。
++ * 数据域的正式接口（`/v1/`）由数据知识引擎提供，页面直接请求引擎，不经过接口服务转发。
++ * 引擎默认与页面在同一台主机上，端口是 30003；`/api/dataagent/`、`/api/inspection/`
++ * 是已下线的旧地址，保留在转发名单里只为让未迁移页面得到明确的 404，而不是打到 web 入口。
 + */
 +const DEFAULT_DATA_ENGINE_PORT = 30003;
-+const DATA_API_PREFIXES = ['/api/dataagent/', '/api/inspection/'];
++const DATA_API_PREFIXES = ['/v1/', '/api/dataagent/', '/api/inspection/'];
 +
 +interface PageOrigin {
 +  protocol: string;
@@ -4926,7 +5050,7 @@ index 0000000000000000000000000000000000000000..b284a1268edf6c8d60a58d01cc07703f
 +  return `${getDataEngineBase(pageOrigin)}${url}`;
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/utils/teamMemberAvatar.ts b/jiuwenswarm/channels/web/frontend/src/utils/teamMemberAvatar.ts
-index 0ddf77285ea5f0ba098ccfbac4ea70836d2b38af..bc0f109323d9accf3c6e98e962534dc8cc0a5951 100644
+index 0ddf77285..bc0f10932 100644
 --- a/jiuwenswarm/channels/web/frontend/src/utils/teamMemberAvatar.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/utils/teamMemberAvatar.ts
 @@ -1,7 +1,7 @@
@@ -4949,7 +5073,7 @@ index 0ddf77285ea5f0ba098ccfbac4ea70836d2b38af..bc0f109323d9accf3c6e98e962534dc8
        normalizedId,
      };
 diff --git a/jiuwenswarm/channels/web/frontend/tsconfig.json b/jiuwenswarm/channels/web/frontend/tsconfig.json
-index 7d333cbe4e506dd66febf2d6788dfda838cb8eba..410b9d49aa8f2e5fb6e43e09268f600b11c5b163 100644
+index 7d333cbe4..410b9d49a 100644
 --- a/jiuwenswarm/channels/web/frontend/tsconfig.json
 +++ b/jiuwenswarm/channels/web/frontend/tsconfig.json
 @@ -24,6 +24,7 @@
@@ -4961,7 +5085,7 @@ index 7d333cbe4e506dd66febf2d6788dfda838cb8eba..410b9d49aa8f2e5fb6e43e09268f600b
        "@webui-resources/*": ["../../../resources/extensions_v2/webui/*"]
      }
 diff --git a/jiuwenswarm/channels/web/frontend/vite.config.ts b/jiuwenswarm/channels/web/frontend/vite.config.ts
-index dffff80ec02af955519c61bae74a552eda83fa0d..72e0f34489bfcaaf1906f54e2b885f34a9d6fb41 100644
+index dffff80ec..72e0f3448 100644
 --- a/jiuwenswarm/channels/web/frontend/vite.config.ts
 +++ b/jiuwenswarm/channels/web/frontend/vite.config.ts
 @@ -1,3 +1,4 @@
@@ -5014,7 +5138,7 @@ index dffff80ec02af955519c61bae74a552eda83fa0d..72e0f34489bfcaaf1906f54e2b885f34
        },
        '/skillhub-api': {
 diff --git a/jiuwenswarm/common/_build_config.py b/jiuwenswarm/common/_build_config.py
-index 01132d01cc14aa0b60e212b6075390bc46d04fd6..7316da17fff07e8a72e000955dc91ea73da01099 100644
+index 01132d01c..7316da17f 100644
 --- a/jiuwenswarm/common/_build_config.py
 +++ b/jiuwenswarm/common/_build_config.py
 @@ -2,17 +2,17 @@
@@ -5049,7 +5173,7 @@ index 01132d01cc14aa0b60e212b6075390bc46d04fd6..7316da17fff07e8a72e000955dc91ea7
 +SETUP_BASE_NAME = 'DataSwarm-0.0.2.beta-windows'
 +SETUP_FILENAME = 'DataSwarm-0.0.2.beta-windows.exe'
 diff --git a/jiuwenswarm/common/config.py b/jiuwenswarm/common/config.py
-index 54a0c1ff6751adf183bd298545f36940f1b2af18..b6ea07baedb0f7488da55e7fbd921e180e4196eb 100644
+index 54a0c1ff6..b6ea07bae 100644
 --- a/jiuwenswarm/common/config.py
 +++ b/jiuwenswarm/common/config.py
 @@ -2550,6 +2550,9 @@ def _decrypt_model_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]
@@ -5081,7 +5205,7 @@ index 54a0c1ff6751adf183bd298545f36940f1b2af18..b6ea07baedb0f7488da55e7fbd921e18
              }]
          models["defaults"] = defaults_list
 diff --git a/jiuwenswarm/common/config_panel/config_set_handlers.py b/jiuwenswarm/common/config_panel/config_set_handlers.py
-index 67b24b432998e9f90b016ecceba42037b940d193..6618eb7b555de1912253e6df2e1f226cd31c8d8d 100644
+index 67b24b432..6618eb7b5 100644
 --- a/jiuwenswarm/common/config_panel/config_set_handlers.py
 +++ b/jiuwenswarm/common/config_panel/config_set_handlers.py
 @@ -394,6 +394,9 @@ CONFIG_SET_ENV_MAP = {
@@ -5113,7 +5237,7 @@ index 67b24b432998e9f90b016ecceba42037b940d193..6618eb7b555de1912253e6df2e1f226c
          payload.setdefault("design_generation_visual_gen", "")
      await channel.send_response(ws, req_id, ok=True, payload=payload)
 diff --git a/jiuwenswarm/common/schema/chat_send.py b/jiuwenswarm/common/schema/chat_send.py
-index e353d783f7529722d04bbb921e198adcb5150343..cadb07a5cef537d9193a417dbf4e23077722b52e 100644
+index e353d783f..cadb07a5c 100644
 --- a/jiuwenswarm/common/schema/chat_send.py
 +++ b/jiuwenswarm/common/schema/chat_send.py
 @@ -175,6 +175,9 @@ class ChatSendParams(TypedDict, total=False):
@@ -5127,7 +5251,7 @@ index e353d783f7529722d04bbb921e198adcb5150343..cadb07a5cef537d9193a417dbf4e2307
      """请求 ID（interrupt resume / 问答回复场景关联）。"""
  
 diff --git a/jiuwenswarm/common/tool_display.py b/jiuwenswarm/common/tool_display.py
-index 97fb85a73f5d7d08c9de80530601492009df9a30..78b7608912ce5067504645f43356fdaf0dad6f9b 100644
+index 97fb85a73..78b760891 100644
 --- a/jiuwenswarm/common/tool_display.py
 +++ b/jiuwenswarm/common/tool_display.py
 @@ -109,3 +109,31 @@ def extract_call_goal(arguments: Any) -> tuple[str, Any]:
@@ -5163,7 +5287,7 @@ index 97fb85a73f5d7d08c9de80530601492009df9a30..78b7608912ce5067504645f43356fdaf
 +        return None, error
 +    return json.dumps(repaired, ensure_ascii=False), error
 diff --git a/jiuwenswarm/common/utils.py b/jiuwenswarm/common/utils.py
-index d4a5be2fdfd285eab3f94eb5ba25984ace45a6cc..132e05b6341a35b9d09e22b1522b1709a58c49a5 100644
+index d4a5be2fd..132e05b63 100644
 --- a/jiuwenswarm/common/utils.py
 +++ b/jiuwenswarm/common/utils.py
 @@ -40,6 +40,7 @@ import sys
@@ -5400,7 +5524,7 @@ index d4a5be2fdfd285eab3f94eb5ba25984ace45a6cc..132e05b6341a35b9d09e22b1522b1709
      masked = _KV_SENSITIVE_PATTERN.sub(
          lambda m: f"{m.group(1)}{m.group(2)}{_masked_with_fp(m.group(4))}", masked
 diff --git a/jiuwenswarm/dotenv_early.py b/jiuwenswarm/dotenv_early.py
-index fe426f2e1a115b1fb3165bdff2ff2e859986a31b..f1629c615c16c2632da75d15e265608533b75043 100644
+index fe426f2e1..f1629c615 100644
 --- a/jiuwenswarm/dotenv_early.py
 +++ b/jiuwenswarm/dotenv_early.py
 @@ -157,11 +157,19 @@ def load_dotenv_runtime(dotenv_path: str | Path | None, *, override: bool = True
@@ -5456,14 +5580,14 @@ index fe426f2e1a115b1fb3165bdff2ff2e859986a31b..f1629c615c16c2632da75d15e2656085
          os.environ.pop("AGENT_SERVER_URL", None)
 diff --git a/jiuwenswarm/extensions/dataswarm_gateway/__init__.py b/jiuwenswarm/extensions/dataswarm_gateway/__init__.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d9850c3aee6372249bf04e3c22d109205078ebc3
+index 000000000..d9850c3ae
 --- /dev/null
 +++ b/jiuwenswarm/extensions/dataswarm_gateway/__init__.py
 @@ -0,0 +1 @@
 +"""DataSwarm Gateway extension."""
 diff --git a/jiuwenswarm/extensions/dataswarm_gateway/extension.py b/jiuwenswarm/extensions/dataswarm_gateway/extension.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..407ba24929fb79fd0f1aa2d2dc097d15314f2619
+index 000000000..407ba2492
 --- /dev/null
 +++ b/jiuwenswarm/extensions/dataswarm_gateway/extension.py
 @@ -0,0 +1,69 @@
@@ -5538,7 +5662,7 @@ index 0000000000000000000000000000000000000000..407ba24929fb79fd0f1aa2d2dc097d15
 +    return [extension]
 diff --git a/jiuwenswarm/extensions/dataswarm_gateway/extension.yaml b/jiuwenswarm/extensions/dataswarm_gateway/extension.yaml
 new file mode 100644
-index 0000000000000000000000000000000000000000..1e58ef5cbbd0f5c7d0d69265773a290949a5f2ad
+index 000000000..1e58ef5cb
 --- /dev/null
 +++ b/jiuwenswarm/extensions/dataswarm_gateway/extension.yaml
 @@ -0,0 +1,9 @@
@@ -5553,7 +5677,7 @@ index 0000000000000000000000000000000000000000..1e58ef5cbbd0f5c7d0d69265773a2909
 +dependencies: {}
 diff --git a/jiuwenswarm/gateway/channel_manager/web/analysis_http.py b/jiuwenswarm/gateway/channel_manager/web/analysis_http.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..5721b87809c88fbba8012a51ca0db7e9049d9365
+index 000000000..5721b8780
 --- /dev/null
 +++ b/jiuwenswarm/gateway/channel_manager/web/analysis_http.py
 @@ -0,0 +1,68 @@
@@ -5627,7 +5751,7 @@ index 0000000000000000000000000000000000000000..5721b87809c88fbba8012a51ca0db7e9
 +__all__ = ["ANALYSIS_UPDATED_EVENT", "NOTIFY_PATH", "attach_analysis_routes"]
 diff --git a/jiuwenswarm/gateway/channel_manager/web/dataswarm_methods.py b/jiuwenswarm/gateway/channel_manager/web/dataswarm_methods.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..2f3f08b66bb1ca509152ecd5cad890ed4ad83fde
+index 000000000..2f3f08b66
 --- /dev/null
 +++ b/jiuwenswarm/gateway/channel_manager/web/dataswarm_methods.py
 @@ -0,0 +1,121 @@
@@ -5754,7 +5878,7 @@ index 0000000000000000000000000000000000000000..2f3f08b66bb1ca509152ecd5cad890ed
 +__all__ = ["register_dataswarm_methods", "select_file"]
 diff --git a/jiuwenswarm/gateway/channel_manager/web/internal_http.py b/jiuwenswarm/gateway/channel_manager/web/internal_http.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a5006906cce242ff22de754a43fd903dcd8590d2
+index 000000000..a5006906c
 --- /dev/null
 +++ b/jiuwenswarm/gateway/channel_manager/web/internal_http.py
 @@ -0,0 +1,60 @@
@@ -5820,7 +5944,7 @@ index 0000000000000000000000000000000000000000..a5006906cce242ff22de754a43fd903d
 +__all__ = ["LOOPBACK_HOSTS", "TOKEN_HEADER", "json_response", "reject_internal_request", "session_exists"]
 diff --git a/jiuwenswarm/gateway/channel_manager/web/struct_change_http.py b/jiuwenswarm/gateway/channel_manager/web/struct_change_http.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..b304c97f11d18899796d3e9da71ffd275b6959ef
+index 000000000..b304c97f1
 --- /dev/null
 +++ b/jiuwenswarm/gateway/channel_manager/web/struct_change_http.py
 @@ -0,0 +1,76 @@
@@ -5902,7 +6026,7 @@ index 0000000000000000000000000000000000000000..b304c97f11d18899796d3e9da71ffd27
 +]
 diff --git a/jiuwenswarm/runtime/cron/workspace_binding.py b/jiuwenswarm/runtime/cron/workspace_binding.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d015756cdaf589045d773cd035549a17ec8a138c
+index 000000000..d015756cd
 --- /dev/null
 +++ b/jiuwenswarm/runtime/cron/workspace_binding.py
 @@ -0,0 +1,105 @@
@@ -6012,7 +6136,7 @@ index 0000000000000000000000000000000000000000..d015756cdaf589045d773cd035549a17
 +
 +__all__ = ["bind_cron_workspace", "get_cron_workspace", "set_default_workspace", "unbind_cron_workspace"]
 diff --git a/jiuwenswarm/runtime/request.py b/jiuwenswarm/runtime/request.py
-index 8723b185a2faad64de03f040b5b613001f275d35..19ff7e886e52fad3abda17e5b5001912ace9859d 100644
+index 8723b185a..19ff7e886 100644
 --- a/jiuwenswarm/runtime/request.py
 +++ b/jiuwenswarm/runtime/request.py
 @@ -289,7 +289,14 @@ def sync_chat_request_metadata(
@@ -6031,7 +6155,7 @@ index 8723b185a2faad64de03f040b5b613001f275d35..19ff7e886e52fad3abda17e5b5001912
      except (OSError, ValueError) as exc:
          logger.warning("Failed to synchronize Runtime request metadata: %s", exc)
 diff --git a/jiuwenswarm/runtime/session_provisioner.py b/jiuwenswarm/runtime/session_provisioner.py
-index 747282f8ea247366fc66c005f58b889ecca04ca9..0c59e63b620674adb09390cd7fc7413375a74fdf 100644
+index 747282f8e..0c59e63b6 100644
 --- a/jiuwenswarm/runtime/session_provisioner.py
 +++ b/jiuwenswarm/runtime/session_provisioner.py
 @@ -114,6 +114,17 @@ def _require_optional_bool(name: str, value: object) -> None:
@@ -6078,7 +6202,7 @@ index 747282f8ea247366fc66c005f58b889ecca04ca9..0c59e63b620674adb09390cd7fc74133
                          client_app=provision_input.client_app,
                          execution_profile=execution_profile,
 diff --git a/jiuwenswarm/server/control/config_service.py b/jiuwenswarm/server/control/config_service.py
-index b60c5d546160a44c4cfe95818e045b9af8144087..ea0ef2c26d8007df616dc2eb1e27a93dc7b0dbd7 100644
+index b60c5d546..ea0ef2c26 100644
 --- a/jiuwenswarm/server/control/config_service.py
 +++ b/jiuwenswarm/server/control/config_service.py
 @@ -185,6 +185,8 @@ _CONFIG_SET_ENV_MAP = {
@@ -6091,7 +6215,7 @@ index b60c5d546160a44c4cfe95818e045b9af8144087..ea0ef2c26d8007df616dc2eb1e27a93d
      "max_iterations": "MAX_ITERATIONS",
      "completion_timeout": "COMPLETION_TIMEOUT",
 diff --git a/jiuwenswarm/server/control/repositories/project_repository.py b/jiuwenswarm/server/control/repositories/project_repository.py
-index 4da4b691f7bf9f42e5399030c41f4086bf40e006..2ad6de378f9a83847d78de8b5ca72bf490d5724d 100644
+index 4da4b691f..2ad6de378 100644
 --- a/jiuwenswarm/server/control/repositories/project_repository.py
 +++ b/jiuwenswarm/server/control/repositories/project_repository.py
 @@ -66,7 +66,7 @@ def _handle_project_request(request: AgentRequest) -> AgentResponse:
@@ -6104,7 +6228,7 @@ index 4da4b691f7bf9f42e5399030c41f4086bf40e006..2ad6de378f9a83847d78de8b5ca72bf4
              return _from_triple(request, load_project_sessions(params, request.user_id))
          if request.req_method == ReqMethod.PROJECT_GET_CRON_SESSIONS:
 diff --git a/jiuwenswarm/server/control/store/project_queries.py b/jiuwenswarm/server/control/store/project_queries.py
-index 2a788d86e9c9f371316dc79d32b4d3c367c4bc58..fdfbea0fd31b98c3cbed434843e2509c65642558 100644
+index 2a788d86e..fdfbea0fd 100644
 --- a/jiuwenswarm/server/control/store/project_queries.py
 +++ b/jiuwenswarm/server/control/store/project_queries.py
 @@ -33,6 +33,26 @@ from jiuwenswarm.server.runtime.session.work_mode import resolve_request_work_mo
@@ -6197,7 +6321,7 @@ index 2a788d86e9c9f371316dc79d32b4d3c367c4bc58..fdfbea0fd31b98c3cbed434843e2509c
              session_id = str(session.get("session_id") or "")
              # 兜底：目录名符合 cron_*_{job_id} 约定但元数据缺 cron_id 的存量 team
 diff --git a/jiuwenswarm/server/handlers/bootstrap.py b/jiuwenswarm/server/handlers/bootstrap.py
-index ddc17a14b8403989596504edba4945deabc04551..3f3b8540a48f3293c59099704452243c46777645 100644
+index ddc17a14b..3f3b8540a 100644
 --- a/jiuwenswarm/server/handlers/bootstrap.py
 +++ b/jiuwenswarm/server/handlers/bootstrap.py
 @@ -273,6 +273,7 @@ async def handle_session_create(ctx: RequestContext) -> None:
@@ -6209,7 +6333,7 @@ index ddc17a14b8403989596504edba4945deabc04551..3f3b8540a48f3293c59099704452243c
                  execution_profile=params.get("execution_profile", "default"),
                  role_instructions=params.get("role_instructions", ""),
 diff --git a/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py b/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
-index 827e83e4d7397aa184a611723e260cabad4c763a..faa5715895615a153524042942352528004192ee 100644
+index 827e83e4d..faa571589 100644
 --- a/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
 +++ b/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
 @@ -13560,7 +13560,7 @@ class JiuWenSwarmDeepAdapter:
@@ -6232,7 +6356,7 @@ index 827e83e4d7397aa184a611723e260cabad4c763a..faa5715895615a153524042942352528
              if isinstance(value, str) and value.strip():
                  continue
 diff --git a/jiuwenswarm/server/runtime/gateway_adapter/project_adapter.py b/jiuwenswarm/server/runtime/gateway_adapter/project_adapter.py
-index 537276ca5d140eb6d2d2d99ad95e124e57565920..09d2e2458557f9423fbc84276d7fc01c8f361e9d 100644
+index 537276ca5..09d2e2458 100644
 --- a/jiuwenswarm/server/runtime/gateway_adapter/project_adapter.py
 +++ b/jiuwenswarm/server/runtime/gateway_adapter/project_adapter.py
 @@ -1,3 +1,4 @@
@@ -6250,7 +6374,7 @@ index 537276ca5d140eb6d2d2d99ad95e124e57565920..09d2e2458557f9423fbc84276d7fc01c
          if method == ReqMethod.PROJECT_GET_SESSIONS:
              return await _run_threaded(
 diff --git a/jiuwenswarm/server/runtime/session/project_index.py b/jiuwenswarm/server/runtime/session/project_index.py
-index 7bdd62548858de1a7485b3de12528fc54b483ff1..72383a8188713602ff6787210d1be2c254beb882 100644
+index 7bdd62548..72383a818 100644
 --- a/jiuwenswarm/server/runtime/session/project_index.py
 +++ b/jiuwenswarm/server/runtime/session/project_index.py
 @@ -27,7 +27,7 @@ _SCHEMA = 1
@@ -6263,7 +6387,7 @@ index 7bdd62548858de1a7485b3de12528fc54b483ff1..72383a8188713602ff6787210d1be2c2
  
  
 diff --git a/jiuwenswarm/server/runtime/session/session_info.py b/jiuwenswarm/server/runtime/session/session_info.py
-index fe6dcf5e0d1fabbab0992396188edb0b62ecd1f9..8564a7ab1370d374780adaaf54fc7d122a14a77e 100644
+index fe6dcf5e0..8564a7ab1 100644
 --- a/jiuwenswarm/server/runtime/session/session_info.py
 +++ b/jiuwenswarm/server/runtime/session/session_info.py
 @@ -1,3 +1,4 @@
@@ -6287,7 +6411,7 @@ index fe6dcf5e0d1fabbab0992396188edb0b62ecd1f9..8564a7ab1370d374780adaaf54fc7d12
          "lifecycle_operation": meta.get("lifecycle_operation"),
          "execution_blocked": bool(meta.get("execution_blocked", False)),
 diff --git a/jiuwenswarm/server/runtime/session/session_metadata.py b/jiuwenswarm/server/runtime/session/session_metadata.py
-index 9e3204a667a09df84f96a59d34bc76ac697e7482..5eb72541f467721a2908e38638a238227a697d84 100644
+index 9e3204a66..5eb72541f 100644
 --- a/jiuwenswarm/server/runtime/session/session_metadata.py
 +++ b/jiuwenswarm/server/runtime/session/session_metadata.py
 @@ -1,3 +1,4 @@
@@ -6412,7 +6536,7 @@ index 9e3204a667a09df84f96a59d34bc76ac697e7482..5eb72541f467721a2908e38638a23822
      # Commit explicit TUI role changes before a subsequent project rebind reads the disk.
      _enqueue_write(session_id, metadata, preserve_pin_fields=True,
 diff --git a/jiuwenswarm/server/runtime/skill/skilldev/stages/evaluate_stage.py b/jiuwenswarm/server/runtime/skill/skilldev/stages/evaluate_stage.py
-index 8aaa536957025de5a95007680df2d11b439eeb88..a7342ce41dba9b634b36ac032294df62aae47ac4 100644
+index 8aaa53695..a7342ce41 100644
 --- a/jiuwenswarm/server/runtime/skill/skilldev/stages/evaluate_stage.py
 +++ b/jiuwenswarm/server/runtime/skill/skilldev/stages/evaluate_stage.py
 @@ -22,6 +22,7 @@ import json
@@ -6424,7 +6548,7 @@ index 8aaa536957025de5a95007680df2d11b439eeb88..a7342ce41dba9b634b36ac032294df62
  from jiuwenswarm.server.runtime.skill.skilldev.context import SkillDevContext
  from jiuwenswarm.server.runtime.skill.skilldev.schema import (
 diff --git a/jiuwenswarm/server/worker/execution_requests.py b/jiuwenswarm/server/worker/execution_requests.py
-index 0ece284f7046197e46421d67f1b55a74910409e6..5f609800e91e36a062ca6fc56e82098fd37e4e8e 100644
+index 0ece284f7..5f609800e 100644
 --- a/jiuwenswarm/server/worker/execution_requests.py
 +++ b/jiuwenswarm/server/worker/execution_requests.py
 @@ -3556,6 +3556,7 @@ class ExecutionRequests:
@@ -6436,7 +6560,7 @@ index 0ece284f7046197e46421d67f1b55a74910409e6..5f609800e91e36a062ca6fc56e82098f
                      execution_profile=params.get("execution_profile", "default"),
                      role_instructions=params.get("role_instructions", ""),
 diff --git a/jiuwenswarm/server/worker/runtime_backend.py b/jiuwenswarm/server/worker/runtime_backend.py
-index 8f216696e74b7d9dd423420005fd365323afe8ab..9dd9c82815b83c1cae048aab49fd3d00a0be824e 100644
+index 8f216696e..9dd9c8281 100644
 --- a/jiuwenswarm/server/worker/runtime_backend.py
 +++ b/jiuwenswarm/server/worker/runtime_backend.py
 @@ -92,6 +92,13 @@ def _apply_runtime_entry_patches() -> None:

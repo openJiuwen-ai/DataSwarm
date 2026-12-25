@@ -10,7 +10,7 @@
 - ``conflicts(asset, index)`` 与 ``conflicts(asset)`` 的条目集合**与顺序**逐字节一致，
   覆盖三个冲突分支（同名候选 / 同名术语含别名 / 同名指标含 metric_key）与两个排除分支
   （同名同定义、scope 的 source_ids 不相交）；
-- ``_is_resolution_pending`` 与 ``_pending_count``（【待澄清】角标）带索引与现查同值，
+- ``is_resolution_pending`` 与 ``pending_count``（【待澄清】角标）带索引与现查同值，
   且角标仍是实时精确值——不做跨请求缓存，两路结果不可分辨；
 - 列表接口（含 ``grouped`` / ``resolution_pending`` / ``exclude_pending`` 形态）下发的逐行
   ``conflicts`` / ``resolution_pending`` / ``pending_count`` 等于在接口外用现查路径重算的值；
@@ -18,6 +18,10 @@
   （否则每次打开评审页都要重读全部 DDL 并重跑幂等 ``CREATE INDEX``）；元库文件随删除
   工作空间被销毁时，``forget_ensured`` 必须丢弃结论——重建同 id 空间会复用同一
   ``workspace_<id>.db`` 路径，旧结论会让新空库炸在 no such table。
+
+待决策口径（``is_resolution_pending`` / ``pending_count``）的投影函数原先在旧接口模块
+``engine/knowledge/api.py`` 里，现在在 ``engine/knowledge/review_projection.py`` 里，由 ``/v1`` 的知识接口模块导入；
+下面的 ``api`` 指的是 ``/v1`` 的知识接口模块。
 """
 from __future__ import annotations
 
@@ -26,21 +30,30 @@ from typing import Any
 
 import pytest
 
-from dataswarm.knowledge.engine.knowledge import api, store
-from tests.unit.channel._dataagent_test_helpers import make_handler
+from dataswarm.knowledge.engine.common import workspace_context
+from dataswarm.knowledge.engine.knowledge import store
+from dataswarm.knowledge.service.v1.domains import knowledge as api
 from tests.unit_tests.dataagent.fixtures.knowledge_fixture import (
     WORKSPACE,
     prepare_metadata_db,
     seed_candidate,
     seed_terms,
 )
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of
 
 
 @pytest.fixture()
 def metadata_env(monkeypatch, tmp_path):
-    """tmp 元库 + workspace 桩（契约见 fixtures/knowledge_fixture）；关闭惰性清理线程。"""
+    """tmp 元库 + workspace 桩（契约见 fixtures/knowledge_fixture）；关闭惰性清理线程。
+
+    ``/v1`` 的路由按路径里的工作空间解析上下文，所以 ``resolve`` 也指向同一个桩。
+    """
     monkeypatch.setenv("KNOWLEDGE_RETIRED_RETENTION_DAYS", "0")
     prepare_metadata_db(monkeypatch, tmp_path)
+    context = workspace_context.current_workspace()
+    monkeypatch.setattr(workspace_context, "resolve", lambda workspace_id=None: context)
+    monkeypatch.setattr(workspace_context, "set_current", lambda workspace_id=None: None)
+    monkeypatch.setattr(workspace_context, "reset", lambda token: None)
     return tmp_path
 
 
@@ -128,9 +141,9 @@ def test_pending_marker_and_badge_match_live_recompute(metadata_env):
     seed_conflict_pool()
     index = store.build_conflict_index()
     for row in store.list_assets():
-        assert api._is_resolution_pending(row, index) == api._is_resolution_pending(row), row["asset_id"]
-    assert api._pending_count(index) == api._pending_count()
-    assert api._pending_count() > 0, "前置：池子里要有待决策候选，否则等价断言是空的"
+        assert api.is_resolution_pending(row, index) == api.is_resolution_pending(row), row["asset_id"]
+    assert api.pending_count(index) == api.pending_count()
+    assert api.pending_count() > 0, "前置：池子里要有待决策候选，否则等价断言是空的"
 
 
 def test_listing_payload_equals_out_of_band_recompute(metadata_env):
@@ -138,17 +151,17 @@ def test_listing_payload_equals_out_of_band_recompute(metadata_env):
     seed_conflict_pool()
     for query in ("", "?grouped=1", "?resolution_pending=1", "?grouped=1&resolution_pending=1",
                   "?exclude_pending=1"):
-        handler, response = make_handler(f"/api/dataagent/knowledge/assets{query}")
-        api.handle_get(handler, handler.parsed)
-        assert response.status == 200, query
-        payload = response.payload
-        rows = [member for group in payload.get("groups", []) for member in group["members"]]
-        rows = rows or payload["assets"]
+        status, payload = call("GET", f"/v1/workspaces/{WORKSPACE}/knowledge/assets{query}")
+        assert status == 200, query
+        payload = data_of(payload)
+        # 两种形态的行都在 items 里：分组形态的每一项是组，候选在 members 里
+        rows = [member for item in payload["items"] for member in item.get("members", [])]
+        rows = rows or payload["items"]
         assert rows, f"{query} 前置：响应要有行"
         for row in rows:
             assert row["conflicts"] == store.conflicts(row), f"{query} {row['asset_id']}"
-            assert row["resolution_pending"] == api._is_resolution_pending(row), f"{query} {row['asset_id']}"
-        assert payload["pending_count"] == api._pending_count(), query
+            assert row["resolution_pending"] == api.is_resolution_pending(row), f"{query} {row['asset_id']}"
+        assert payload["pending_count"] == api.pending_count(), query
 
 
 def test_ensure_runs_once_per_metadata_db_ref(metadata_env, monkeypatch):
@@ -177,8 +190,8 @@ def test_forget_ensured_drops_conclusion_for_destroyed_db(metadata_env, monkeypa
     重建同 id 空间会复用同一 ``workspace_<id>.db`` 路径，缓存按引用键命中即跳过建表，
     新空库会炸在 no such table——``workspace.service.delete_workspace`` 负责调用本函数。
     """
-    from dataswarm.knowledge.engine.glossary import db as glossary_db
     from dataswarm.knowledge.engine.common.schema import ensure as ensure_module
+    from dataswarm.knowledge.engine.glossary import db as glossary_db
 
     calls: list[str] = []
     monkeypatch.setattr(ensure_module, "ensure_system_schema", lambda ref, **kw: calls.append(ref))

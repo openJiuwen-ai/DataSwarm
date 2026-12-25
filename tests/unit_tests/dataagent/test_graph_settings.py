@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""Exercise the real V2 catalog, service HTTP boundary and versioned graph adapters."""
+"""Exercise the real V2 catalog, the ``/v1`` settings boundary of the service and versioned graph adapters."""
 
 import threading
 from pathlib import Path
@@ -11,9 +11,25 @@ import pytest
 from dataswarm.knowledge.engine.common.settings_store import Conflict
 from dataswarm.knowledge.engine.semantic import graph_config, semantica
 from dataswarm.knowledge.service import __main__ as engine
-from dataswarm.knowledge.service.graph_settings import API, EMBED_API
 
 EXTENSIONS = Path(__file__).resolve().parents[3] / "dataswarm/extension"
+#: 设置页调用的 /v1 接口：读取和保存是同一个地址（GET / PUT），连接测试是它的 :test 命令
+API = "/v1/settings/graph"
+EMBED_API = "/v1/settings/embedding"
+TESTED = ":test"
+
+
+def data(response) -> dict:
+    """Return ``data`` of a ``/v1`` success envelope; an error envelope fails here with its full text."""
+    payload = response.json()
+    assert "error" not in payload, payload
+    return payload["data"]
+
+
+def stale_draft(api, **updates) -> dict:
+    """A connection-test body that is valid for ``api`` and based on a revision that no longer exists."""
+    fields = {"uri": "bolt://localhost:7687"} if api == API else {"base_url": "https://example.invalid/v1"}
+    return {"revision": 99, "enabled": False, **fields, **updates}
 
 
 @pytest.fixture
@@ -146,50 +162,58 @@ def test_settings_json_only_sandbox_cors_and_host_checks(service, isolated, api,
         assert service.get(page + asset).status_code == 404
     service.headers["Origin"] = "null"
     res = service.get(api)
-    assert res.status_code == 200 and res.json()["revision"] == 0
+    assert res.status_code == 200 and data(res)["revision"] == 0
     assert res.headers["access-control-allow-origin"] == "null"
     assert "access-control-allow-credentials" not in res.headers
     assert res.headers["cache-control"] == "no-store" and res.headers["vary"] == "Origin"
     assert not list((isolated / "config").glob("*-settings.token"))
-    headers = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "Content-Type"}
-    for path in (api, api + "/test"):
-        res = service.options(path, headers=headers)
-        assert res.status_code == 204 and res.headers["access-control-allow-origin"] == "null"
-        assert res.headers["access-control-allow-headers"] == "Content-Type"
+    json_headers = {"Access-Control-Request-Headers": "Content-Type"}
+    # 设置本身：GET 读取、PUT 保存；连接测试是一个只接受 POST 的命令。别的请求头和方法都不放行
+    for path, methods, write in ((api, ("GET", "PUT"), service.put), (api + TESTED, ("POST",), service.post)):
+        for method in methods:
+            res = service.options(path, headers={**json_headers, "Access-Control-Request-Method": method})
+            assert res.status_code == 204 and res.headers["access-control-allow-origin"] == "null"
+            assert res.headers["access-control-allow-headers"] == "Content-Type"
+            assert set(res.headers["access-control-allow-methods"].split(", ")) == set(methods)
         for invalid in (
             {"Access-Control-Request-Headers": "Content-Type, X-Other"},
             {"Access-Control-Request-Method": "DELETE"},
             {"Origin": "https://other.example"},
             {"Host": "other.example"},
         ):
-            assert service.options(path, headers={**headers, **invalid}).status_code == 403
+            assert service.options(path, headers={**json_headers, "Access-Control-Request-Method": methods[0],
+                                                   **invalid}).status_code == 403
         for invalid in ({"Origin": "https://other.example"}, {"Host": "other.example"}):
-            res = service.post(path, headers=invalid, json={})
+            # 来源不受信任时先拒绝（403），不给它看参数校验的结果
+            res = write(path, headers=invalid, json={})
             assert res.status_code == 403 and "access-control-allow-origin" not in res.headers
-        assert service.post(path, content="{}").status_code == 415
-        assert service.post(path, json={"value": "x" * 16384}).status_code == 413
-        res = service.post(path, json={"revision": 99, "enabled": False})
+        assert write(path, content="{}").status_code == 415
+        assert write(path, json={"value": "x" * 16384}).status_code == 413
+        res = write(path, json=stale_draft(api))
         assert res.status_code == 409 and res.headers["access-control-allow-origin"] == "null"
-    assert service.get(api + "/test").status_code == 405
-    assert service.options(api + "/test", headers={"Access-Control-Request-Method": "GET"}).status_code == 403
-    assert service.post(api, json={"enabled": False, "revision": 0}).json()["revision"] == 1
+        assert res.json()["error"]["code"] == "CONFIG_REVISION_CONFLICT"
+    assert service.get(api + TESTED).status_code == 405
+    assert service.options(api + TESTED, headers={**json_headers, "Access-Control-Request-Method": "GET"}).status_code == 403
+    assert service.options(api, headers={**json_headers, "Access-Control-Request-Method": "POST"}).status_code == 403
+    assert service.post(api, json={"enabled": False, "revision": 0}).status_code == 405
+    assert data(service.put(api, json={"enabled": False, "revision": 0}))["revision"] == 1
 
 
 def test_draft_validation_atomic_save_and_no_password_echo(service, isolated, monkeypatch):
     service.headers["Origin"] = "null"
     calls = []
     monkeypatch.setattr(graph_config, "_probe", calls.append)
-    before = service.get(API).json()
+    before = data(service.get(API))
     assert before["revision"] == 0 and not before["enabled"]
-    result = service.post(API + "/test", json=draft())
-    assert result.status_code == 200 and service.get(API).json() == before
-    saved = service.post(API, json=draft())
-    assert saved.status_code == 200 and saved.json()["revision"] == 1
+    result = service.post(API + TESTED, json=draft())
+    assert result.status_code == 200 and data(service.get(API)) == before
+    saved = service.put(API, json=draft())
+    assert saved.status_code == 200 and data(saved)["revision"] == 1
     assert len(calls) == 2
-    assert saved.json()["password_set"] and "test-password" not in saved.text
-    assert service.get(API).json() == saved.json()
-    assert service.post(API, json=draft()).status_code == 409
-    assert service.post(API, json={"enabled": True, "revision": 1}).status_code == 200
+    assert data(saved)["password_set"] and "test-password" not in saved.text
+    assert data(service.get(API)) == data(saved)
+    assert service.put(API, json=draft()).status_code == 409
+    assert service.put(API, json={"enabled": True, "revision": 1}).status_code == 200
     assert calls[-1].password == "test-password"
     document = (isolated / "config/graph.json").read_text(encoding="utf-8")
     assert "test-password" not in document and "encrypted_password" in document
@@ -205,11 +229,12 @@ def test_draft_validation_atomic_save_and_no_password_echo(service, isolated, mo
         {"revision": True},
         {"extra": 1},
     ]:
-        res = service.post(API + "/test", json={"enabled": True, "revision": 2, **changes})
-        assert res.status_code in {400, 409} and "test-password" not in res.text
+        res = service.post(API + TESTED, json={"enabled": True, "revision": 2, **changes})
+        # 类型和多余字段由接口层拒绝（422），取值是否合法由引擎判断（400）；都不回显密码
+        assert res.status_code in {400, 409, 422} and "test-password" not in res.text
     assert len(calls) == 3
-    stopped = service.post(API, json={"revision": 2, "enabled": False, "clear_password": True})
-    assert not stopped.json()["password_set"] and not graph_config.load().enabled
+    stopped = service.put(API, json={"revision": 2, "enabled": False, "clear_password": True})
+    assert not data(stopped)["password_set"] and not graph_config.load().enabled
     assert not graph_config.load().password and len(calls) == 3
 
 
@@ -221,9 +246,10 @@ def test_failed_probe_does_not_change_current_graph(service, isolated, monkeypat
 
     service.headers["Origin"] = "null"
     monkeypatch.setattr(neo4j.GraphDatabase, "driver", fail)
-    for path in (API, API + "/test"):
-        res = service.post(path, json=draft())
+    for path, write in ((API, service.put), (API + TESTED, service.post)):
+        res = write(path, json=draft())
         assert res.status_code == 422 and "test-password" not in res.text
+        assert res.json()["error"]["code"] == "CONFIG_CONNECTION_FAILED"
     assert graph_config.load().revision == 0
 
 
@@ -277,14 +303,14 @@ def test_read_only_probe_and_save_failure_keep_last_working_config(service, isol
     session = driver.__enter__.return_value.session
     factory = MagicMock(return_value=driver)
     monkeypatch.setattr(neo4j.GraphDatabase, "driver", factory)
-    response = service.post(API, json=draft())
+    response = service.put(API, json=draft())
     assert response.status_code == 200
     session.assert_called_once_with(database="neo4j", default_access_mode=neo4j.READ_ACCESS)
     session.return_value.__enter__.return_value.run.assert_called_once_with("RETURN 1 AS ok")
     factory.side_effect = OSError("test-password")
-    failed = service.post(API, json=draft(revision=1, password="new-password"))
+    failed = service.put(API, json=draft(revision=1, password="new-password"))
     assert failed.status_code == 422 and "password" not in failed.text
-    assert service.get(API).json() == response.json()
+    assert data(service.get(API)) == data(response)
     assert graph_config.load().password == "test-password"
     with pytest.raises(ValueError, match="不能清除"):
         graph_config.apply({"revision": 1, "enabled": True, "clear_password": True}, test_only=False)
@@ -303,7 +329,7 @@ def test_settings_address_precedence_and_public_host(service, monkeypatch):
     monkeypatch.setenv("DATASWARM_ENGINE_PUBLIC_URL", "https://data.example.test/tools")
     assert _api_url() == "https://data.example.test/tools" + API
     for origin in ("null", "https://data.example.test"):
-        assert service.get(API, headers={"Host": "data.example.test", "Origin": origin}).status_code == 200
+        assert data(service.get(API, headers={"Host": "data.example.test", "Origin": origin}))["revision"] == 0
     for invalid in (
         "https://user:password@other.test",
         "http://other.test",

@@ -12,7 +12,7 @@ allowed_tools: [bash, read_file]
 
 ## 现在怎么连库
 
-**所有 DB 访问经 `dwcli` 走 web API**（`/api/dataagent/*`），skill 不自己连接数据库。产品对数据库只读：`dwcli` 只提供查询和预检，不提供建表、改表或写入数据的命令。
+**所有 DB 访问经 `dwcli` 走知识引擎的正式接口**（`/v1/`），skill 不自己连接数据库。产品对数据库只读：`dwcli` 只提供查询和预检，不提供建表、改表或写入数据的命令。
 
 ```bash
 # 只读查询（SELECT/SHOW/DESCRIBE/PRAGMA/EXPLAIN）

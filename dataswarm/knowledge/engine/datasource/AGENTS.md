@@ -11,7 +11,7 @@
 | `service.py` | 数据源管理：登记、编辑、删除、连通性测试，以及查看目录、表结构和预览 |
 | `access.py` | 授权取数的统一入口。`resolve_source` 确认数据源可以使用，`read` 执行一次读取。HTTP 接口、NL2SQL、分析任务、指标查询都走这里 |
 | `context.py` | 向命令行和页面描述当前的工作空间和数据源：只给出类型、方言和库名，不带连接信息 |
-| `controller.py` | `/api/dataagent/datasource/*` 的路由分发 |
+| 接口 | HTTP 路由在 `../../service/v1/domains/data_sources.py`：数据源登记、编辑、删除、连通性测试（`:test-connection`、`:infer-schema`、`:probe`）、目录浏览、SQL 执行和元数据库 SQL；类型列表是 `GET /v1/data-source-types` |
 
 当前开放的数据源类型有 19 种，另有 11 种（Oracle、Kafka、RESTful API 等）登记为「尚未开放」，不能使用。
 
@@ -59,6 +59,7 @@
 | 数据源类型的声明、字段和校验 | `tests/unit_tests/dataagent/test_source_type_conformance.py` |
 | 登记、编辑、删除、连通性测试 | `tests/unit_tests/dataagent/test_datasource_service.py`、`tests/unit/channel/test_datasource_layer.py` |
 | 授权取数 `resolve_source` / `read` | `tests/unit_tests/dataagent/test_unified_business_access.py` |
+| `/v1` 接口 | `tests/unit_tests/knowledge_engine/v1/test_edke_v1_data_sources.py` |
 | 工作空间和数据源的归属 | `tests/unit_tests/common/test_workspace_datasource_identity.py` |
 | 给命令行的工作空间描述 | `tests/unit_tests/knowledge_engine/test_datasource_context_dialect.py` |
 | 按类型选择连接器 | `tests/unit/channel/test_datasource_connectors.py` |

@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""巡检批次列表 handler 单测：状态以 dw_inspection_runs 为准，manifest 只读不写。
+"""巡检批次列表的单测：状态以 dw_inspection_runs 为准，manifest 只读不写。
 
 回归背景：对话触发的巡检是 Agent bash 工具起的 run_pipeline 子进程，不归 web
 服务进程表管；此前「不在进程表即孤儿」的兜底会把在跑的批次 manifest 改写成
@@ -8,10 +8,9 @@ failed，等 run_pipeline 收尾写终态 manifest 又变回成功 → 治理界
 from __future__ import annotations
 
 import json
-import threading
 
+from dataswarm.knowledge.engine.governance import inspection_api
 from dataswarm.knowledge.engine.governance import inspection_service as svc
-from dataswarm.knowledge.engine.governance.http import InspectionHandlerMixin
 
 
 class _FakePopen:
@@ -20,13 +19,6 @@ class _FakePopen:
 
     def poll(self):
         return self._return_code
-
-
-def _handler(**attrs) -> InspectionHandlerMixin:
-    handler = object.__new__(InspectionHandlerMixin)
-    for key, value in attrs.items():
-        setattr(handler, key, value)
-    return handler
 
 
 def test_inspection_runs_reads_meta_db(monkeypatch):
@@ -39,8 +31,7 @@ def test_inspection_runs_reads_meta_db(monkeypatch):
         return [{"run_id": "run-1", "status": "running"}]
 
     monkeypatch.setattr(svc, "list_runs", fake_list_runs)
-    handler = _handler()
-    runs = InspectionHandlerMixin._inspection_runs(handler, "doris://meta", "default")
+    runs = inspection_api.list_runs("doris://meta", "default")
 
     assert runs == [{"run_id": "run-1", "status": "running"}]
     assert seen == {"meta_ref": "doris://meta", "workspace_id": "default"}
@@ -56,8 +47,10 @@ def test_running_manifest_is_left_untouched(monkeypatch, tmp_path):
 
     monkeypatch.setattr(svc, "list_runs",
                         lambda meta_ref, *, workspace_id=None: [dict(original)])
-    handler = _handler(inspection_root=tmp_path, inspection_processes={})
-    runs = InspectionHandlerMixin._inspection_runs(handler, "doris://meta", "default")
+    # 对话触发的巡检不在本进程的进程表里；巡检结果目录指到临时目录
+    monkeypatch.setattr(inspection_api, "inspection_root", lambda: tmp_path)
+    monkeypatch.setattr(inspection_api, "inspection_processes", {})
+    runs = inspection_api.list_runs("doris://meta", "default")
 
     assert runs[0]["status"] == "running"
     assert json.loads(manifest_path.read_text(encoding="utf-8")) == original
@@ -71,11 +64,10 @@ def test_refresh_processes_only_reaps_finished(monkeypatch, tmp_path):
     original = {"run_id": "run-dead", "status": "running"}
     manifest_path.write_text(json.dumps(original), encoding="utf-8")
 
-    handler = _handler(inspection_root=tmp_path,
-                       inspection_lock=threading.Lock(),
-                       inspection_processes={"run-dead": _FakePopen(2),
-                                             "run-live": _FakePopen(None)})
-    InspectionHandlerMixin._refresh_inspection_processes(handler)
+    monkeypatch.setattr(inspection_api, "inspection_root", lambda: tmp_path)
+    monkeypatch.setattr(inspection_api, "inspection_processes", {"run-dead": _FakePopen(2),
+                                                                 "run-live": _FakePopen(None)})
+    inspection_api.refresh_processes()
 
-    assert list(handler.inspection_processes) == ["run-live"]
+    assert list(inspection_api.inspection_processes) == ["run-live"]
     assert json.loads(manifest_path.read_text(encoding="utf-8")) == original

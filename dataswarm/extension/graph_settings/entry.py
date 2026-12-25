@@ -34,7 +34,7 @@ def _api_url() -> str:
         or (parsed.scheme != "https" and not (local and parsed.scheme == "http"))
     ):
         raise ValueError("invalid knowledge service URL")
-    return base.rstrip("/") + "/api/dataagent/semantic/graph-config"
+    return base.rstrip("/") + "/v1/settings/graph"
 
 
 class GraphSettings:

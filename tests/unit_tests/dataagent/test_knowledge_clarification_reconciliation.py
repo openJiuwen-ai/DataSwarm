@@ -9,7 +9,7 @@
 action=allow、置信严格大于正向 → 已调和，不阻塞待澄清与发布；其余情形维持
 保守阻塞，conflict(block) 永不降级。
 
-两处口径（``api._is_resolution_pending`` 待澄清分区、
+两处口径（``review_projection.is_resolution_pending`` 待澄清分区、
 ``store._unresolved_clarification`` 发布守卫）共用单条收敛点
 ``store._verdict_blocks``，每个用例同时断言两处，锁死结论一致。
 """
@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import pytest
 
-from dataswarm.knowledge.engine.knowledge import api, store
+from dataswarm.knowledge.engine.knowledge import review_projection, store
+from tests.unit_tests.dataagent.test_knowledge_binding_regressions import (
+    candidate,
+)
 from tests.unit_tests.dataagent.test_knowledge_binding_regressions import (
     isolated as _isolated,
-    candidate,
 )
 
 
@@ -60,7 +62,7 @@ def _pair(alert_rel: str, reverse_rel: str, *, reverse_action: str, reverse_conf
 def _pending(asset: dict) -> tuple[bool, bool]:
     """两处口径的待澄清结论（分区标记 / 发布守卫，必须恒一致）。"""
     row = store.get_asset(asset["asset_id"])
-    return api._is_resolution_pending(row), store._unresolved_clarification(row)
+    return review_projection.is_resolution_pending(row), store._unresolved_clarification(row)
 
 
 def test_reverse_higher_confidence_allow_reconciles_both_gates_and_publish(isolated):

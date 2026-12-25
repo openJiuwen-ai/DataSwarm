@@ -1,11 +1,11 @@
 /**
  * 数据域接口的地址。
  *
- * 数据域的接口（`/api/dataagent/`、`/api/inspection/`）由数据知识引擎提供，页面直接请求引擎，
+ * 数据域的正式接口（`/v1/`）由数据知识引擎提供，页面直接请求引擎，
  * 生产构建由知识引擎同源托管。单独运行 Vite 时默认连接本机 30003。
  */
 const DEFAULT_DATA_ENGINE_PORT = 30003;
-const DATA_API_PREFIXES = ['/api/dataagent/', '/api/inspection/'];
+const DATA_API_PREFIXES = ['/v1/'];
 
 interface PageOrigin {
   origin: string;

@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from dataswarm.knowledge.engine.workspace import controller as ctrl
+from dataswarm.knowledge.engine.common import workspace_context
 from dataswarm.knowledge.engine.workspace import service as svc
-from tests.unit.channel._dataagent_test_helpers import make_handler
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, data_of
 
 
 class _FakeContext:
@@ -301,9 +301,10 @@ def test_delete_workspace_unlink_failure_tolerated(patch_env, monkeypatch, tmp_p
     assert "ws_x" not in store.rows
 
 
-def test_controller_delete_route(monkeypatch):
-    h, resp = make_handler("/api/dataagent/workspaces/ws_1/delete")
+def test_delete_route(monkeypatch):
+    """/v1 的删除接口把路径里的工作空间编号交给业务层。"""
+    context = workspace_context.WorkspaceContext("ws_1", "ws_1", "", "sqlite:///unused.db")
+    monkeypatch.setattr(workspace_context, "resolve", lambda workspace_id=None: context)
     monkeypatch.setattr(svc, "delete_workspace", lambda ws_id: {"ok": True, "workspace_id": ws_id})
-    ctrl.handle_post(h, h.parsed)
-    assert resp.status == 200
-    assert resp.payload == {"ok": True, "workspace_id": "ws_1"}
+    status, payload = call("DELETE", "/v1/workspaces/ws_1")
+    assert status == 200 and data_of(payload)["workspace_id"] == "ws_1"

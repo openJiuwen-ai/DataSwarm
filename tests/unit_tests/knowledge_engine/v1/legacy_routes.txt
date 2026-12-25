@@ -1,0 +1,183 @@
+# 基线上旧接口的完整清单。
+#
+# 来源：DataSwarm feature_1223 @ 892fbec 的引擎进程源码，逐个文件人工核对后抄录：
+#   service/__main__.py、service/dispatch.py、service/graph_settings.py、service/analysis_session.py、
+#   engine/{workspace,datasource,sql,databases,analysis}/{controller,api}.py、
+#   engine/{dashboard,glossary,metrics,semantic,knowledge}/api.py、engine/metrics/api_v2.py、
+#   engine/governance/http.py。
+# 每行一条：`METHOD /路径`。以 `#` 开头的行是说明，不是接口。
+#
+# 契约测试（test_edke_v1_contract.py）要求这里的每一条都有归宿：要么出现在某个 /v1 接口的
+# legacy 声明里（被接手），要么登记在 service/v1/retired.py 里（明确退役并写明原因）。
+# 一条旧接口拆成多个 /v1 接口时（例如按 body 里的 action 拆分），几个 /v1 接口声明同一条旧地址。
+# 旧接口删除之后不要再改这个文件：它是迁移是否完整的对照基线。
+
+# ---- 工作空间（engine/workspace/controller.py）----
+GET /api/dataagent/workspaces
+GET /api/dataagent/workspaces/sources
+POST /api/dataagent/workspaces
+POST /api/dataagent/workspaces/{workspace_id}/probe
+POST /api/dataagent/workspaces/{workspace_id}/select
+POST /api/dataagent/workspaces/{workspace_id}/delete
+POST /api/dataagent/workspaces/{workspace_id}/update
+
+# ---- 数据源（engine/datasource/controller.py）----
+GET /api/dataagent/datasource/current
+GET /api/dataagent/datasource/meta
+GET /api/dataagent/datasource/probe
+GET /api/dataagent/datasource/list
+GET /api/dataagent/datasource/types
+GET /api/dataagent/datasource/databases
+GET /api/dataagent/datasource/catalog
+GET /api/dataagent/datasource/schema
+GET /api/dataagent/datasource/preview
+POST /api/dataagent/datasource/infer
+POST /api/dataagent/datasource/test
+POST /api/dataagent/datasource/create
+POST /api/dataagent/datasource/bind
+POST /api/dataagent/datasource/update
+POST /api/dataagent/datasource/delete
+POST /api/dataagent/datasource/read
+POST /api/dataagent/datasource/query
+
+# ---- SQL（engine/sql/controller.py；run/explain 各自同时服务业务库和元库两种 role）----
+POST /api/dataagent/sql/run
+POST /api/dataagent/sql/explain
+
+# ---- 库表浏览（engine/databases/controller.py）----
+GET /api/dataagent/databases
+GET /api/dataagent/databases/{db}/tables
+GET /api/dataagent/databases/{db}/tables/{table}
+GET /api/dataagent/databases/{db}/tables/{table}/preview
+GET /api/dataagent/databases/search
+GET /api/dataagent/databases/schema-gap
+POST /api/dataagent/databases/schema-snapshot
+
+# ---- 看板（engine/dashboard/api.py）----
+GET /api/dataagent/dashboard/dimensions
+GET /api/dataagent/dashboard/dimensions/{id}
+GET /api/dataagent/dashboard/dimensions/{id}/values
+GET /api/dataagent/dashboard/dashboards
+GET /api/dataagent/dashboard/dashboards/{id}
+GET /api/dataagent/dashboard/dashboards/{id}/cards
+POST /api/dataagent/dashboard/dimensions
+POST /api/dataagent/dashboard/dimensions/{id}/update
+POST /api/dataagent/dashboard/dimensions/{id}/delete
+POST /api/dataagent/dashboard/dashboards
+POST /api/dataagent/dashboard/dashboards/{id}/update
+POST /api/dataagent/dashboard/dashboards/{id}/delete
+POST /api/dataagent/dashboard/dashboards/{id}/render
+POST /api/dataagent/dashboard/dashboards/{id}/cards
+POST /api/dataagent/dashboard/dashboards/{id}/cards/{card_id}/update
+POST /api/dataagent/dashboard/dashboards/{id}/cards/{card_id}/delete
+POST /api/dataagent/dashboard/dashboards/{id}/reorder
+POST /api/dataagent/dashboard/cards/{card_id}/render
+POST /api/dataagent/dashboard/import-from-report
+
+# ---- 指标语义层（engine/metrics/api.py → api_v2.py）----
+GET /api/dataagent/metrics/v2/recall
+GET /api/dataagent/metrics/v2/health
+GET /api/dataagent/metrics/v2/metrics
+GET /api/dataagent/metrics/v2/metrics/{key}
+GET /api/dataagent/metrics/v2/metrics/{key}/terms
+GET /api/dataagent/metrics/v2/metrics/{key}/context
+GET /api/dataagent/metrics/v2/releases
+GET /api/dataagent/metrics/v2/query-log
+POST /api/dataagent/metrics/v2/ossie/import
+POST /api/dataagent/metrics/v2/releases/publish
+POST /api/dataagent/metrics/v2/reprojects
+POST /api/dataagent/metrics/v2/metrics
+POST /api/dataagent/metrics/v2/metrics/{key}/update
+POST /api/dataagent/metrics/v2/metrics/{key}/revisions
+POST /api/dataagent/metrics/v2/metrics/{key}/delete
+POST /api/dataagent/metrics/v2/metrics/{key}/terms
+POST /api/dataagent/metrics/v2/concept-map/{id}/confirm
+POST /api/dataagent/metrics/v2/query
+POST /api/dataagent/metrics/v2/explore
+POST /api/dataagent/metrics/v2/query-log/{id}/feedback
+
+# ---- 语义层（engine/semantic/api.py）----
+GET /api/dataagent/semantic/workbench
+GET /api/dataagent/semantic/browse
+GET /api/dataagent/semantic/runs
+GET /api/dataagent/semantic/runs/{id}
+GET /api/dataagent/semantic/changes
+GET /api/dataagent/semantic/alerts
+GET /api/dataagent/semantic/graph/search
+GET /api/dataagent/semantic/joins
+GET /api/dataagent/semantic/value-matches
+GET /api/dataagent/semantic/vector-recall
+POST /api/dataagent/semantic/workbench
+POST /api/dataagent/semantic/field-context
+POST /api/dataagent/semantic/runs
+POST /api/dataagent/semantic/joins/confirm
+
+# ---- 业务术语库（engine/glossary/api.py）----
+GET /api/dataagent/glossary/terms
+GET /api/dataagent/glossary/terms/{id}
+GET /api/dataagent/glossary/resolve
+POST /api/dataagent/glossary/terms
+POST /api/dataagent/glossary/terms/import
+POST /api/dataagent/glossary/reindex
+POST /api/dataagent/glossary/reconcile
+POST /api/dataagent/glossary/terms/{id}/update
+POST /api/dataagent/glossary/terms/{id}/delete
+
+# ---- 业务知识库（engine/knowledge/api.py）----
+GET /api/dataagent/knowledge
+GET /api/dataagent/knowledge/assets
+GET /api/dataagent/knowledge/assets/{id}
+GET /api/dataagent/knowledge/{id}
+GET /api/dataagent/knowledge/documents
+GET /api/dataagent/knowledge/documents/{id}/candidates
+GET /api/dataagent/knowledge/retired/sources
+GET /api/dataagent/knowledge/extraction-config
+POST /api/dataagent/knowledge/assets
+POST /api/dataagent/knowledge/assets/{id}/clone-candidate
+POST /api/dataagent/knowledge/assets/{id}/transition
+POST /api/dataagent/knowledge/assets/{id}/update
+POST /api/dataagent/knowledge/documents/parse
+POST /api/dataagent/knowledge/documents/upload
+POST /api/dataagent/knowledge/documents/extract
+POST /api/dataagent/knowledge/documents/{id}/candidates/extract
+POST /api/dataagent/knowledge/retired/purge
+POST /api/dataagent/knowledge/schema-enrichment/run
+POST /api/dataagent/knowledge/schema-enrichment/cancel
+POST /api/dataagent/knowledge/schema-candidates/derive
+POST /api/dataagent/knowledge/resolve
+POST /api/dataagent/knowledge/extraction-config
+DELETE /api/dataagent/knowledge/documents/{id}
+DELETE /api/dataagent/knowledge/extraction-config
+
+# ---- 分析（engine/analysis/api.py；runtime 按 body 里的 action 分发；宿主专属操作经内部接口）----
+GET /api/dataagent/analysis/efforts
+GET /api/dataagent/analysis/sessions
+GET /api/dataagent/analysis/sessions/{id}
+POST /api/dataagent/analysis/runtime
+POST /internal/analysis/session
+
+# ---- 巡检（engine/governance/http.py）----
+GET /api/inspection/runs
+GET /api/inspection/runs/{id}
+GET /api/inspection/runs/{id}/manifest
+GET /api/inspection/findings
+GET /api/inspection/findings/{uid}
+GET /api/inspection/fix/plan
+GET /api/inspection/{dimension}
+POST /api/inspection/runs
+POST /api/inspection/runs/{id}/bind-session
+POST /api/inspection/runs/{id}/assistant-session
+POST /api/inspection/runs/{id}/origin-session-deleted
+POST /api/inspection/fix/plan
+POST /api/inspection/fix/context
+POST /api/inspection/fix/execute
+POST /api/inspection/persist
+POST /api/inspection/fix/persist
+
+# ---- 实例设置（service/graph_settings.py）----
+GET /api/dataagent/semantic/graph-config
+GET /api/dataagent/metrics/embedding-config
+POST /api/dataagent/semantic/graph-config
+POST /api/dataagent/semantic/graph-config/test
+POST /api/dataagent/metrics/embedding-config
+POST /api/dataagent/metrics/embedding-config/test
