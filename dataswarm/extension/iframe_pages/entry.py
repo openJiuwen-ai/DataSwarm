@@ -1,26 +1,22 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""Contribute the DataSwarm business pages as extension V2 menu entries and hosted iframes.
+"""Contribute the DataSwarm business pages and the workspace switcher to the host sidebar.
 
-The plugin only contributes navigation and the host-managed ``Iframe`` URL. The business
-SPA and APIs are served same-origin by the knowledge engine runtime; the plugin neither
-bundles frontend files nor starts a sidecar service. Workspace options come from the
-existing knowledge runtime workspace API.
+The plugin contributes navigation, the host-managed ``Iframe`` URL and the switcher built from
+host components. The business SPA and APIs are served same-origin by the knowledge engine
+runtime; the plugin neither bundles frontend files nor starts a sidecar service.
 """
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
 import os
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from openjiuwen.core.events import Event, EventHandler, EventHandlerOps, EventNext, HandlerLevel
 from openjiuwen.core.extension import ExtensionRegistrar
 
-from jiuwenswarm.extensions_v2.webui.constants import CODE_DELIVERY_FAILED, MAX_LIST_ITEMS, WebUIEvent
+from jiuwenswarm.extensions_v2.webui.constants import CODE_DELIVERY_FAILED, WebUIEvent
 from jiuwenswarm.extensions_v2.webui.models import (
     RenderNode,
     RenderStatus,
@@ -29,11 +25,12 @@ from jiuwenswarm.extensions_v2.webui.models import (
     UiRenderInput,
 )
 
+from .workspaces import ACTIONS, FooterState, WorkspaceApi, WorkspaceSwitcher, footer_root
+
 logger = logging.getLogger(__name__)
 
 PACKAGE_ID = "dataswarm.iframe.pages"
 DEFAULT_ENGINE_PORT = "30003"
-DEFAULT_WORKSPACE = "default-ws"
 
 SLOT_MENU = "application.menu"
 SLOT_MENU_MAIN = "application.menu.main"
@@ -41,7 +38,6 @@ SLOT_FOOTER = "application.sidebar.footer"
 
 MENU_INSTANCE_PREFIX = "ds.page."
 FOOTER_INSTANCE_KEY = "ds.iframe.footer"
-FOOTER_SELECT_CHANGE_ID = "ds.iframe.footer.select.change"
 
 PAGES: tuple[tuple[str, str, str, str], ...] = (
     ("data-management", "数据资产", "Data Assets", "database"),
@@ -97,51 +93,22 @@ def _engine_public_base() -> str:
     )
 
 
-def _http_get_json(url: str, timeout: float = 3.0) -> Any:
-    with urllib.request.urlopen(url, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
-async def fetch_workspace_options() -> list[dict[str, str]]:
-    """Return Select options from the knowledge runtime workspace API."""
-    try:
-        payload = await asyncio.to_thread(_http_get_json, f"{_engine_internal_base()}/api/dataagent/workspaces")
-    except Exception:
-        logger.warning("[dataswarm-iframe] workspace list unavailable; using default workspace", exc_info=True)
-        payload = None
-    items = payload.get("workspaces") if isinstance(payload, dict) else None
-    options: list[dict[str, str]] = []
-    if isinstance(items, list):
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            workspace_id = str(item.get("workspace_id") or "").strip()
-            if not workspace_id:
-                continue
-            options.append({
-                "value": workspace_id,
-                "label": str(item.get("name") or workspace_id),
-            })
-    if not options:
-        options = [{"value": DEFAULT_WORKSPACE, "label": "默认空间"}]
-    return options
-
-
 @dataclass
 class PluginState:
-    """Per-connection workspace selection and rendered slot targets."""
+    """Workspace selection and rendered slot targets of one browser connection."""
 
-    current_workspace: str = DEFAULT_WORKSPACE
+    footer: FooterState = field(default_factory=FooterState)
     menu_targets: dict[str, Any] = field(default_factory=dict)
     main_targets: dict[str, Any] = field(default_factory=dict)
     footer_target: Any | None = None
 
 
 class DataSwarmIframePages:
-    """Render menu entries, the selected business page Iframe and a workspace footer selector."""
+    """Render menu entries, the selected business page Iframe and the workspace switcher."""
 
     def __init__(self) -> None:
         self._states: dict[str, PluginState] = {}
+        self._workspaces = WorkspaceSwitcher(WorkspaceApi(_engine_internal_base))
 
     def _state(self, connection_key: str) -> PluginState:
         return self._states.setdefault(connection_key, PluginState())
@@ -154,12 +121,13 @@ class DataSwarmIframePages:
                 {"target.slot_id": slot_id},
                 HandlerLevel.USER,
             )
-        registrar.register_event_handler(
-            WebUIEvent.CHANGE.value,
-            self.on_footer_change,
-            {"target.slot_id": SLOT_FOOTER, "payload.action_id": FOOTER_SELECT_CHANGE_ID},
-            HandlerLevel.USER,
-        )
+        for event_type, action_id in ACTIONS:
+            registrar.register_event_handler(
+                event_type,
+                self.on_workspace_action,
+                {"target.slot_id": SLOT_FOOTER, "payload.action_id": action_id},
+                HandlerLevel.USER,
+            )
 
     @staticmethod
     async def _render(ops: EventHandlerOps, target: Any, root: RenderNode) -> bool:
@@ -209,106 +177,81 @@ class DataSwarmIframePages:
                 page_id = page_from_instance_key(instance_key)
                 target = replace(request.target, package_id=package_id, instance_key=instance_key)
                 state.main_targets[instance_key] = target
-                try:
-                    root = await self.build_main_root(state, page_id)
-                except ValueError as exc:
-                    logger.warning("[dataswarm-iframe] engine URL unavailable: %s", exc)
-                    root = RenderNode("Text", {
-                        "value": "知识引擎服务地址配置无效，请检查 DATASWARM_ENGINE_URL / DATASWARM_ENGINE_PUBLIC_URL。",
-                        "type": "danger",
-                    })
+                async with state.footer.lock:
+                    if not state.footer.workspaces:
+                        await self._workspaces.reload(state.footer)
+                root = self.build_main_root(state, page_id)
                 if not await self._render(ops, target, root):
                     return UiActionOutput(accepted=False, status="render_failed", code=CODE_DELIVERY_FAILED)
                 return receipt
 
             target = replace(request.target, package_id=package_id, instance_key=FOOTER_INSTANCE_KEY)
             state.footer_target = target
-            root = await self.build_footer_root(state)
-            if not await self._render(ops, target, root):
+            async with state.footer.lock:
+                await self._workspaces.reload(state.footer)
+                delivered = await self._render(ops, target, footer_root(state.footer))
+            if not delivered:
                 return UiActionOutput(accepted=False, status="render_failed", code=CODE_DELIVERY_FAILED)
             return receipt
 
         return on_ready
 
-    async def build_main_root(self, state: PluginState, page_id: str) -> RenderNode:
-        """Build the host-managed Iframe node for one business page."""
-        options = await fetch_workspace_options()
-        if state.current_workspace not in {option["value"] for option in options}:
-            state.current_workspace = options[0]["value"]
+    @staticmethod
+    def build_main_root(state: PluginState, page_id: str) -> RenderNode:
+        """Build the host-managed Iframe node for one business page in the selected workspace."""
+        try:
+            base = _engine_public_base()
+        except ValueError as exc:
+            logger.warning("[dataswarm-iframe] engine URL unavailable: %s", exc)
+            return RenderNode("Text", {
+                "value": "知识引擎服务地址配置无效，请检查 DATASWARM_ENGINE_URL / DATASWARM_ENGINE_PUBLIC_URL。",
+                "type": "danger",
+            })
         query = urllib.parse.urlencode({
             "page": page_id,
-            "workspace_id": state.current_workspace,
+            "workspace_id": state.footer.current,
             "embed": "1",
         })
-        src = f"{_engine_public_base()}/embed?{query}"
         zh, en = PAGE_LABELS.get(page_id, (page_id, page_id))
-        return RenderNode("Iframe", {"src": src, "title": {"zh": zh, "en": en}, "minWidth": 320})
+        return RenderNode("Iframe", {
+            "src": {language: f"{base}/embed?{query}&lang={language}" for language in ("zh", "en")},
+            "title": {"zh": zh, "en": en},
+            "minWidth": 320,
+        })
 
-    async def build_footer_root(self, state: PluginState) -> RenderNode:
-        options = await fetch_workspace_options()
-        if state.current_workspace not in {option["value"] for option in options}:
-            state.current_workspace = options[0]["value"]
-        # The DataSwarm host loads the full catalogue in its own switcher. An oversized
-        # Select would fail V2 validation and prevent the footer instance from mounting.
-        if len(options) > MAX_LIST_ITEMS:
-            return RenderNode("Text", {"value": {"zh": "切换空间", "en": "Switch workspace"}})
-        return RenderNode(
-            "Box", {"direction": "column", "gap": "sm"},
-            children=(
-                RenderNode(
-                    "Text",
-                    {"value": f"当前空间：{state.current_workspace}", "size": "small", "type": "secondary"},
-                ),
-                RenderNode(
-                    "Select",
-                    {
-                        "ariaLabel": "工作空间切换",
-                        "options": options,
-                        "value": state.current_workspace,
-                    },
-                    events={"ui.change": {"id": FOOTER_SELECT_CHANGE_ID}},
-                ),
-            ),
-        )
-
-    async def on_footer_change(self, event: Event, ops: EventHandlerOps | None,
-                               next_handler: EventNext) -> UiActionOutput:
+    async def on_workspace_action(self, event: Event, ops: EventHandlerOps | None,
+                                  next_handler: EventNext) -> UiActionOutput:
+        """Apply a switcher action, then redraw it and, after a switch, every mounted page."""
         request = event.event_input
         if not isinstance(request, UiActionInput):
-            raise TypeError("ui.change requires UiActionInput")
+            raise TypeError("workspace actions require UiActionInput")
 
         receipt = await next_handler(event)
         if not isinstance(receipt, UiActionOutput):
-            raise TypeError("ui.change must return UiActionOutput")
+            raise TypeError("workspace actions must return UiActionOutput")
         if not receipt.accepted:
             return receipt
         if ops is None or ops.package_metadata is None:
             return UiActionOutput(accepted=False, status="context_unavailable")
 
-        data = request.payload.get("data")
-        workspace_id = data.get("value") if isinstance(data, dict) else None
-        if not isinstance(workspace_id, str) or not workspace_id:
-            return UiActionOutput(accepted=False, status="invalid_action")
-
-        package_id = ops.package_metadata.package_id
+        payload = request.payload
+        args, data = payload.get("args"), payload.get("data")
         state = self._state(request.target.connection_id or "default")
-        target = replace(request.target, package_id=package_id, instance_key=FOOTER_INSTANCE_KEY)
-        state.footer_target = target
-        state.current_workspace = workspace_id
-
-        # Keep-mounted pages do not remount on workspace change: re-render every mounted iframe.
-        for instance_key, main_target in list(state.main_targets.items()):
-            page_id = page_from_instance_key(instance_key)
-            try:
-                root = await self.build_main_root(state, page_id)
-            except ValueError as exc:
-                logger.warning("[dataswarm-iframe] engine URL unavailable: %s", exc)
-                root = RenderNode("Text", {
-                    "value": "知识引擎服务地址配置无效，请检查 DATASWARM_ENGINE_URL / DATASWARM_ENGINE_PUBLIC_URL。",
-                    "type": "danger",
-                })
-            await self._render(ops, main_target, root)
-        await self._render(ops, target, await self.build_footer_root(state))
+        footer = state.footer
+        async with footer.lock:
+            previous = footer.current
+            if not await self._workspaces.handle(
+                    footer, str(payload.get("action_id") or ""),
+                    args if isinstance(args, dict) else {}, data if isinstance(data, dict) else {}):
+                return UiActionOutput(accepted=False, status="invalid_action")
+            state.footer_target = replace(request.target, package_id=ops.package_metadata.package_id,
+                                          instance_key=FOOTER_INSTANCE_KEY)
+            await self._render(ops, state.footer_target, footer_root(footer))
+            if footer.current != previous:
+                # Keep-mounted pages do not remount on workspace change: re-render every mounted iframe.
+                for instance_key, main_target in list(state.main_targets.items()):
+                    root = self.build_main_root(state, page_from_instance_key(instance_key))
+                    await self._render(ops, main_target, root)
         return receipt
 
 

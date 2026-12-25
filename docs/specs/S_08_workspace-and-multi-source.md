@@ -27,6 +27,10 @@
 
 6 个业务 SPA 页面（数据资产、数据接入、指标语义、业务术语、业务知识、本体工作台）的前端源码位于 `dataswarm/frontend/`，并与知识引擎服务同源托管：知识服务提供 `GET /embed` 与 `/data-management`、`/data-source`、`/dataagent/*` 等 SPA 路由（返回产品前端 `index.html`）和发布产物静态资产（`/assets/*` 等）；dist 目录可用 `DATASWARM_FRONTEND_DIST` 指定，默认读取包内 `dataswarm/frontend/dist`。页面与 `/api/dataagent/*` 同源，不需要跨域；与宿主 `app_web` 不同 origin，满足宿主 `Iframe` 来源隔离。系统插件 `dataswarm.iframe.pages` 只贡献菜单、`Iframe` URL 和工作空间切换，不携带前端构建产物、不启动独立服务。DataSwarm 宿主使用已有的工作空间 store，通过知识服务 `GET /api/dataagent/workspaces` 列出、`POST /api/dataagent/workspaces` 新建工作空间。宿主跨源访问需允许宿主来源，非默认部署的 `VITE_DATASWARM_ENGINE_URL` 应指向同一知识服务。iframe URL 使用浏览器可达的 `DATASWARM_ENGINE_PUBLIC_URL`（未设置时回落 `DATASWARM_ENGINE_URL`），默认 `http://127.0.0.1:30003`。见 [F15](../features/F_15_iframe-pages-extension.md)。
 
+### 智能体的工作空间提示
+
+`dataswarm.workspace.prompt` 插件在 `rail.register` 事件里为主管加一个 Rail。每次模型调用前，Rail 按会话记录的工作空间写入提示段 `datasource.workspace`，说明空间名称、`dw_db` 和 `workspace_id` 的用法；通用子 Agent 使用主会话的空间。会话没有工作空间或空间无法解析时不写提示段。见 [F17](../features/F_17_workspace-plugins.md)。
+
 ### 向量模型管理接口
 
 知识服务通过 GET /api/dataagent/metrics/embedding-config 脱敏读取，通过 POST 保存或停用，/test 子路径只探测连接。配置含版本，启用前验证，密钥加密保存。

@@ -28,6 +28,10 @@ except ImportError:  # pragma: no cover - package installs normally provide PyYA
     yaml = _YamlCompat()
 
 
+# In order of preference: the legacy top-level database pair, then the one created on first use.
+DEFAULT_WORKSPACES = ("default", "default-ws")
+
+
 class WorkspaceContextError(ValueError):
     """Base error for invalid or missing workspace context."""
 
@@ -226,6 +230,16 @@ def _validate_unique_metadata(records: list[WorkspaceContext]) -> None:
 
 def list_workspaces() -> list[WorkspaceContext]:
     return _workspace_records()
+
+
+def default_workspace_id() -> str:
+    """The workspace for work that names none; empty when none of the configured ones is a default."""
+    try:
+        configured = [record.workspace_id for record in _workspace_records()]
+    except WorkspaceContextError:
+        return ""
+    fallback = configured[0] if len(configured) == 1 else ""
+    return next((name for name in DEFAULT_WORKSPACES if name in configured), fallback)
 
 
 def is_yaml_workspace(workspace_id: str) -> bool:

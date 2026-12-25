@@ -24,7 +24,7 @@ const { outputFiles } = buildSync({
       export { createConversationSession } from './src/multi-session/state/createWorkspaceSession';
       export { useWorkspaceSessions } from './src/multi-session/state/useWorkspaceSessions';
       export { registerCreatedConversation } from './src/multi-session/state/newConversationLifecycle';
-      export { useDatasourceWorkspaceStore } from './src/stores/datasourceWorkspaceStore';
+      export { sessionInWorkspace, useDatasourceWorkspaceStore } from './src/stores/datasourceWorkspaceStore';
       export { useSessionStore } from './src/stores/sessionStore';
       export { useWorkspaceStore } from './src/stores/workspaceStore';
     `,
@@ -40,8 +40,8 @@ new Function('require', 'module', 'exports', outputFiles[0].text)(
   (id) => (id.endsWith('.svg?react') ? () => null : require(id)), bundled, bundled.exports,
 );
 const {
-  createConversationSession, registerCreatedConversation, useDatasourceWorkspaceStore, useSessionStore,
-  useWorkspaceSessions, useWorkspaceStore,
+  createConversationSession, registerCreatedConversation, sessionInWorkspace, useDatasourceWorkspaceStore,
+  useSessionStore, useWorkspaceSessions, useWorkspaceStore,
 } = bundled.exports;
 
 let refreshed = 0;
@@ -154,4 +154,14 @@ test('the first resolved workspace keeps the restored session open', async () =>
   await select('default-ws');
   await show({ sessionId: 'unowned' });
   assert.deepEqual([refreshed, left], [0, 0]);
+});
+
+test('a session without a workspace is listed in the default one only', () => {
+  for (const owner of [undefined, null, '']) {
+    assert.equal(sessionInWorkspace(owner, 'default-ws'), true);
+    assert.equal(sessionInWorkspace(owner, 'default'), true);
+    assert.equal(sessionInWorkspace(owner, 'sales'), false);
+  }
+  assert.equal(sessionInWorkspace('sales', 'sales'), true);
+  assert.equal(sessionInWorkspace('sales', 'default-ws'), false);
 });

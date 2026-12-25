@@ -247,15 +247,6 @@ export async function ensureDatasourceWorkspaceId(): Promise<string> {
 }
 
 /**
- * 会话工作空间归桶（chat-workspace-isolation-plan）：空串/缺省/'default' 归一为
- * 'default'，其余按字面量精确匹配。与后端 project_adapter._workspace_bucket 同口径。
- */
-export function workspaceBucket(workspaceId?: string | null): string {
-  const raw = String(workspaceId ?? '').trim();
-  return raw && raw !== 'default' ? raw : 'default';
-}
-
-/**
  * P2-4 并发隔离（决策四 / 二轮 R5）：治理页 API 响应写入 store 前校验。
  * 先比较发出请求时的 workspaceId；即使响应未带 workspace_id，也不能跨空间写回。
  * 响应声明了 workspace_id 时，还需与已选择空间一致。

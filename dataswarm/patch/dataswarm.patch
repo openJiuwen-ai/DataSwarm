@@ -183,100 +183,6 @@ index d21101bd555e71b886349f32571caa2aa25c90ef..7466e6380b66fa2445f45ff04e885c8e
  
  from jiuwenswarm.common.paths import logger
  
-diff --git a/jiuwenswarm/agents/harness/common/rails/runtime_prompt_rail.py b/jiuwenswarm/agents/harness/common/rails/runtime_prompt_rail.py
-index 682d304f61335dd4f5db61c5de510dd61f9ddb08..738e6b17e0efca172ce6a24d2f21df91355d3c00 100644
---- a/jiuwenswarm/agents/harness/common/rails/runtime_prompt_rail.py
-+++ b/jiuwenswarm/agents/harness/common/rails/runtime_prompt_rail.py
-@@ -541,6 +541,39 @@ class RuntimePromptRail(DeepAgentRail):
-             logger.debug("Failed to read model group %s: %s", group_id, exc)
-             return group_id
- 
-+    def _datasource_workspace(self) -> dict[str, str] | None:
-+        """当前会话选中的数据工作空间。
-+
-+        从会话 metadata 读 workspace_id，经 workspace_context 解析出名称与
-+        脱敏后的业务库/元数据库 ref。未选择（空串）或解析失败返回 None，
-+        不注入 section——绝不因数据工作空间问题阻塞提示词构建。
-+        """
-+        if not self._session_id:
-+            return None
-+        try:
-+            from dataswarm.knowledge.engine.common import workspace_context
-+            from jiuwenswarm.server.runtime.session.session_metadata import (
-+                get_session_metadata,
-+            )
-+
-+            workspace_id = str(
-+                (get_session_metadata(self._session_id) or {}).get("workspace_id") or ""
-+            ).strip()
-+            if not workspace_id:
-+                return None
-+            context = workspace_context.resolve(workspace_id)
-+            return {
-+                "workspace_id": context.workspace_id,
-+                "name": context.name,
-+                "business_ref": workspace_context.sanitize_ref(context.business_db_ref),
-+                "metadata_ref": workspace_context.sanitize_ref(context.metadata_db_ref),
-+            }
-+        except Exception as exc:  # noqa: BLE001 - 解析失败只影响这一段提示词
-+            logger.debug(
-+                "[RuntimePromptRail] Failed to resolve datasource workspace: %s", exc
-+            )
-+            return None
-+
-     def _resolve_current_mode(
-         self,
-         ctx: AgentCallbackContext,
-@@ -1028,6 +1061,49 @@ class RuntimePromptRail(DeepAgentRail):
-         await self._sync_a4p_intent_authorization_attachment(ctx)
-         await self._sync_a4p_cron_authorization_scope_attachment(ctx)
- 
-+        # ── Datasource workspace：会话选了数据工作空间时作为运行时附件注入，未选或解析失败时清掉 ──
-+        dw = self._datasource_workspace()
-+        if dw is not None:
-+            if not self._force_english and self._language == "cn":
-+                dw_content = (
-+                    "# 数据工作空间\n\n"
-+                    f"- 当前数据工作空间：{dw['workspace_id']}（{dw['name']}）\n"
-+                    f"- 业务库：{dw['business_ref']}\n"
-+                    f"- 系统元数据库：{dw['metadata_ref']}\n\n"
-+                    "规则：\n"
-+                    "- 这是用户在界面选中的数据工作空间，所有数据库操作都必须针对它。\n"
-+                    "- bash 子进程已自动注入 `JIUWENSWARM_WORKSPACE_ID`：`dwcli` 会自动按它"
-+                    "解析库，禁止手动传 workspace 参数覆盖。\n"
-+                    "- 业务取数须指定 `source_id`。用 `dwcli datasource current` 查当前空间的 `sources`，"
-+                    "从中选择与问题相关的源。\n"
-+                    "- 用户切换工作空间后本节会自动更新，无需提醒用户重开会话。"
-+                )
-+            else:
-+                dw_content = (
-+                    "# Datasource Workspace\n\n"
-+                    f"- Current datasource workspace: {dw['workspace_id']} ({dw['name']})\n"
-+                    f"- Business database: {dw['business_ref']}\n"
-+                    f"- Metadata database: {dw['metadata_ref']}\n\n"
-+                    "Rules:\n"
-+                    "- This is the workspace the user selected in the UI; all database operations "
-+                    "must target it.\n"
-+                    "- Bash subprocesses already carry `JIUWENSWARM_WORKSPACE_ID`: `dwcli` "
-+                    "resolves databases from it automatically. Never pass workspace arguments "
-+                    "to override it.\n"
-+                    "- Business queries require a `source_id`. Run `dwcli datasource current` and select "
-+                    "a source relevant to the question from the workspace's `sources`.\n"
-+                    "- This section updates automatically when the user switches workspaces."
-+                )
-+            await self._upsert_prompt_attachment(
-+                ctx,
-+                section="datasource.workspace",
-+                content=dw_content,
-+                kind=PromptAttachmentKind.RUNTIME,
-+                priority=90,
-+            )
-+        else:
-+            await self._clear_prompt_attachment(ctx, section="datasource.workspace")
-+
-         return runtime_state
- 
-     def _log_a4p_prompt_injection(
 diff --git a/jiuwenswarm/agents/harness/common/rails/stream_event_rail.py b/jiuwenswarm/agents/harness/common/rails/stream_event_rail.py
 index c67c41176c52688682ad9dfdfa71b0f44a215e7b..188e235b335dc391cd64e47e05e1bee26aae54a6 100644
 --- a/jiuwenswarm/agents/harness/common/rails/stream_event_rail.py
@@ -305,7 +211,7 @@ index c67c41176c52688682ad9dfdfa71b0f44a215e7b..188e235b335dc391cd64e47e05e1bee2
              # 无论是否填了 call_goal，都写回清洗后的 arguments，避免执行侧拿到该字段。
              if tc is not None:
 diff --git a/jiuwenswarm/agents/harness/common/session_ops_service.py b/jiuwenswarm/agents/harness/common/session_ops_service.py
-index 1c2f0b2624641e5fb16bcfbb875094bd7c14e06d..b94fe55b8317ac2ca4d86d1f45047f56ad53299e 100644
+index 539ad4864bd0888f44a78eb58821c432464beadd..f56d463d2d7eda405b8ebedf6419c4a45fa79482 100644
 --- a/jiuwenswarm/agents/harness/common/session_ops_service.py
 +++ b/jiuwenswarm/agents/harness/common/session_ops_service.py
 @@ -671,6 +671,7 @@ def fork_session(
@@ -819,7 +725,7 @@ index 0000000000000000000000000000000000000000..04f462475b39e40e8b0f78ad0c517346
 +
 +__all__ = ["normalize_file_extensions"]
 diff --git a/jiuwenswarm/channels/web/app_web.py b/jiuwenswarm/channels/web/app_web.py
-index d4ac4607cae54be83af396367de539595db73224..abd7791ca058a71eac4ec0370ad566058c50b636 100644
+index a3838d10e838cdfc4b3b03d55cd56813071ab669..996bd25463a21d7119422b55a805f430fcbe7261 100644
 --- a/jiuwenswarm/channels/web/app_web.py
 +++ b/jiuwenswarm/channels/web/app_web.py
 @@ -11,6 +11,8 @@ import argparse
@@ -861,7 +767,7 @@ index d4ac4607cae54be83af396367de539595db73224..abd7791ca058a71eac4ec0370ad56605
  def _canonicalized(path: Path) -> Path:
      """Resolve ``path``, degrading to lexical normalization on failure.
  
-@@ -2035,11 +2053,13 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
+@@ -2042,11 +2060,13 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
          except (OSError, ValueError) as exc:
              raise _BadRequestError("invalid_path") from exc
  
@@ -877,7 +783,7 @@ index d4ac4607cae54be83af396367de539595db73224..abd7791ca058a71eac4ec0370ad56605
          self.end_headers()
          if self.command != "HEAD":
              self.wfile.write(data)
-@@ -2201,7 +2221,8 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
+@@ -2208,7 +2228,8 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
              raise ValueError("invalid_history_shape")
  
          history = [item for item in history_raw if isinstance(item, dict)]
@@ -887,7 +793,7 @@ index d4ac4607cae54be83af396367de539595db73224..abd7791ca058a71eac4ec0370ad56605
          timestamp = time.strftime("%Y%m%d-%H%M%S")
          filename = f"jiuwenswarm-share-{timestamp}.png"
          snapshot = {
-@@ -4126,6 +4147,20 @@ def _wait_for_tcp_port(
+@@ -4133,6 +4154,20 @@ def _wait_for_tcp_port(
      return False
  
  
@@ -908,7 +814,7 @@ index d4ac4607cae54be83af396367de539595db73224..abd7791ca058a71eac4ec0370ad56605
  def create_enterprise_app() -> Any:
      """Create the enterprise user backend served by this module."""
      from jiuwenswarm.enterprise import is_enterprise
-@@ -4323,7 +4358,7 @@ def main() -> None:
+@@ -4330,7 +4365,7 @@ def main() -> None:
          name="skill-upload-cleanup",
          daemon=True,
      ).start()
@@ -931,7 +837,7 @@ index 94c1e3dcf014a2b09968197fa566551db424722c..55463b93648156ee5e40b8e43b270fa6
      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
      <!--
 diff --git a/jiuwenswarm/channels/web/frontend/src/App.tsx b/jiuwenswarm/channels/web/frontend/src/App.tsx
-index 576f8e4817b13c82a698aac47756e3a59cb03cdc..bde530b6ec952228e3f6322098ec70c78d2912a3 100644
+index 8ba019c7f660ddcd394604988a581ce291f820bb..6bf994d0b88224aa4bdb17d76590d80a0fe9e336 100644
 --- a/jiuwenswarm/channels/web/frontend/src/App.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/App.tsx
 @@ -252,11 +252,12 @@ import {
@@ -948,7 +854,7 @@ index 576f8e4817b13c82a698aac47756e3a59cb03cdc..bde530b6ec952228e3f6322098ec70c7
  import { NoticeDialog } from './multi-session/dialogs/Dialogs';
  import {
    resolvePendingPreviousSession,
-@@ -4266,6 +4267,17 @@ function AppContent({
+@@ -4275,6 +4276,17 @@ function AppContent({
      requestComposerFocus();
    }, [disposeInFlightHistoryHandles, mode, navigate, requestComposerFocus, setCurrentSession, setSelectedProject]);
  
@@ -966,7 +872,7 @@ index 576f8e4817b13c82a698aac47756e3a59cb03cdc..bde530b6ec952228e3f6322098ec70c7
    // 监听从 SkillPanel 发来的"新建会话并插入技能"事件
    useEffect(() => {
      const handler = (e: Event) => {
-@@ -4519,6 +4531,7 @@ function AppContent({
+@@ -4528,6 +4540,7 @@ function AppContent({
            work_mode: created.work_mode || workContext.work_mode,
            persist_session: created.persist_session,
            permission_selection: created.permission_selection,
@@ -974,7 +880,7 @@ index 576f8e4817b13c82a698aac47756e3a59cb03cdc..bde530b6ec952228e3f6322098ec70c7
          },
        );
        moveConversationDraft(NEW_CONVERSATION_ID, newSid);
-@@ -4784,6 +4797,7 @@ function AppContent({
+@@ -4793,6 +4806,7 @@ function AppContent({
              work_mode: created.work_mode || workContext.work_mode,
              persist_session: created.persist_session,
              permission_selection: created.permission_selection,
@@ -1142,26 +1048,6 @@ h#okvH@_#e){|8DtNer<S8IS+~002ovPDHLkV1gG!zkUD!
 literal 0
 HcmV?d00001
 
-diff --git a/jiuwenswarm/channels/web/frontend/src/assets/sidebar/workspace.svg b/jiuwenswarm/channels/web/frontend/src/assets/sidebar/workspace.svg
-new file mode 100644
-index 0000000000000000000000000000000000000000..498d646bdc20a3dbf9af41856e4574a24a6950a2
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/assets/sidebar/workspace.svg
-@@ -0,0 +1,14 @@
-+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24.000000" height="24.000000" fill="none" customFrame="#000000">
-+	<defs>
-+		<clipPath id="clipPath_33">
-+			<rect width="16.000000" height="16.000000" x="4.000000" y="4.000000" fill="rgb(255,255,255)" />
-+		</clipPath>
-+	</defs>
-+	<g id="工作空间">
-+		<rect id="矩形 545102" width="24.000000" height="24.000000" x="0.000000" y="0.000000" rx="6.000000" fill="rgb(255,255,255)" fill-opacity="0" />
-+		<g id="laptop-device" clip-path="url(#clipPath_33)" customFrame="url(#clipPath_33)">
-+			<rect id="laptop-device" width="16.000000" height="16.000000" x="4.000000" y="4.000000" fill="rgb(255,255,255)" fill-opacity="0" />
-+			<path id="矢量 11603" d="M6.84522 7.99998C6.96224 7.79729 7.13056 7.62897 7.33325 7.51195C7.53594 7.39492 7.76587 7.33331 7.99992 7.33331L15.9999 7.33331C16.234 7.33331 16.4639 7.39492 16.6666 7.51195C16.8693 7.62897 17.0376 7.79729 17.1546 7.99998C17.2716 8.20267 17.3333 8.4326 17.3333 8.66665L17.3333 14.6666L6.66659 14.6666L6.66659 8.66665C6.66659 8.4326 6.72819 8.20267 6.84522 7.99998ZM5.33325 16.6666L18.6666 16.6666" fill-rule="nonzero" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.000000" />
-+		</g>
-+	</g>
-+</svg>
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/AgentPanel/FileViewer.tsx b/jiuwenswarm/channels/web/frontend/src/components/AgentPanel/FileViewer.tsx
 index f8dab25bffb64a9fdaa9dd120b234b6ece688458..bb6cfa801eef70fdec255b97271e219edb1f2f16 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/AgentPanel/FileViewer.tsx
@@ -1600,7 +1486,7 @@ index 0000000000000000000000000000000000000000..de9732a02043d82273dc33e4c5088685
 +  );
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css
-index 9ea14ee0f75a267b3a4efbe523789b3da705ddd4..98dfc4dab97d670ee1058da18f2da18dda43399f 100644
+index b355b1e99128284b8a7164376e3af67bff44fc42..f48874eadcc7387a5b2598ae9a03b365f2128768 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css
 @@ -1776,7 +1776,7 @@
@@ -1621,7 +1507,7 @@ index 9ea14ee0f75a267b3a4efbe523789b3da705ddd4..98dfc4dab97d670ee1058da18f2da18d
  }
  
  .chat-skill-select--open .chat-skill-select__trigger {
-@@ -4820,7 +4820,6 @@
+@@ -4827,7 +4827,6 @@
    z-index: 1;
    pointer-events: auto;
    cursor: pointer;
@@ -1629,7 +1515,7 @@ index 9ea14ee0f75a267b3a4efbe523789b3da705ddd4..98dfc4dab97d670ee1058da18f2da18d
  }
  
  /* 插件吉祥物：沿用蜜蜂的显示区域，按比例完整显示；透明图片不做正片叠底 */
-@@ -5384,6 +5383,109 @@
+@@ -5391,6 +5390,29 @@
    object-fit: var(--object-fit, cover);
  }
  
@@ -1656,91 +1542,11 @@ index 9ea14ee0f75a267b3a4efbe523789b3da705ddd4..98dfc4dab97d670ee1058da18f2da18d
 +  line-height: 1;
 +}
 +
-+/* 行内「…」操作菜单：悬浮显示，点击弹出修改/删除（portal 挂 body 防裁剪） */
-+.workspace-row-menu {
-+  display: inline-flex;
-+  flex: 0 0 auto;
-+}
-+
-+.workspace-row-menu__trigger {
-+  display: inline-flex;
-+  width: 22px;
-+  height: 22px;
-+  align-items: center;
-+  justify-content: center;
-+  padding: 0;
-+  border: 0;
-+  border-radius: 6px;
-+  background: transparent;
-+  color: var(--color-text-tertiary);
-+  cursor: pointer;
-+  opacity: 0;
-+  transition: opacity 0.12s ease;
-+}
-+
-+.chat-work-select__option:hover .workspace-row-menu__trigger,
-+.chat-work-select__option:focus-within .workspace-row-menu__trigger,
-+.workspace-switcher-item:hover .workspace-row-menu__trigger,
-+.workspace-switcher-item:focus-within .workspace-row-menu__trigger,
-+.workspace-row-menu__trigger:focus-visible {
-+  opacity: 1;
-+}
-+
-+.workspace-row-menu__trigger:hover {
-+  background: var(--color-action-secondary);
-+  color: var(--color-text-primary);
-+}
-+
-+.workspace-row-menu__popup {
-+  display: flex;
-+  flex-direction: column;
-+  min-width: 128px;
-+  padding: 4px;
-+  border: 1px solid var(--color-border-default);
-+  border-radius: 8px;
-+  background: var(--color-surface-popover);
-+  box-shadow: var(--effect-shadow-lg);
-+}
-+
-+.workspace-row-menu__item {
-+  display: flex;
-+  align-items: center;
-+  gap: 8px;
-+  height: 30px;
-+  padding: 0 10px;
-+  border: 0;
-+  border-radius: 6px;
-+  background: transparent;
-+  color: var(--color-text-primary);
-+  font-size: 12px;
-+  line-height: 18px;
-+  cursor: pointer;
-+  text-align: left;
-+}
-+
-+.workspace-row-menu__item:hover:not(:disabled) {
-+  background: var(--color-action-secondary);
-+}
-+
-+.workspace-row-menu__item--danger {
-+  color: var(--color-status-error, #d64545);
-+}
-+
-+.workspace-row-menu__item--danger:hover:not(:disabled) {
-+  background: var(--color-status-error-subtle, rgba(214, 69, 69, 0.08));
-+}
-+
-+.workspace-row-menu__item:disabled {
-+  cursor: not-allowed;
-+  opacity: 0.48;
-+}
-+
-+
  /* ===========================
     ChatPanel - Message file download item
     =========================== */
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
-index 95f0334f7544c57b924fb692bf6dcfa05915553c..c5c982e42c31787a62f0eacdded4a305c63e9489 100644
+index 0032b72af4d26d32719ebaf79604c461f86f02b6..71d41cab5e0abb6940cbb81312b655c50f70f10f 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
 @@ -1,4 +1,3 @@
@@ -1764,7 +1570,7 @@ index 95f0334f7544c57b924fb692bf6dcfa05915553c..c5c982e42c31787a62f0eacdded4a305
  import { buildInstalledSkillNames, filterEnabledMySkills } from '../../utils/mySkills';
  import { contextCompressionElapsedText, resolveCompactStartedAt } from '../../utils/contextCompression';
  import { useElapsedSeconds } from '../../hooks/useCompressionElapsed';
-@@ -1458,6 +1459,8 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -1461,6 +1462,8 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
    // 进入真实会话后开关只读：仅新建对话页可修改，真实会话可查看不可改
    const swarmflowSessionFrozen = activeSessionId !== NEW_CONVERSATION_ID && hasHistory;
    const swarmflowToggleDisabled = isProcessing || swarmflowSessionFrozen || !swarmflowAllowed;
@@ -1773,7 +1579,7 @@ index 95f0334f7544c57b924fb692bf6dcfa05915553c..c5c982e42c31787a62f0eacdded4a305
    // 会话级调度模式：实验开关「调度模式」打开才展示；团队按首条消息建好后不可再改，
    // 与 swarmflow 开关同一把锁（仅新建对话页可拨）。
    const teamScheduledDispatchEnabled = useTeamScheduledDispatchEnabled();
-@@ -1997,6 +2000,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -2000,6 +2003,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
        : []),
      t('chat.inputAttachment.countLimitTooltip', { limit: MAX_ATTACHMENT_COUNT }),
    ].join('\n');
@@ -1781,7 +1587,7 @@ index 95f0334f7544c57b924fb692bf6dcfa05915553c..c5c982e42c31787a62f0eacdded4a305
    // "+" 触发按钮本身不跟图片/目标的可用性挂钩：菜单以后可能挂其他跟图片/目标无关的功能，
    // 触发按钮只要不在录音就该能点开；具体某一项能不能选，交给菜单里每一项各自的禁用态处理。
    const attachTriggerDisabled = isListening || isTranscribing || composerDisabled;
-@@ -3647,7 +3651,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -3650,7 +3654,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
            const beforeRange = range.cloneRange();
            beforeRange.selectNodeContents(el);
            beforeRange.setEnd(range.endContainer, range.endOffset);
@@ -1790,7 +1596,7 @@ index 95f0334f7544c57b924fb692bf6dcfa05915553c..c5c982e42c31787a62f0eacdded4a305
            const triggerLength = trigger.query.length + 1; // '/' + query
            setRangeStartByTextOffset(range, el, Math.max(0, beforeTextLength - triggerLength));
            range.deleteContents();
-@@ -3916,6 +3920,11 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -3919,6 +3923,11 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
      // 联动 selectedSkills：扫描 contenteditable 现有 chip，移除已不在的技能（backspace 删除等情况）
      const el = inputRef.current;
      if (el) {
@@ -1802,7 +1608,7 @@ index 95f0334f7544c57b924fb692bf6dcfa05915553c..c5c982e42c31787a62f0eacdded4a305
        const existingSkills = new Set<string>();
        el.querySelectorAll('[data-skill]').forEach((chip) => {
          const name = chip.getAttribute('data-skill');
-@@ -4755,7 +4764,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -4758,7 +4767,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                        >
                          <X size={12} strokeWidth={2} />
                        </button>
@@ -1811,7 +1617,7 @@ index 95f0334f7544c57b924fb692bf6dcfa05915553c..c5c982e42c31787a62f0eacdded4a305
                          attachmentMenuAnchor &&
                          createPortal(
                            <div
-@@ -4940,7 +4949,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -4943,7 +4952,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                    </button>
                    {attachTooltipNode}
                    {uploadLimitsTooltipNode}
@@ -1820,7 +1626,7 @@ index 95f0334f7544c57b924fb692bf6dcfa05915553c..c5c982e42c31787a62f0eacdded4a305
                      attachMenuAnchor &&
                      createPortal(
                        <div
-@@ -5767,7 +5776,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -5770,7 +5779,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                      )}
                    </button>
  
@@ -1829,7 +1635,7 @@ index 95f0334f7544c57b924fb692bf6dcfa05915553c..c5c982e42c31787a62f0eacdded4a305
                      modeMenuAnchor &&
                      createPortal(
                        <div
-@@ -5837,7 +5846,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -5840,7 +5849,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                        </div>,
                        document.body,
                      )}
@@ -1838,7 +1644,7 @@ index 95f0334f7544c57b924fb692bf6dcfa05915553c..c5c982e42c31787a62f0eacdded4a305
                      hoveredOptionDesc &&
                      hoveredOptionRect &&
                      createPortal(
-@@ -6111,6 +6120,10 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -6114,6 +6123,10 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                </div>
  
                <div className="chat-input-actions" data-testid="chat-panel-input-actions">
@@ -1849,7 +1655,7 @@ index 95f0334f7544c57b924fb692bf6dcfa05915553c..c5c982e42c31787a62f0eacdded4a305
                  {startingFirstConversation && (
                    <span className="text-xs text-text-muted" role="status" data-testid="chat-panel-first-message-status">
                      {t('chatUi.turnStarting')}
-@@ -6141,6 +6154,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -6144,6 +6157,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
            )} */}
  
                  {(isAgentMode || isTeamMode) && <ContextUsageIndicator />}
@@ -2059,10 +1865,10 @@ index 062b97aa6543ca41f836295e5284da3fc93eb045..a3ab75c81b1769d43f6c9f88486f087f
  }
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WorkspaceSelector.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WorkspaceSelector.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..77625af9a6d33a38cf64ac301860d849c4995382
+index 0000000000000000000000000000000000000000..6314df9196f21018710801091c9e7c4fb343286f
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WorkspaceSelector.tsx
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,81 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +/**
 + * 数据源工作空间展示（多工作空间方案 P2-2/P2-5）。
@@ -2077,7 +1883,6 @@ index 0000000000000000000000000000000000000000..77625af9a6d33a38cf64ac301860d849
 +import { useSessionStore } from '../../stores/sessionStore';
 +import {
 +  useDatasourceWorkspaceStore,
-+  workspaceBucket,
 +  type DatasourceWorkspaceSummary,
 +} from '../../stores/datasourceWorkspaceStore';
 +
@@ -2117,10 +1922,9 @@ index 0000000000000000000000000000000000000000..77625af9a6d33a38cf64ac301860d849
 +  // 该早返回，hook 位置在返回之后会导致两次渲染 hook 数量不一致（React 崩溃）。
 +  const sessionWorkspaceId = useActiveSessionWorkspaceId();
 +  const sessionWorkspaceName = (() => {
-+    const bucket = workspaceBucket(sessionWorkspaceId);
-+    if (!sessionWorkspaceId && bucket === 'default') return null; // 无归属信息 → 维持旧展示
-+    return workspaces.find((ws) => ws.workspace_id === bucket)?.name
-+      ?? (bucket === 'default' ? null : bucket);
++    if (!sessionWorkspaceId) return null; // 无归属信息 → 维持旧展示
++    return workspaces.find((ws) => ws.workspace_id === sessionWorkspaceId)?.name
++      ?? (sessionWorkspaceId === 'default' ? null : sessionWorkspaceId);
 +  })();
 +
 +  if (workspaces.length <= 1 && !error) {
@@ -2146,317 +1950,40 @@ index 0000000000000000000000000000000000000000..77625af9a6d33a38cf64ac301860d849
 +    </div>
 +  );
 +}
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/CreateWorkspaceDialog.tsx b/jiuwenswarm/channels/web/frontend/src/components/CreateWorkspaceDialog.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..85fddaedb4b5e67a5d0b35a4b65d33ec6a6fd271
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/components/CreateWorkspaceDialog.tsx
-@@ -0,0 +1,147 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+import { useEffect, useRef, useState } from 'react';
-+import { useTranslation } from 'react-i18next';
-+import { X } from 'lucide-react';
-+import { useDatasourceWorkspaceStore } from '../stores/datasourceWorkspaceStore';
-+import './WorkspaceSwitcher.css';
-+
-+interface Props {
-+  open: boolean;
-+  onClose: () => void;
-+}
-+
-+export function CreateWorkspaceDialog({ open, onClose }: Props) {
-+  const { t } = useTranslation();
-+  const createWorkspace = useDatasourceWorkspaceStore((state) => state.createWorkspace);
-+  const [name, setName] = useState('');
-+  const [description, setDescription] = useState('');
-+  const [saving, setSaving] = useState(false);
-+  const [error, setError] = useState<string | null>(null);
-+  const inputRef = useRef<HTMLInputElement>(null);
-+  const dialogRef = useRef<HTMLDivElement>(null);
-+  const restoreFocusRef = useRef<HTMLElement | null>(null);
-+
-+  useEffect(() => {
-+    if (!open) return;
-+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-+    setName('');
-+    setDescription('');
-+    setError(null);
-+    window.setTimeout(() => inputRef.current?.focus(), 0);
-+    return () => restoreFocusRef.current?.focus();
-+  }, [open]);
-+  useEffect(() => {
-+    if (!open) return;
-+    const onKeyDown = (event: KeyboardEvent) => {
-+      if (event.key === 'Escape' && !saving) {
-+        onClose();
-+        return;
+diff --git a/jiuwenswarm/channels/web/frontend/src/components/CronPanel/index.tsx b/jiuwenswarm/channels/web/frontend/src/components/CronPanel/index.tsx
+index eb51b7a5d680e6f33c2aaf53c0e005b46089e632..5d0e7ecb89eb0b890dad9fb00745c1263396cd0c 100644
+--- a/jiuwenswarm/channels/web/frontend/src/components/CronPanel/index.tsx
++++ b/jiuwenswarm/channels/web/frontend/src/components/CronPanel/index.tsx
+@@ -5,6 +5,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, TrendingUp, Newspaper, Briefcas
+ import { webRequest, webClient } from '../../services/webClient';
+ import { getArchiveErrorCode } from '../../features/workspace/archivedTaskClient';
+ import { useCronStore, useWorkspaceStore } from '../../stores';
++import { useDatasourceWorkspaceStore } from '../../stores/datasourceWorkspaceStore';
+ import { projectRegistryClient } from '../../features/workspace/projectRegistryClient';
+ import type { ProjectInfo } from '../../features/workspace/projectTypes';
+ import type { Session } from '../../types';
+@@ -860,7 +861,8 @@ export default function CronPanel({ sessionId, onCreateViaChat, onSelectSession
+     // 选中真实项目时以项目自身模式为准；未选项目时用当前定时任务有效模式（work/code）。
+     const submittingWorkMode = value.workMode ?? activeWorkMode;
+     try {
+-      await webRequest<{ job: CronJobDTO }>('cron.job.create', {
++      const { currentWorkspaceId } = useDatasourceWorkspaceStore.getState();
++      const { job } = await webRequest<{ job: CronJobDTO }>('cron.job.create', {
+         name: value.name.trim(),
+         description: value.description.trim(),
+         cron_expr: value.cronExpr.trim(),
+@@ -893,6 +895,11 @@ export default function CronPanel({ sessionId, onCreateViaChat, onSelectSession
+         mode: value.mode,
+         session_id: sessionId,
+       });
++      if (currentWorkspaceId) {
++        // 未记录工作空间的任务在默认工作空间执行，记录失败不影响任务本身
++        await webRequest('dataswarm.cron.bind_workspace', { job_id: job.id, workspace_id: currentWorkspaceId })
++          .catch((error: unknown) => console.warn('[CronPanel] workspace not recorded', error));
 +      }
-+      if (event.key !== 'Tab' || !dialogRef.current) return;
-+      const focusable = Array.from(
-+        dialogRef.current.querySelectorAll<HTMLElement>(
-+          'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-+        ),
-+      );
-+      if (focusable.length === 0) return;
-+      const first = focusable[0];
-+      const last = focusable[focusable.length - 1];
-+      if (event.shiftKey && document.activeElement === first) {
-+        event.preventDefault();
-+        last.focus();
-+      } else if (!event.shiftKey && document.activeElement === last) {
-+        event.preventDefault();
-+        first.focus();
-+      }
-+    };
-+    document.addEventListener('keydown', onKeyDown);
-+    return () => document.removeEventListener('keydown', onKeyDown);
-+  }, [open, onClose, saving]);
-+  if (!open) return null;
-+  const submit = async () => {
-+    const trimmedName = name.trim();
-+    if (!trimmedName) {
-+      setError(t('datasourceWorkspace.createRequired'));
-+      return;
-+    }
-+    if (Array.from(trimmedName).length > 120) {
-+      setError(t('datasourceWorkspace.createMaxLength'));
-+      return;
-+    }
-+    setSaving(true);
-+    setError(null);
-+    try {
-+      await createWorkspace({ name: trimmedName, description: description.trim() });
-+      onClose();
-+    } catch (reason) {
-+      setError(reason instanceof Error ? reason.message : String(reason));
-+    } finally {
-+      setSaving(false);
-+    }
-+  };
-+  return (
-+    <div className="workspace-dialog-backdrop" onClick={() => !saving && onClose()}>
-+      <div
-+        ref={dialogRef}
-+        className="workspace-dialog"
-+        role="dialog"
-+        aria-modal="true"
-+        aria-labelledby="create-workspace-title"
-+        onClick={(event) => event.stopPropagation()}
-+      >
-+        <div className="workspace-dialog__header">
-+          <div>
-+            <h2 id="create-workspace-title">{t('datasourceWorkspace.createTitle')}</h2>
-+            <p>{t('datasourceWorkspace.createDescription')}</p>
-+          </div>
-+          <button
-+            type="button"
-+            className="workspace-dialog__close"
-+            disabled={saving}
-+            onClick={onClose}
-+            aria-label={t('common.close')}
-+          >
-+            <X size={16} />
-+          </button>
-+        </div>
-+        <label className="workspace-dialog__field">
-+          <span>{t('datasourceWorkspace.nameLabel')}</span>
-+          <input
-+            ref={inputRef}
-+            className="workspace-dialog__input"
-+            value={name}
-+            maxLength={120}
-+            onChange={(event) => setName(event.target.value)}
-+            placeholder={t('datasourceWorkspace.namePlaceholder')}
-+            onKeyDown={(event) => {
-+              if (event.key === 'Enter' && !saving) void submit();
-+            }}
-+          />
-+        </label>
-+        <label className="workspace-dialog__field">
-+          <span>{t('datasourceWorkspace.descriptionLabel')}</span>
-+          <textarea
-+            className="workspace-dialog__input workspace-dialog__textarea"
-+            value={description}
-+            onChange={(event) => setDescription(event.target.value)}
-+            placeholder={t('datasourceWorkspace.descriptionPlaceholder')}
-+            rows={3}
-+          />
-+        </label>
-+        {error && (
-+          <p className="workspace-dialog__error" role="alert">
-+            {error}
-+          </p>
-+        )}
-+        <div className="workspace-dialog__actions">
-+          <button type="button" className="workspace-dialog__cancel" disabled={saving} onClick={onClose}>
-+            {t('common.cancel')}
-+          </button>
-+          <button type="button" className="workspace-dialog__submit" disabled={saving} onClick={() => void submit()}>
-+            {t('datasourceWorkspace.confirmAction')}
-+          </button>
-+        </div>
-+      </div>
-+    </div>
-+  );
-+}
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/EditWorkspaceDialog.tsx b/jiuwenswarm/channels/web/frontend/src/components/EditWorkspaceDialog.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..533ff220d3329cf1f8779b557efe376918532633
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/components/EditWorkspaceDialog.tsx
-@@ -0,0 +1,152 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+import { useEffect, useRef, useState } from 'react';
-+import { useTranslation } from 'react-i18next';
-+import { X } from 'lucide-react';
-+import { toast } from '../features/_shared/ui/Feedback';
-+import { useDatasourceWorkspaceStore } from '../stores/datasourceWorkspaceStore';
-+import type { DatasourceWorkspaceSummary } from '../stores/datasourceWorkspaceStore';
-+import './WorkspaceSwitcher.css';
-+
-+interface Props {
-+  workspace: DatasourceWorkspaceSummary;
-+  open: boolean;
-+  onClose: () => void;
-+}
-+
-+/** 修改工作空间（name/description）；双 ref 与 workspace_id 不在修改范围内。 */
-+export function EditWorkspaceDialog({ workspace, open, onClose }: Props) {
-+  const { t } = useTranslation();
-+  const updateWorkspace = useDatasourceWorkspaceStore((state) => state.updateWorkspace);
-+  const [name, setName] = useState('');
-+  const [description, setDescription] = useState('');
-+  const [saving, setSaving] = useState(false);
-+  const [error, setError] = useState<string | null>(null);
-+  const inputRef = useRef<HTMLInputElement>(null);
-+  const dialogRef = useRef<HTMLDivElement>(null);
-+  const restoreFocusRef = useRef<HTMLElement | null>(null);
-+
-+  useEffect(() => {
-+    if (!open) return;
-+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-+    setName(workspace.name);
-+    setDescription(workspace.description ?? '');
-+    setError(null);
-+    window.setTimeout(() => inputRef.current?.focus(), 0);
-+    return () => restoreFocusRef.current?.focus();
-+  }, [open, workspace]);
-+  useEffect(() => {
-+    if (!open) return;
-+    const onKeyDown = (event: KeyboardEvent) => {
-+      if (event.key === 'Escape' && !saving) {
-+        onClose();
-+        return;
-+      }
-+      if (event.key !== 'Tab' || !dialogRef.current) return;
-+      const focusable = Array.from(
-+        dialogRef.current.querySelectorAll<HTMLElement>(
-+          'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-+        ),
-+      );
-+      if (focusable.length === 0) return;
-+      const first = focusable[0];
-+      const last = focusable[focusable.length - 1];
-+      if (event.shiftKey && document.activeElement === first) {
-+        event.preventDefault();
-+        last.focus();
-+      } else if (!event.shiftKey && document.activeElement === last) {
-+        event.preventDefault();
-+        first.focus();
-+      }
-+    };
-+    document.addEventListener('keydown', onKeyDown);
-+    return () => document.removeEventListener('keydown', onKeyDown);
-+  }, [open, onClose, saving]);
-+
-+  if (!open) return null;
-+
-+  const submit = async () => {
-+    if (!name.trim()) {
-+      setError(t('datasourceWorkspace.createRequired'));
-+      return;
-+    }
-+    setSaving(true);
-+    setError(null);
-+    try {
-+      await updateWorkspace(workspace.workspace_id, {
-+        name: name.trim(),
-+        description: description.trim(),
-+      });
-+      toast.success(t('datasourceWorkspace.editSuccess'));
-+      onClose();
-+    } catch (reason) {
-+      setError(reason instanceof Error ? reason.message : String(reason));
-+    } finally {
-+      setSaving(false);
-+    }
-+  };
-+
-+  return (
-+    <div className="workspace-dialog-backdrop" onClick={() => !saving && onClose()}>
-+      <div
-+        ref={dialogRef}
-+        className="workspace-dialog"
-+        role="dialog"
-+        aria-modal="true"
-+        aria-labelledby="edit-workspace-title"
-+        onClick={(event) => event.stopPropagation()}
-+      >
-+        <div className="workspace-dialog__header">
-+          <div>
-+            <h2 id="edit-workspace-title">{t('datasourceWorkspace.editTitle')}</h2>
-+            <p>{t('datasourceWorkspace.editDescription')}</p>
-+          </div>
-+          <button
-+            type="button"
-+            className="workspace-dialog__close"
-+            disabled={saving}
-+            onClick={onClose}
-+            aria-label={t('common.close')}
-+          >
-+            <X size={16} />
-+          </button>
-+        </div>
-+        <label className="workspace-dialog__field">
-+          <span>{t('datasourceWorkspace.nameLabel')}</span>
-+          <input
-+            ref={inputRef}
-+            className="workspace-dialog__input"
-+            value={name}
-+            onChange={(event) => setName(event.target.value)}
-+            placeholder={t('datasourceWorkspace.namePlaceholder')}
-+            onKeyDown={(event) => {
-+              if (event.key === 'Enter' && !saving) void submit();
-+            }}
-+          />
-+        </label>
-+        <label className="workspace-dialog__field">
-+          <span>{t('datasourceWorkspace.descriptionLabel')}</span>
-+          <textarea
-+            className="workspace-dialog__input workspace-dialog__textarea"
-+            value={description}
-+            onChange={(event) => setDescription(event.target.value)}
-+            placeholder={t('datasourceWorkspace.descriptionPlaceholder')}
-+            rows={3}
-+          />
-+        </label>
-+        {error && (
-+          <p className="workspace-dialog__error" role="alert">
-+            {error}
-+          </p>
-+        )}
-+        <div className="workspace-dialog__actions">
-+          <button type="button" className="workspace-dialog__cancel" disabled={saving} onClick={onClose}>
-+            {t('common.cancel')}
-+          </button>
-+          <button type="button" className="workspace-dialog__submit" disabled={saving} onClick={() => void submit()}>
-+            {t('datasourceWorkspace.confirmAction')}
-+          </button>
-+        </div>
-+      </div>
-+    </div>
-+  );
-+}
+       clearCronError();
+       setSuccess(t('cron.success.created'));
+       setDrawer(null);
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/GoalBar/EditGoalModal.tsx b/jiuwenswarm/channels/web/frontend/src/components/GoalBar/EditGoalModal.tsx
 index e86e0dfa98205b04a0e259faf579474b3fb03b38..d983121ba2328cf3338098f9912ad0352ddf9fea 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/GoalBar/EditGoalModal.tsx
@@ -2563,7 +2090,7 @@ index 4ef423b2549cc8c007f2305265350a82d363f575..694053d86040a7961aebc80d389a7cf0
    box-shadow: none;
  }
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/SessionSidebar.css b/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/SessionSidebar.css
-index e97dcbde8da9b8406ea2e70b7d2fc81dfcee5406..57d345220b0c9c51bb366b205f891662a889acbc 100644
+index e97dcbde8da9b8406ea2e70b7d2fc81dfcee5406..b23cf650b89ebc99c11f3365cdd00d599617e1a6 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/SessionSidebar.css
 +++ b/jiuwenswarm/channels/web/frontend/src/components/SessionSidebar/SessionSidebar.css
 @@ -82,7 +82,9 @@
@@ -2601,17 +2128,6 @@ index e97dcbde8da9b8406ea2e70b7d2fc81dfcee5406..57d345220b0c9c51bb366b205f891662
  }
  
  /* 仅"个人上下文"等需要多行换行显示的标签使用（如「我的\n上下文」/「My\nContext」） */
-@@ -227,6 +234,10 @@
-   min-height: 8px;
- }
- 
-+.sidebar--icon-rail .workspace-rail-trigger {
-+  margin-bottom: 8px;
-+}
-+
- .icon-rail-nav-item--mode-switch {
-   margin-top: 8px;
-   margin-bottom: 16px;
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx b/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx
 index 3d187dc2b265bae1bb5dc9305d0fded98863ba90..e8438f942012233c422d511c242d7cbfce36cb56 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx
@@ -2665,691 +2181,6 @@ index 81da27efdde3d523abe62fd56f59c16c25665a06..d00c99ec99b8331615f2b7608eaa10e0
        if (!confirmed) return;
  
        setActionTarget(`uninstall:${pluginName}`);
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/WorkspaceRowMenu.tsx b/jiuwenswarm/channels/web/frontend/src/components/WorkspaceRowMenu.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..f7ecf87d34bd2e9a9e747298db125dbf93e0ff67
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/components/WorkspaceRowMenu.tsx
-@@ -0,0 +1,152 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+/**
-+ * 工作空间列表行内「…」操作菜单（WorkspaceSelector / WorkspaceContextBar 共用）。
-+ *
-+ * 每行最右侧悬浮一个 … 钮，点击弹出「修改 / 删除」子菜单：
-+ * - 修改：回调 onEdit（编辑对话框由父组件持有，避免随菜单关闭被卸载）
-+ * - 删除：单次 confirmDialog 确认（此前两段式强确认按用户要求简化为一次）
-+ * 仅 UI 创建的非 default 空间渲染（yaml/default 只读）。
-+ * 子菜单经 portal 挂 body，避免被外层菜单 overflow 裁剪。
-+ */
-+import { useEffect, useRef, useState } from 'react';
-+import { createPortal } from 'react-dom';
-+import { useTranslation } from 'react-i18next';
-+import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
-+import { confirmDialog, toast } from '../features/_shared/ui/Feedback';
-+import { useDatasourceWorkspaceStore } from '../stores/datasourceWorkspaceStore';
-+import type { DatasourceWorkspaceSummary } from '../stores/datasourceWorkspaceStore';
-+
-+interface Props {
-+  workspace: DatasourceWorkspaceSummary;
-+  /** 点「修改」时上报（父组件关菜单并打开编辑对话框） */
-+  onEdit: (workspace: DatasourceWorkspaceSummary) => void;
-+  /** 任一选项被点击（外层菜单自行关闭） */
-+  onAction?: () => void;
-+}
-+
-+export function WorkspaceRowMenu({ workspace, onEdit, onAction }: Props) {
-+  const { t } = useTranslation();
-+  const deleteWorkspace = useDatasourceWorkspaceStore((state) => state.deleteWorkspace);
-+  const [open, setOpen] = useState(false);
-+  const [deleting, setDeleting] = useState(false);
-+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
-+  const rowMenuRef = useRef<HTMLDivElement>(null);
-+  const portalRef = useRef<HTMLDivElement>(null);
-+
-+  useEffect(() => {
-+    if (!open) return;
-+    const onDocMouseDown = (event: MouseEvent) => {
-+      const target = event.target as Node;
-+      if (rowMenuRef.current?.contains(target) || portalRef.current?.contains(target)) return;
-+      setOpen(false);
-+    };
-+    document.addEventListener('mousedown', onDocMouseDown);
-+    return () => document.removeEventListener('mousedown', onDocMouseDown);
-+  }, [open]);
-+
-+  const deleteErrorMessage = (errorCode?: string, error?: string): string => {
-+    switch (errorCode) {
-+      case 'WORKSPACE_NOT_FOUND':
-+        return t('datasourceWorkspace.deleteFailedNotFound');
-+      case 'YAML_WORKSPACE_READ_ONLY':
-+        return t('datasourceWorkspace.deleteFailedYaml');
-+      case 'DEFAULT_WORKSPACE_PROTECTED':
-+        return t('datasourceWorkspace.deleteFailedDefault');
-+      case 'LAST_WORKSPACE':
-+        return t('datasourceWorkspace.deleteFailedLast');
-+      default:
-+        return t('datasourceWorkspace.deleteFailed', { error: error ?? '' });
-+    }
-+  };
-+
-+  const handleDelete = async () => {
-+    setOpen(false);
-+    onAction?.();
-+    const confirmed = await confirmDialog({
-+      title: t('datasourceWorkspace.deleteConfirmTitle', { name: workspace.name }),
-+      message: t('datasourceWorkspace.deleteConfirmMessage', { name: workspace.name }),
-+      danger: true,
-+      appearance: 'workspace-delete',
-+    });
-+    if (!confirmed) return;
-+    setDeleting(true);
-+    try {
-+      const result = await deleteWorkspace(workspace.workspace_id);
-+      if (result.ok) {
-+        toast.success(t('datasourceWorkspace.deleteSuccess'));
-+      } else {
-+        toast.error(deleteErrorMessage(result.error_code, result.error));
-+      }
-+    } finally {
-+      setDeleting(false);
-+    }
-+  };
-+
-+  return (
-+    <div
-+      ref={rowMenuRef}
-+      className="workspace-row-menu"
-+      onClick={(event) => event.stopPropagation()}
-+      onMouseDown={(event) => event.stopPropagation()}
-+    >
-+      <button
-+        type="button"
-+        className="workspace-row-menu__trigger"
-+        onClick={(event) => {
-+          event.stopPropagation();
-+          if (!open && event.currentTarget) setAnchor(event.currentTarget.getBoundingClientRect());
-+          setOpen((value) => !value);
-+        }}
-+        disabled={deleting}
-+        aria-haspopup="menu"
-+        aria-expanded={open}
-+        title={t('datasourceWorkspace.rowMenuTitle')}
-+      >
-+        <MoreHorizontal size={14} aria-hidden="true" />
-+      </button>
-+      {open && anchor && createPortal(
-+        <div
-+          ref={portalRef}
-+          className="workspace-row-menu__popup"
-+          data-workspace-row-menu="open"
-+          role="menu"
-+          style={{
-+            position: 'fixed',
-+            // 底部空间不足时向上翻转，避免菜单溢出视口底部（4px*2 padding + 30px*2 菜单项 ≈ 68px）
-+            top:
-+              window.innerHeight - anchor.bottom >= 80
-+                ? anchor.bottom + 4
-+                : Math.max(anchor.top - 72, 8),
-+            left: Math.max(anchor.left - 96, 8),
-+            zIndex: 1150,
-+          }}
-+        >
-+          <button
-+            type="button"
-+            role="menuitem"
-+            className="workspace-row-menu__item"
-+            onClick={() => {
-+              setOpen(false);
-+              onAction?.();
-+              onEdit(workspace);
-+            }}
-+          >
-+            <Pencil size={13} aria-hidden="true" />
-+            <span>{t('datasourceWorkspace.editAction')}</span>
-+          </button>
-+          <button
-+            type="button"
-+            role="menuitem"
-+            className="workspace-row-menu__item workspace-row-menu__item--danger"
-+            disabled={deleting}
-+            onClick={() => void handleDelete()}
-+          >
-+            <Trash2 size={13} aria-hidden="true" />
-+            <span>{t('datasourceWorkspace.deleteAction')}</span>
-+          </button>
-+        </div>,
-+        document.body,
-+      )}
-+    </div>
-+  );
-+}
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/WorkspaceSwitcher.css b/jiuwenswarm/channels/web/frontend/src/components/WorkspaceSwitcher.css
-new file mode 100644
-index 0000000000000000000000000000000000000000..e5339b1cb2629676638575b7ad476c91b1bcde8d
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/components/WorkspaceSwitcher.css
-@@ -0,0 +1,295 @@
-+.workspace-rail-trigger {
-+  width: 64px;
-+  height: 48px;
-+  flex: 0 0 64px;
-+  display: flex;
-+  flex-direction: column;
-+  align-items: center;
-+  justify-content: center;
-+  gap: 2px;
-+  padding: 0;
-+  border: 0;
-+  border-radius: 8px;
-+  background: transparent;
-+  color: var(--color-text-primary);
-+  cursor: pointer;
-+  font-size: 10px;
-+  line-height: 14px;
-+}
-+
-+.workspace-rail-trigger svg {
-+  width: 24px;
-+  height: 24px;
-+  display: block;
-+}
-+.workspace-rail-trigger:hover,
-+.workspace-rail-trigger:focus-visible {
-+  background: var(--color-surface-hover);
-+  outline: none;
-+}
-+
-+.workspace-switcher-popover {
-+  position: fixed;
-+  z-index: 1150;
-+  width: 280px;
-+  box-sizing: border-box;
-+  padding: 8px;
-+  border-radius: 12px;
-+  border: 1px solid var(--color-border-default);
-+  background: var(--color-surface-card);
-+  color: var(--color-text-primary);
-+  box-shadow: var(--effect-shadow-lg);
-+}
-+
-+.workspace-switcher-create,
-+.workspace-switcher-item {
-+  width: 100%;
-+  box-sizing: border-box;
-+  border: 0;
-+  background: transparent;
-+  cursor: pointer;
-+  text-align: left;
-+}
-+
-+.workspace-switcher-create {
-+  height: 38px;
-+  display: flex;
-+  align-items: center;
-+  gap: 8px;
-+  padding: 0 8px;
-+  color: var(--color-action-primary);
-+  font-size: 14px;
-+  line-height: 22px;
-+}
-+
-+.workspace-switcher-create svg {
-+  flex: 0 0 auto;
-+}
-+.workspace-switcher-divider {
-+  height: 1px;
-+  margin: 8px 0;
-+  background: var(--color-border-default);
-+}
-+.workspace-switcher-list {
-+  max-height: 180px;
-+  overflow-y: auto;
-+  padding-right: 1px;
-+}
-+
-+.workspace-switcher-item {
-+  min-height: 52px;
-+  display: flex;
-+  align-items: center;
-+  gap: 4px;
-+  padding: 5px 8px;
-+  border-radius: 6px;
-+}
-+
-+.workspace-switcher-item__main {
-+  flex: 1 1 auto;
-+  min-width: 0;
-+  min-height: 42px;
-+  display: flex;
-+  align-items: center;
-+  gap: 8px;
-+  border: 0;
-+  background: transparent;
-+  text-align: left;
-+  cursor: pointer;
-+}
-+
-+.workspace-switcher-item:hover,
-+.workspace-switcher-item--active {
-+  background: var(--color-surface-hover);
-+}
-+.workspace-switcher-item--active {
-+  box-shadow: inset 0 0 0 1px var(--color-border-default);
-+}
-+.workspace-switcher-item__main:disabled {
-+  cursor: not-allowed;
-+}
-+.workspace-switcher-item__copy {
-+  min-width: 0;
-+  flex: 1 1 auto;
-+  display: flex;
-+  flex-direction: column;
-+  gap: 0;
-+}
-+.workspace-switcher-item__name,
-+.workspace-switcher-item__summary {
-+  overflow: hidden;
-+  text-overflow: ellipsis;
-+  white-space: nowrap;
-+}
-+.workspace-switcher-item__name {
-+  color: var(--color-text-primary);
-+  font-size: 14px;
-+  line-height: 22px;
-+  font-weight: 400;
-+}
-+.workspace-switcher-item--active .workspace-switcher-item__name {
-+  font-weight: 600;
-+}
-+.workspace-switcher-item__summary {
-+  color: var(--color-text-secondary);
-+  font-size: 12px;
-+  line-height: 18px;
-+}
-+.workspace-switcher-item__current {
-+  display: inline-flex;
-+  align-items: center;
-+  gap: 4px;
-+  flex: 0 0 auto;
-+  color: var(--color-text-secondary);
-+  font-size: 12px;
-+  line-height: 18px;
-+  white-space: nowrap;
-+}
-+.workspace-switcher-state {
-+  padding: 12px 8px;
-+  color: var(--color-text-secondary);
-+  font-size: 12px;
-+  line-height: 18px;
-+}
-+.workspace-switcher-state--error {
-+  display: flex;
-+  align-items: center;
-+  gap: 8px;
-+}
-+.workspace-switcher-state--error span {
-+  min-width: 0;
-+  flex: 1;
-+}
-+.workspace-switcher-state--error button {
-+  display: inline-flex;
-+  padding: 2px;
-+  border: 0;
-+  background: transparent;
-+  color: inherit;
-+  cursor: pointer;
-+}
-+
-+.workspace-dialog-backdrop {
-+  position: fixed;
-+  inset: 0;
-+  z-index: 1200;
-+  display: flex;
-+  align-items: center;
-+  justify-content: center;
-+  padding: 16px;
-+  background: var(--color-backdrop);
-+}
-+.workspace-dialog {
-+  width: min(608px, calc(100vw - 32px));
-+  max-height: calc(100vh - 32px);
-+  overflow: auto;
-+  box-sizing: border-box;
-+  padding: 24px;
-+  border-radius: 8px;
-+  background: var(--color-surface-card);
-+  box-shadow: var(--effect-shadow-xl);
-+}
-+.workspace-dialog__header {
-+  display: flex;
-+  align-items: flex-start;
-+  justify-content: space-between;
-+  gap: 16px;
-+}
-+.workspace-dialog__header h2 {
-+  margin: 0;
-+  color: var(--color-text-primary);
-+  font-size: 18px;
-+  line-height: 26px;
-+  font-weight: 600;
-+}
-+.workspace-dialog__header p {
-+  margin: 4px 0 0;
-+  color: var(--color-text-secondary);
-+  font-size: 12px;
-+  line-height: 18px;
-+}
-+.workspace-dialog__close {
-+  display: inline-flex;
-+  flex: 0 0 auto;
-+  padding: 2px;
-+  border: 0;
-+  background: transparent;
-+  color: var(--color-text-secondary);
-+  cursor: pointer;
-+}
-+.workspace-dialog__field {
-+  display: block;
-+  margin-top: 24px;
-+  color: var(--color-text-primary);
-+  font-size: 14px;
-+  line-height: 22px;
-+}
-+.workspace-dialog__input {
-+  width: 100%;
-+  height: 40px;
-+  box-sizing: border-box;
-+  margin-top: 6px;
-+  padding: 8px 12px;
-+  border: 1px solid var(--color-border-default);
-+  border-radius: 6px;
-+  background: var(--color-surface-card);
-+  color: var(--color-text-primary);
-+  font-size: 14px;
-+  line-height: 22px;
-+  outline: none;
-+}
-+.workspace-dialog__input:focus {
-+  border-color: var(--color-border-default);
-+}
-+.workspace-dialog__textarea {
-+  height: auto;
-+  min-height: 72px;
-+  resize: vertical;
-+  font-family: inherit;
-+}
-+.workspace-dialog__error {
-+  margin: 12px 0 0;
-+  color: var(--color-feedback-danger);
-+  font-size: 12px;
-+  line-height: 18px;
-+}
-+.workspace-dialog__actions {
-+  display: flex;
-+  justify-content: flex-end;
-+  gap: 8px;
-+  margin-top: 24px;
-+}
-+.workspace-dialog__cancel,
-+.workspace-dialog__submit {
-+  width: 96px;
-+  height: 32px;
-+  border-radius: 16px;
-+  cursor: pointer;
-+  font-size: 14px;
-+  line-height: 22px;
-+}
-+.workspace-dialog__cancel {
-+  border: 1px solid var(--color-border-default);
-+  background: var(--color-surface-card);
-+  color: var(--color-text-primary);
-+}
-+.workspace-dialog__submit {
-+  border: 1px solid var(--color-text-primary);
-+  background: var(--color-text-primary);
-+  color: var(--color-text-inverse);
-+}
-+.workspace-dialog button:disabled {
-+  cursor: not-allowed;
-+  opacity: 0.6;
-+}
-+
-+.workspace-switcher-popover button:disabled {
-+  cursor: not-allowed;
-+}
-+
-+@media (max-height: 560px) {
-+  .workspace-dialog-backdrop {
-+    align-items: flex-start;
-+    overflow-y: auto;
-+  }
-+}
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/WorkspaceSwitcher.tsx b/jiuwenswarm/channels/web/frontend/src/components/WorkspaceSwitcher.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..579fcc1231ec79c1090f8366a11ab8d42b905421
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/components/WorkspaceSwitcher.tsx
-@@ -0,0 +1,220 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+import { useEffect, useRef, useState } from 'react';
-+import { createPortal } from 'react-dom';
-+import { Plus, RefreshCw } from 'lucide-react';
-+import { useTranslation } from 'react-i18next';
-+import WorkspaceIcon from '../assets/sidebar/workspace.svg?react';
-+import { CreateWorkspaceDialog } from './CreateWorkspaceDialog';
-+import { EditWorkspaceDialog } from './EditWorkspaceDialog';
-+import { WorkspaceRowMenu } from './WorkspaceRowMenu';
-+import { useDatasourceWorkspaceStore, type DatasourceWorkspaceSummary } from '../stores/datasourceWorkspaceStore';
-+import { ConfirmHost, ToastHost } from '../features/_shared/ui/Feedback';
-+import { WebUISchemaRenderer, type WebUISchemaRendererProps } from '../features/webui/renderer/SchemaRenderer';
-+import './WorkspaceSwitcher.css';
-+
-+function summaryLabel(workspace: DatasourceWorkspaceSummary, unbound: string) {
-+  const business = workspace.sources?.length
-+    ? workspace.sources.map((source) => source.name || source.source_id).join(', ')
-+    : unbound;
-+  const metadata = workspace.metadata?.database || workspace.metadata?.type || '?';
-+  return `${business} / ${metadata}`;
-+}
-+
-+export function WorkspaceSwitcher() {
-+  const { t } = useTranslation();
-+  const { workspaces, currentWorkspaceId, isLoading, initialized, error, loadWorkspaces, setCurrentWorkspace } =
-+    useDatasourceWorkspaceStore();
-+  const [open, setOpen] = useState(false);
-+  const [createOpen, setCreateOpen] = useState(false);
-+  const [editing, setEditing] = useState<DatasourceWorkspaceSummary | null>(null);
-+  const [position, setPosition] = useState({ left: 80, bottom: 68 });
-+  const anchorRef = useRef<HTMLButtonElement>(null);
-+  const panelRef = useRef<HTMLDivElement>(null);
-+
-+  useEffect(() => {
-+    void loadWorkspaces();
-+  }, [loadWorkspaces]);
-+
-+  // 每次打开强制重拉：绑定可能来自数据源页 / 对话内 skill，store 快照未必最新
-+  useEffect(() => {
-+    if (open) void loadWorkspaces();
-+  }, [open, loadWorkspaces]);
-+
-+  useEffect(() => {
-+    if (!open) return;
-+    const closeOnPointer = (event: MouseEvent) => {
-+      const target = event.target as Node;
-+      if (target instanceof Element && target.closest('[data-workspace-row-menu]')) return;
-+      if (!anchorRef.current?.contains(target) && !panelRef.current?.contains(target)) setOpen(false);
-+    };
-+    const closeOnKey = (event: KeyboardEvent) => {
-+      if (event.key === 'Escape') setOpen(false);
-+    };
-+    document.addEventListener('mousedown', closeOnPointer);
-+    document.addEventListener('keydown', closeOnKey);
-+    return () => {
-+      document.removeEventListener('mousedown', closeOnPointer);
-+      document.removeEventListener('keydown', closeOnKey);
-+    };
-+  }, [open]);
-+
-+  useEffect(() => {
-+    if (!open) return;
-+    const updatePosition = () => {
-+      const rect = anchorRef.current?.getBoundingClientRect();
-+      if (!rect) return;
-+      const width = 280;
-+      const left = Math.min(Math.max(8, rect.right + 8), window.innerWidth - width - 8);
-+      // Keep the panel close to the bottom trigger instead of anchoring it to
-+      // the trigger's upper edge, which creates an unnecessary vertical gap.
-+      const bottom = Math.max(8, window.innerHeight - rect.bottom + 8);
-+      setPosition({ left, bottom });
-+    };
-+    updatePosition();
-+    window.addEventListener('resize', updatePosition);
-+    return () => window.removeEventListener('resize', updatePosition);
-+  }, [open]);
-+
-+  const current = workspaces.find((item) => item.workspace_id === currentWorkspaceId);
-+  const pick = (id: string) => {
-+    setCurrentWorkspace(id);
-+    setOpen(false);
-+  };
-+
-+  return (
-+    <>
-+      <button
-+        ref={anchorRef}
-+        type="button"
-+        className="workspace-rail-trigger"
-+        aria-label={t('datasourceWorkspace.sidebarLabel')}
-+        aria-expanded={open}
-+        aria-haspopup="menu"
-+        data-testid="workspace-switcher-trigger"
-+        title={
-+          current
-+            ? t('datasourceWorkspace.currentTooltip', { name: current.name })
-+            : t('datasourceWorkspace.sidebarLabel')
-+        }
-+        onClick={() => setOpen((value) => !value)}
-+      >
-+        <WorkspaceIcon aria-hidden="true" />
-+        <span>{t('datasourceWorkspace.sidebarLabel')}</span>
-+      </button>
-+      {open &&
-+        createPortal(
-+          <div
-+            ref={panelRef}
-+            className="workspace-switcher-popover"
-+            role="menu"
-+            data-testid="workspace-switcher-popover"
-+            style={{ left: position.left, bottom: position.bottom }}
-+          >
-+            <button
-+              type="button"
-+              className="workspace-switcher-create"
-+              onClick={() => {
-+                setOpen(false);
-+                setCreateOpen(true);
-+              }}
-+              data-testid="workspace-switcher-create"
-+            >
-+              <Plus size={16} aria-hidden="true" />
-+              <span>{t('datasourceWorkspace.createAction')}</span>
-+            </button>
-+            <div className="workspace-switcher-divider" />
-+            <div className="workspace-switcher-list" aria-live="polite">
-+              {isLoading && <div className="workspace-switcher-state">{t('datasourceWorkspace.loading')}</div>}
-+              {!isLoading && error && (
-+                <div className="workspace-switcher-state workspace-switcher-state--error">
-+                  <span>
-+                    {t('datasourceWorkspace.loadFailed')} {error}
-+                  </span>
-+                  <button
-+                    type="button"
-+                    onClick={() => void loadWorkspaces()}
-+                    aria-label={t('datasourceWorkspace.retry')}
-+                    title={t('datasourceWorkspace.retry')}
-+                  >
-+                    <RefreshCw size={14} />
-+                  </button>
-+                </div>
-+              )}
-+              {!isLoading && !error && initialized && workspaces.length === 0 && (
-+                <div className="workspace-switcher-state">{t('datasourceWorkspace.empty')}</div>
-+              )}
-+              {!isLoading &&
-+                !error &&
-+                workspaces.map((workspace) => {
-+                  const active = workspace.workspace_id === currentWorkspaceId;
-+                  const summary = summaryLabel(workspace, t('datasourceWorkspace.unbound'));
-+                  return (
-+                    <div
-+                      key={workspace.workspace_id}
-+                      className={`workspace-switcher-item${active ? ' workspace-switcher-item--active' : ''}`}
-+                    >
-+                      <button
-+                        type="button"
-+                        role="menuitemradio"
-+                        aria-checked={active}
-+                        disabled={active}
-+                        className="workspace-switcher-item__main"
-+                        onClick={() => pick(workspace.workspace_id)}
-+                        data-testid="workspace-switcher-item"
-+                      >
-+                        <span className="workspace-switcher-item__copy" title={`${workspace.name} - ${summary}`}>
-+                          <span className="workspace-switcher-item__name">{workspace.name}</span>
-+                          <span className="workspace-switcher-item__summary">{summary}</span>
-+                        </span>
-+                        {active && (
-+                          <span className="workspace-switcher-item__current">
-+                            {t('datasourceWorkspace.current')}
-+                          </span>
-+                        )}
-+                      </button>
-+                      {workspace.origin !== 'yaml' && workspace.workspace_id !== 'default' && (
-+                        <WorkspaceRowMenu
-+                          workspace={workspace}
-+                          onEdit={setEditing}
-+                          onAction={() => setOpen(false)}
-+                        />
-+                      )}
-+                    </div>
-+                  );
-+                })}
-+            </div>
-+          </div>,
-+          document.body,
-+        )}
-+      {createPortal(<>
-+        <CreateWorkspaceDialog open={createOpen} onClose={() => setCreateOpen(false)} />
-+        {editing && <EditWorkspaceDialog workspace={editing} open onClose={() => setEditing(null)} />}
-+        <ConfirmHost />
-+        <ToastHost />
-+      </>, document.body)}
-+    </>
-+  );
-+}
-+
-+/** 只为 DataSwarm 的业务页传递宿主确认过的空间，保留受管 iframe 的来源与沙箱。 */
-+export function WorkspacePage({ tree, ...props }: WebUISchemaRendererProps) {
-+  const { t } = useTranslation();
-+  const initialized = useDatasourceWorkspaceStore((state) => state.initialized);
-+  const currentWorkspaceId = useDatasourceWorkspaceStore((state) => state.currentWorkspaceId);
-+  const error = useDatasourceWorkspaceStore((state) => state.error);
-+  const loadWorkspaces = useDatasourceWorkspaceStore((state) => state.loadWorkspaces);
-+  useEffect(() => {
-+    if (!initialized) void loadWorkspaces();
-+  }, [initialized, loadWorkspaces]);
-+  if (!initialized || !currentWorkspaceId) {
-+    return <div role="status" className="m-auto text-sm">
-+      {error || t(initialized ? 'datasourceWorkspace.selectRequired' : 'datasourceWorkspace.loading')}
-+      {error && <button className="ml-2" onClick={() => void loadWorkspaces()}>{t('datasourceWorkspace.retry')}</button>}
-+    </div>;
-+  }
-+  if (typeof tree.props.src !== 'string') return <WebUISchemaRenderer tree={tree} {...props} />;
-+  const url = new URL(tree.props.src);
-+  url.searchParams.set('workspace_id', currentWorkspaceId);
-+  const scoped = { ...tree, props: { ...tree.props, src: url.href } };
-+  return <WebUISchemaRenderer tree={scoped} {...props} />;
-+}
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/subagent/Subagent.css b/jiuwenswarm/channels/web/frontend/src/components/subagent/Subagent.css
 index 7af8d2ca904c75dd8f7bc8248eaa83d5098d68e7..d28d3eb0af3fdd15ec99eb6cb240450f361e5d4a 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/subagent/Subagent.css
@@ -4804,34 +3635,25 @@ index 96cf8cd75e8cab72de1d6dd1acaa5a2dd716a5b3..bf906a6a43658206b45fd7aae799b950
  
  export const SETTINGS_MODULE_NAVIGATION_EVENT = 'jiuwen:settings-module';
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/webui/react/WebUIInstanceView.tsx b/jiuwenswarm/channels/web/frontend/src/features/webui/react/WebUIInstanceView.tsx
-index 0641d7cacf4a679023c74cda8fb76e3771d50001..0d1b3481a3dcb2f615909b71129f7aeaa1583701 100644
+index 0641d7cacf4a679023c74cda8fb76e3771d50001..1982abd93ba5479dbe453ce5a70ec77a39259425 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/webui/react/WebUIInstanceView.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/features/webui/react/WebUIInstanceView.tsx
-@@ -5,6 +5,7 @@
- 
- import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
- import type { WebUINormalizedNode } from '../contracts/normalized.ts';
-+import { WorkspacePage, WorkspaceSwitcher } from '../../../components/WorkspaceSwitcher';
- import { WebUISchemaRenderer } from '../renderer/SchemaRenderer.tsx';
+@@ -9,6 +9,7 @@ import { WebUISchemaRenderer } from '../renderer/SchemaRenderer.tsx';
  import { createComponentStateStore } from '../renderer/componentState.ts';
  import type { WebUIRendererRegistry, WebUIStyleOverrides } from '../renderer/types.ts';
-@@ -145,8 +146,15 @@ export function WebUIInstanceContent({
-   // A display acknowledgement does not rebuild an unchanged component tree.
-   const renderedTree = useMemo(() => {
-     if (!frame || !instance) return null;
-+    const { packageId, slotId, instanceKey: key } = frame.target;
-+    const dataPages = packageId === 'dataswarm.iframe.pages';
-+    if (dataPages && slotId === 'application.sidebar.footer' && key === 'ds.iframe.footer') {
-+      return <WorkspaceSwitcher />;
-+    }
-+    const Renderer = dataPages && slotId === 'application.menu.main' && key.startsWith('ds.page.')
-+      && frame.tree.component === 'Iframe' ? WorkspacePage : WebUISchemaRenderer;
-     return (
--      <WebUISchemaRenderer
-+      <Renderer
-         tree={frame.tree}
-         registry={registry}
-         context={{
+ import type { WebUIInstanceSnapshot, WebUINodeBinding, WebUIRuntime } from '../runtime/types.ts';
++import { useWorkspaceSelection } from './useWorkspaceSelection.ts';
+ import { WebUIInstanceErrorBoundary } from './WebUIInstanceErrorBoundary.tsx';
+ import { browserClientCapabilities } from '../client/browserClient.ts';
+ import { requestPanelOpen } from '../client/panelNavigation.ts';
+@@ -46,6 +47,7 @@ export function WebUIInstanceView({
+   const bindNode = useCallback((frameId: number, key: string) => (page
+     ? runtime.bindPageNode(instanceKey, frameId, key, onScreen)
+     : runtime.bindNode(instanceKey, frameId, key, mountLeaseId)), [runtime, instanceKey, page, onScreen, mountLeaseId]);
++  useWorkspaceSelection(instance, bindNode);
+   const clientFrameActive = useSyncExternalStore(
+     browserClientCapabilities.subscribe,
+     () => !frame?.activationGeneration || browserClientCapabilities.acceptsFrame({
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/webui/react/appearanceBrand.tsx b/jiuwenswarm/channels/web/frontend/src/features/webui/react/appearanceBrand.tsx
 index d3f302554cd9813ee2ada36f94415ebad109c2a9..5ed59a3ac435242f82d3f6dd9340f275e6570c9d 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/webui/react/appearanceBrand.tsx
@@ -4848,6 +3670,64 @@ index d3f302554cd9813ee2ada36f94415ebad109c2a9..5ed59a3ac435242f82d3f6dd9340f275
  export const DEFAULT_BRAND_LOGO = '/logo.svg';
  
  /** Provided by the startup gate, which owns the appearance preparation. */
+diff --git a/jiuwenswarm/channels/web/frontend/src/features/webui/react/useWorkspaceSelection.ts b/jiuwenswarm/channels/web/frontend/src/features/webui/react/useWorkspaceSelection.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..86c8daa99b2d73d5e765f733bfc0c69957f43765
+--- /dev/null
++++ b/jiuwenswarm/channels/web/frontend/src/features/webui/react/useWorkspaceSelection.ts
+@@ -0,0 +1,52 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++/**
++ * 数据页插件的工作空间选择与会话保持一致。
++ *
++ * 插件按连接保存当前空间；浏览器记住上次的选择。新连接先把记住的空间告诉插件，
++ * 之后会话列表和新会话跟随插件的当前空间。
++ */
++import { useEffect } from 'react';
++import { useDatasourceWorkspaceStore } from '../../../stores/datasourceWorkspaceStore';
++import type { WebUINormalizedNode } from '../contracts/normalized.ts';
++import type { WebUIInstanceSnapshot, WebUINodeBinding } from '../runtime/types.ts';
++
++const PACKAGE_ID = 'dataswarm.iframe.pages';
++const SLOT_ID = 'application.sidebar.footer';
++const MENU_ACTION = 'ds.workspace.menu';
++const SELECT_ACTION = 'ds.workspace.select';
++
++function flatten(node: WebUINormalizedNode): WebUINormalizedNode[] {
++  return [node, ...[...node.children, ...Object.values(node.contentGroups ?? {}).flat()].flatMap(flatten)];
++}
++
++export function useWorkspaceSelection(
++  instance: WebUIInstanceSnapshot | undefined,
++  bindNode: (frameId: number, nodeKey: string) => WebUINodeBinding,
++): void {
++  const target = instance?.frame?.target;
++  const tree = target?.packageId === PACKAGE_ID && target.slotId === SLOT_ID ? instance?.frame?.tree : undefined;
++  const frameId = instance?.localFrameId ?? 0;
++  const connected = !!instance?.connected;
++
++  // 子组件的 effect 先确认帧已显示，这里再发出的选择才会被接受。
++  useEffect(() => {
++    if (!tree || !connected) return;
++    const nodes = flatten(tree);
++    const menu = nodes.find((node) => node.events['ui.change']?.id === MENU_ACTION);
++    const rows = nodes.filter((node) => node.events['ui.click']?.id === SELECT_ACTION);
++    // 没有可选项表示列表暂时读不到，保留浏览器记住的空间。
++    if (!menu || rows.length === 0) return;
++    const { workspace_id: selected, chosen } = menu.events['ui.change'].args;
++    const { currentWorkspaceId: remembered, setCurrentWorkspace, loadWorkspaces } = useDatasourceWorkspaceStore.getState();
++    const row = chosen || remembered === selected
++      ? undefined
++      : rows.find((node) => node.events['ui.click'].args.workspace_id === remembered);
++    if (row) {
++      const binding = bindNode(frameId, row.key);
++      void binding.emit('ui.click', {}).finally(binding.release);
++      return;
++    }
++    setCurrentWorkspace(String(selected));
++    void loadWorkspaces();
++  }, [bindNode, connected, frameId, tree]);
++}
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/workspace/projectRegistryClient.ts b/jiuwenswarm/channels/web/frontend/src/features/workspace/projectRegistryClient.ts
 index 6a49679f31104d9130c2149960685e2674453d73..647d6851b564a79c3099480ef45eb5e0436ea024 100644
 --- a/jiuwenswarm/channels/web/frontend/src/features/workspace/projectRegistryClient.ts
@@ -4879,18 +3759,33 @@ index 6a49679f31104d9130c2149960685e2674453d73..647d6851b564a79c3099480ef45eb5e0
    pinSession: (sessionId: string, pinned: boolean) => webRequest<{ pinned: boolean; pin_order: number }>('session.pin', { session_id: sessionId, pinned }),
    renameSession: (sessionId: string, title: string) => webRequest<{ session_id: string; title: string }>('session.rename', { session_id: sessionId, title }),
 diff --git a/jiuwenswarm/channels/web/frontend/src/hooks/useWebSocket.ts b/jiuwenswarm/channels/web/frontend/src/hooks/useWebSocket.ts
-index 00f9680c2bebcbd2e0d2098cdcbecfc5b9f13e62..4df726af12828f21943399719379bbf11f020bc9 100644
+index f2b008a2a3592060105729a99d48d4c24367b555..0ba06bc58078de9a719446c0a589bedb863e62ec 100644
 --- a/jiuwenswarm/channels/web/frontend/src/hooks/useWebSocket.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/hooks/useWebSocket.ts
-@@ -937,6 +937,7 @@ function getSessionWorkContext(sessionId: string): Record<string, unknown> {
+@@ -88,6 +88,7 @@ import { usePtcStore } from '../features/ptc/ptcStore';
+ import { PLAN_ENTRY_SOURCE_PLAN_TOGGLE } from '../features/planMode/planEntrySource';
+ import { flushPendingGoalObjectiveBubble } from '../features/goalPendingObjectiveBubble';
+ import { normalizeTaskEvent } from '../stores/teamTaskNormalize';
++import { useDatasourceWorkspaceStore } from '../stores/datasourceWorkspaceStore';
+ import {
+   captureTeamConnectionPresentation,
+   isRunningTeamTaskStatus,
+@@ -943,9 +944,14 @@ function getSessionWorkContext(sessionId: string): Record<string, unknown> {
    // 拼进 mode 字段），后端 resolve_request_mode 不依赖 params.work_mode。
    // work_mode 仅在创建会话时（App.tsx handleSendMessage）作为项目分桶键传给
    // 后端 session 元数据，写入 session/project 绑定，详见 createConversationSession。
-+  // workspace_id 不在此注入：会话归属在 session.create 时锁定，chat.send 不携带。
++  // 会话归属在 session.create 时锁定。没有记录归属的会话在继续对话时带上当前工作空间，后端只在归属为空时写入。
++  const workspaceId = session && !session.workspace_id
++    ? useDatasourceWorkspaceStore.getState().currentWorkspaceId
++    : '';
    return {
      ...(projectId ? { project_id: projectId } : {}),
      ...(projectDir ? { project_dir: projectDir } : {}),
-@@ -2676,6 +2677,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
++    ...(workspaceId ? { workspace_id: workspaceId } : {}),
+   };
+ }
+ 
+@@ -2682,6 +2688,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
            ...(outgoingFiles ? { files: outgoingFiles } : {}),
            mode: outgoingMode,
            ...useSessionStore.getState().getOutgoingModelParams(sessionId),
@@ -4898,7 +3793,7 @@ index 00f9680c2bebcbd2e0d2098cdcbecfc5b9f13e62..4df726af12828f21943399719379bbf1
            ...workContext,
            skills: selectedSkillsForRequest,
            ...agentSelectionPayload,
-@@ -2837,6 +2839,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
+@@ -2844,6 +2851,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
            content,
            mode: outgoingMode,
            ...currentSessionState.getOutgoingModelParams(sessionId),
@@ -4907,7 +3802,7 @@ index 00f9680c2bebcbd2e0d2098cdcbecfc5b9f13e62..4df726af12828f21943399719379bbf1
            ...buildExtensionSendPayload(sessionId),
            ...agentSelectionPayload,
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
-index 7787dbb6d710a8a804f1b394b28172fea35a475d..e9f63e52f348f4cd5c5c365d7cd8f33733385b15 100644
+index 6a880af2319ffbb74568fc8f135a1c6eb8d1bc2a..2fa77ea10e237cefeda3df7ec9069a10b9373816 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 @@ -14,6 +14,18 @@
@@ -4929,7 +3824,7 @@ index 7787dbb6d710a8a804f1b394b28172fea35a475d..e9f63e52f348f4cd5c5c365d7cd8f337
    "pluginReplacement": {
      "title": "Plugin already exists",
      "message": "Local plugin {{id}} (version {{localVersion}}) already exists. Replace it with marketplace version {{hubVersion}}? Local changes will be overwritten.",
-@@ -1397,6 +1409,17 @@
+@@ -1430,6 +1442,17 @@
        }
      },
      "models": {
@@ -4947,7 +3842,7 @@ index 7787dbb6d710a8a804f1b394b28172fea35a475d..e9f63e52f348f4cd5c5c365d7cd8f337
        "affinityCapability": "This service supports Ascend KV-Cache affinity",
        "affinityCapabilityDescription": "Only for custom services implementing the agent_hint protocol. This is a manual declaration; connection tests do not verify affinity support.",
        "affinityAutoDisabled": "Model configuration saved. KV-Cache affinity was automatically disabled because a control model no longer supports it. Restart if required.",
-@@ -1968,7 +1991,7 @@
+@@ -2006,7 +2029,7 @@
          "title": "Model provider"
        },
        "video_gen_protocol": {
@@ -4956,7 +3851,7 @@ index 7787dbb6d710a8a804f1b394b28172fea35a475d..e9f63e52f348f4cd5c5c365d7cd8f337
        },
        "video_gen_api_base": {
          "title": "API URL",
-@@ -1990,7 +2013,7 @@
+@@ -2028,7 +2051,7 @@
          "title": "Model provider"
        },
        "visual_gen_protocol": {
@@ -4965,7 +3860,7 @@ index 7787dbb6d710a8a804f1b394b28172fea35a475d..e9f63e52f348f4cd5c5c365d7cd8f337
        },
        "visual_gen_api_base": {
          "title": "API URL",
-@@ -3011,7 +3034,7 @@
+@@ -3050,7 +3073,7 @@
        "description": "Xiaojiu has prepared limited-time free models for you.",
        "claim": "Claim now"
      },
@@ -4974,7 +3869,7 @@ index 7787dbb6d710a8a804f1b394b28172fea35a475d..e9f63e52f348f4cd5c5c365d7cd8f337
      "groupCreateWelcomeBrand": "JiuwenSwarm",
      "groupCreateWelcomeSuffix": "makes every work problem easier!",
      "groupCreateBannerAlt": "JiuwenSwarm Expert Team creation",
-@@ -3364,6 +3387,7 @@
+@@ -3403,6 +3426,7 @@
      "clearAttachments": "Clear attachments",
      "selectTeamMembers": "Select team members",
      "noTeamMembersAvailable": "No team members available",
@@ -4982,7 +3877,7 @@ index 7787dbb6d710a8a804f1b394b28172fea35a475d..e9f63e52f348f4cd5c5c365d7cd8f337
      "moaReferenceRunning": "Running reference models…",
      "moaVerifying": "Evaluating task progress…",
      "sessionNotReady": "The session is not ready yet. Try again in a moment.",
-@@ -6654,7 +6678,7 @@
+@@ -6691,7 +6715,7 @@
      }
    },
    "multiSession": {
@@ -4991,7 +3886,7 @@ index 7787dbb6d710a8a804f1b394b28172fea35a475d..e9f63e52f348f4cd5c5c365d7cd8f337
      "conversations": "Tasks",
      "acp": {
        "label": "ACP",
-@@ -6886,7 +6910,9 @@
+@@ -6923,7 +6947,9 @@
      "nextStep": "Next",
      "confirm": "Confirm",
      "customOption": "Custom",
@@ -5002,53 +3897,22 @@ index 7787dbb6d710a8a804f1b394b28172fea35a475d..e9f63e52f348f4cd5c5c365d7cd8f337
      "skippedSummary": "Skipped",
      "skippedAnswer": "Skipped. No option selected.",
      "cancelledAnswer": "Cancelled. No answer provided."
-@@ -6900,6 +6926,45 @@
+@@ -6937,6 +6963,14 @@
    "qaSummary": {
      "title": "Clarifications"
    },
 +  "datasourceWorkspace": {
 +    "invalidResponse": "The workspace list response is invalid.",
 +    "loadTimeout": "Timed out loading the workspace list — check the backend service and retry.",
-+    "selectRequired": "Select a data source workspace first.",
 +    "selectTitle": "Select datasource workspace",
 +    "loadFailed": "Failed to load workspaces: ",
-+    "empty": "No workspaces configured (maintain the workspaces section in datasource.yaml)",
-+    "sidebarLabel": "Switch workspace",
-+    "current": "Current",
-+    "currentTooltip": "Current workspace: {{name}}",
-+    "loading": "Loading workspaces…",
-+    "retry": "Retry",
-+    "createMaxLength": "Workspace names cannot exceed 120 characters.",
 +    "sessionOwnerTitle": "Session workspace: {{name}}",
-+    "createAction": "New workspace",
-+    "confirmAction": "Confirm",
-+    "createTitle": "Create workspace",
-+    "createDescription": "Manage your data, analysis tasks, and workflows in one space",
-+    "nameLabel": "Workspace name",
-+    "namePlaceholder": "Enter your workspace name",
-+    "createRequired": "Enter a workspace name.",
-+    "unbound": "Unbound",
-+    "descriptionLabel": "Description (optional)",
-+    "descriptionPlaceholder": "What this workspace is for, owner, etc.",
-+    "deleteConfirmTitle": "Delete {{name}}?",
-+    "deleteConfirmMessage": "All data and settings in this workspace will be deleted. This action cannot be undone. Proceed with caution.",
-+    "deleteSuccess": "Workspace deleted",
-+    "deleteFailedNotFound": "Workspace not found or already deleted.",
-+    "deleteFailedYaml": "YAML-declared workspaces cannot be deleted here; maintain them in datasource.yaml.",
-+    "deleteFailedDefault": "The default workspace cannot be deleted.",
-+    "deleteFailedLast": "At least one workspace must remain.",
-+    "deleteFailed": "Failed to delete workspace: {{error}}",
-+    "rowMenuTitle": "Workspace actions",
-+    "editAction": "Edit",
-+    "deleteAction": "Delete",
-+    "editTitle": "Edit workspace",
-+    "editDescription": "Update the workspace name and description. Data source bindings and connections cannot be changed here.",
-+    "editSuccess": "Workspace updated"
++    "unbound": "Unbound"
 +  },
    "connectorMarket": {
      "title": "Extensions",
      "subtitle": "Create and manage plugins and connectors",
-@@ -7630,7 +7695,7 @@
+@@ -7672,7 +7706,7 @@
        "paperInfoBar": "Paper optimization produces a LaTeX folder and attempts to generate a PDF. Make sure MiKTeX or TeX Live is installed and latexmk or pdflatex is available; otherwise, PDF generation may fail.",
        "webProxyLabel": "Literature proxy (optional)",
        "webProxyPlaceholder": "For example: http://127.0.0.1:7890",
@@ -5058,7 +3922,7 @@ index 7787dbb6d710a8a804f1b394b28172fea35a475d..e9f63e52f348f4cd5c5c365d7cd8f337
        "webProxyNotConfigured": "Not configured (proxy recommended)",
        "programLabel": "Program Path",
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
-index d32a1f9cc271e93ce2db1df14b33c56b8a7ac88e..f1ade41a2c044a86250d69ef39c961e3a71d37ed 100644
+index a05219623bb855e43b1731126caf07e15a5fe771..4332ddc65c31b181d0e701f20f2215071e739267 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 @@ -14,6 +14,18 @@
@@ -5080,7 +3944,7 @@ index d32a1f9cc271e93ce2db1df14b33c56b8a7ac88e..f1ade41a2c044a86250d69ef39c961e3
    "pluginReplacement": {
      "title": "插件已存在",
      "message": "本地已存在插件 {{id}}（版本 {{localVersion}}）。是否使用广场版本 {{hubVersion}} 替换？本地修改将被覆盖。",
-@@ -1397,6 +1409,17 @@
+@@ -1430,6 +1442,17 @@
        }
      },
      "models": {
@@ -5098,7 +3962,7 @@ index d32a1f9cc271e93ce2db1df14b33c56b8a7ac88e..f1ade41a2c044a86250d69ef39c961e3
        "affinityCapability": "此服务支持 Ascend KV-Cache 算力亲和",
        "affinityCapabilityDescription": "仅适用于已适配 agent_hint 协议的自定义服务。此项是人工声明，普通连通性测试不验证亲和能力。",
        "affinityAutoDisabled": "模型配置已保存；控制模型不再支持算力亲和，已自动关闭。若提示需要重启，请重启后使用。",
-@@ -1968,7 +1991,7 @@
+@@ -2006,7 +2029,7 @@
          "title": "模型提供商"
        },
        "video_gen_protocol": {
@@ -5107,7 +3971,7 @@ index d32a1f9cc271e93ce2db1df14b33c56b8a7ac88e..f1ade41a2c044a86250d69ef39c961e3
        },
        "video_gen_api_base": {
          "title": "API 地址",
-@@ -1990,7 +2013,7 @@
+@@ -2028,7 +2051,7 @@
          "title": "模型提供商"
        },
        "visual_gen_protocol": {
@@ -5116,7 +3980,7 @@ index d32a1f9cc271e93ce2db1df14b33c56b8a7ac88e..f1ade41a2c044a86250d69ef39c961e3
        },
        "visual_gen_api_base": {
          "title": "API 地址",
-@@ -3011,7 +3034,7 @@
+@@ -3050,7 +3073,7 @@
        "description": "小九特地为大家提供了限时免费的模型，请各位大佬笑纳",
        "claim": "去领取"
      },
@@ -5125,7 +3989,7 @@ index d32a1f9cc271e93ce2db1df14b33c56b8a7ac88e..f1ade41a2c044a86250d69ef39c961e3
      "groupCreateWelcomeBrand": "JiuwenSwarm",
      "groupCreateWelcomeSuffix": "轻松解决工作每个问题！",
      "groupCreateBannerAlt": "JiuwenSwarm 专家团创建",
-@@ -3364,6 +3387,7 @@
+@@ -3403,6 +3426,7 @@
      "clearAttachments": "清空附件",
      "selectTeamMembers": "选择团队成员",
      "noTeamMembersAvailable": "暂无可选择的团队成员",
@@ -5133,7 +3997,7 @@ index d32a1f9cc271e93ce2db1df14b33c56b8a7ac88e..f1ade41a2c044a86250d69ef39c961e3
      "moaReferenceRunning": "正在运行参考模型…",
      "moaVerifying": "正在评估任务执行进展…",
      "sessionNotReady": "会话未就绪，请稍后重试",
-@@ -4274,9 +4298,6 @@
+@@ -4313,9 +4337,6 @@
        "cancelled": "已取消",
        "failed": "下载失败",
        "justNow": "刚刚",
@@ -5143,7 +4007,7 @@ index d32a1f9cc271e93ce2db1df14b33c56b8a7ac88e..f1ade41a2c044a86250d69ef39c961e3
        "close": "关闭下载记录",
        "openFile": "打开",
        "showInFolder": "在文件夹中显示",
-@@ -6651,7 +6672,7 @@
+@@ -6688,7 +6709,7 @@
      }
    },
    "multiSession": {
@@ -5152,7 +4016,7 @@ index d32a1f9cc271e93ce2db1df14b33c56b8a7ac88e..f1ade41a2c044a86250d69ef39c961e3
      "conversations": "任务",
      "acp": {
        "label": "ACP",
-@@ -6883,7 +6904,9 @@
+@@ -6920,7 +6941,9 @@
      "nextStep": "下一步",
      "confirm": "确定",
      "customOption": "自定义",
@@ -5163,53 +4027,22 @@ index d32a1f9cc271e93ce2db1df14b33c56b8a7ac88e..f1ade41a2c044a86250d69ef39c961e3
      "skippedSummary": "已跳过",
      "skippedAnswer": "用户已跳过此题，未选择任何选项。",
      "cancelledAnswer": "用户已取消本次问答，未作答。"
-@@ -6897,6 +6920,45 @@
+@@ -6934,6 +6957,14 @@
    "qaSummary": {
      "title": "问题澄清"
    },
 +  "datasourceWorkspace": {
 +    "invalidResponse": "工作空间列表响应无效。",
 +    "loadTimeout": "工作空间列表请求超时，请检查后端服务后重试。",
-+    "selectRequired": "请先选择数据源工作空间。",
 +    "selectTitle": "选择数据源工作空间",
 +    "loadFailed": "工作空间列表加载失败：",
-+    "empty": "未配置工作空间（在 datasource.yaml 的 workspaces 段维护）",
-+    "sidebarLabel": "切换空间",
-+    "current": "当前",
-+    "currentTooltip": "当前工作空间：{{name}}",
-+    "loading": "正在加载工作空间…",
-+    "retry": "重试",
-+    "createMaxLength": "工作空间名称不能超过 120 个字符。",
 +    "sessionOwnerTitle": "会话归属工作空间：{{name}}",
-+    "createAction": "新建工作空间",
-+    "confirmAction": "确定",
-+    "createTitle": "创建工作空间",
-+    "createDescription": "在新的空间中集中管理你的数据、分析任务和工作流",
-+    "nameLabel": "空间名",
-+    "namePlaceholder": "请输入您的工作空间名称",
-+    "createRequired": "请填写工作空间名称",
-+    "unbound": "未绑定",
-+    "descriptionLabel": "备注（可选）",
-+    "descriptionPlaceholder": "这个工作空间是干嘛的、负责人等备注信息",
-+    "deleteConfirmTitle": "确认删除 {{name}}？",
-+    "deleteConfirmMessage": "你的所有数据和设置信息将被同步删除，此操作不可恢复。请谨慎操作。",
-+    "deleteSuccess": "工作空间已删除",
-+    "deleteFailedNotFound": "工作空间不存在或已被删除。",
-+    "deleteFailedYaml": "YAML 声明的工作空间不支持删除，请在 datasource.yaml 中维护。",
-+    "deleteFailedDefault": "默认工作空间不允许删除。",
-+    "deleteFailedLast": "至少需要保留一个工作空间。",
-+    "deleteFailed": "删除工作空间失败：{{error}}",
-+    "rowMenuTitle": "工作空间操作",
-+    "editAction": "修改",
-+    "deleteAction": "删除",
-+    "editTitle": "修改工作空间",
-+    "editDescription": "可修改工作空间名称与备注；数据源绑定与连接信息不在修改范围内。",
-+    "editSuccess": "工作空间已更新"
++    "unbound": "未绑定"
 +  },
    "connectorMarket": {
      "title": "扩展",
      "subtitle": "创建并管理插件、连接器",
-@@ -7627,7 +7689,7 @@
+@@ -7669,7 +7700,7 @@
        "paperInfoBar": "论文优化将以 LaTeX 文件夹作为产物，并尝试生成 PDF。请确保运行环境已安装 MiKTeX 或 TeX Live，且 latexmk 或 pdflatex 可用，否则 PDF 可能无法生成。",
        "webProxyLabel": "文献检索代理（可选）",
        "webProxyPlaceholder": "例如：http://127.0.0.1:7890",
@@ -5218,7 +4051,7 @@ index d32a1f9cc271e93ce2db1df14b33c56b8a7ac88e..f1ade41a2c044a86250d69ef39c961e3
        "webProxyConfigured": "已配置",
        "webProxyNotConfigured": "未配置（建议配置代理）",
        "programLabel": "程序路径",
-@@ -8086,7 +8148,6 @@
+@@ -8128,7 +8159,6 @@
      "parallelHint": "独立组件按依赖波次并行",
      "baseTitle": "基础能力",
      "baseHint": "这是启动 REA 的最小必需链路；每一步都依赖前一步，避免在未验证 MCP 时提前安装增强组件。",
@@ -5226,7 +4059,7 @@ index d32a1f9cc271e93ce2db1df14b33c56b8a7ac88e..f1ade41a2c044a86250d69ef39c961e3
      "enhancedHint": "按当前操作系统生成计划。Java 完成后，Ghidra 与 JADX 并行；ADB、Apktool 和 PCAP 也会并行安装。",
      "enhancedBlocked": "基础能力就绪后再生成增强能力计划。",
      "enhancedNone": "当前平台没有可用的增强能力。",
-@@ -8116,7 +8177,6 @@
+@@ -8158,7 +8188,6 @@
      "errorTitle": "安装遇到问题",
      "recheck": "重新扫描",
      "elapsed": "已用时 {{count}} 秒",
@@ -5648,14 +4481,14 @@ index 8de1851f280b7ce674f5dba90fc211d0373a3bff..46275c142c2dcbefdffafe7070a564c6
      moa_model_enabled: settings.moaModelEnabled !== false,
 diff --git a/jiuwenswarm/channels/web/frontend/src/multi-session/state/useWorkspaceSessions.ts b/jiuwenswarm/channels/web/frontend/src/multi-session/state/useWorkspaceSessions.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..7bf61b6059f57807969fd63706d3669e06fea239
+index 0000000000000000000000000000000000000000..17babd08d40ff205df74021bb4ce39e496c0a8a3
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/multi-session/state/useWorkspaceSessions.ts
 @@ -0,0 +1,42 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +/** 切换数据工作空间时，会话列表和前台会话随之切换。 */
 +import { useEffect, useRef } from 'react';
-+import { useDatasourceWorkspaceStore, workspaceBucket } from '../../stores/datasourceWorkspaceStore';
++import { sessionInWorkspace, useDatasourceWorkspaceStore } from '../../stores/datasourceWorkspaceStore';
 +import { useSessionStore } from '../../stores/sessionStore';
 +import { useWorkspaceStore } from '../../stores/workspaceStore';
 +import { NEW_CONVERSATION_ID } from './newConversationLifecycle';
@@ -5691,15 +4524,15 @@ index 0000000000000000000000000000000000000000..7bf61b6059f57807969fd63706d3669e
 +      openedRef.current = { sessionId, workspaceId };
 +    }
 +    if (!ready || !active || !workspaceId || sessionId === NEW_CONVERSATION_ID) return;
-+    if (workspaceBucket(ownerId || openedRef.current.workspaceId) !== workspaceBucket(workspaceId)) leaveSession();
++    if (!sessionInWorkspace(ownerId || openedRef.current.workspaceId, workspaceId)) leaveSession();
 +  }, [active, leaveSession, ownerId, ready, sessionId, workspaceId]);
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/stores/datasourceWorkspaceStore.ts b/jiuwenswarm/channels/web/frontend/src/stores/datasourceWorkspaceStore.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d3dbb5880d99d44aa9ac11d6001f9a28f4992a69
+index 0000000000000000000000000000000000000000..b8811c0a21e48de653c4179bc4dcd646e41cd3ad
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/stores/datasourceWorkspaceStore.ts
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,150 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +/**
 + * 数据源工作空间 store。
@@ -5725,23 +4558,6 @@ index 0000000000000000000000000000000000000000..d3dbb5880d99d44aa9ac11d6001f9a28
 +  metadata: { type: string; database: string };
 +}
 +
-+export interface CreateDatasourceWorkspaceParams {
-+  name: string;
-+  description?: string;
-+  workspace_id?: string;
-+}
-+
-+export interface UpdateDatasourceWorkspaceParams {
-+  name?: string;
-+  description?: string;
-+}
-+
-+export interface DeleteWorkspaceResult {
-+  ok: boolean;
-+  error_code?: string;
-+  error?: string;
-+}
-+
 +interface DatasourceWorkspaceState {
 +  workspaces: DatasourceWorkspaceSummary[];
 +  currentWorkspaceId: string;
@@ -5750,11 +4566,6 @@ index 0000000000000000000000000000000000000000..d3dbb5880d99d44aa9ac11d6001f9a28
 +  error: string | null;
 +  loadWorkspaces: () => Promise<void>;
 +  setCurrentWorkspace: (workspaceId: string) => void;
-+  createWorkspace: (params: CreateDatasourceWorkspaceParams) => Promise<DatasourceWorkspaceSummary>;
-+  /** 修改 UI 工作空间的 name/description；成功后重载列表 */
-+  updateWorkspace: (workspaceId: string, params: UpdateDatasourceWorkspaceParams) => Promise<DatasourceWorkspaceSummary>;
-+  /** 删除 UI 工作空间（物理删除元库文件）；成功后重载列表并自动回选 */
-+  deleteWorkspace: (workspaceId: string) => Promise<DeleteWorkspaceResult>;
 +}
 +
 +const STORAGE_KEY = 'dw.workspace';
@@ -5865,72 +4676,13 @@ index 0000000000000000000000000000000000000000..d3dbb5880d99d44aa9ac11d6001f9a28
 +    persistWorkspaceId(workspaceId);
 +    set({ currentWorkspaceId: workspaceId });
 +  },
-+
-+  createWorkspace: async (params) => {
-+    const response = await fetch(toDataApiUrl('/api/dataagent/workspaces'), {
-+      method: 'POST',
-+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-+      body: JSON.stringify(params),
-+    });
-+    const payload = (await response.json()) as { workspace?: DatasourceWorkspaceSummary; detail?: string; error?: string };
-+    if (!response.ok || !payload.workspace) {
-+      throw new Error(payload.detail || payload.error || `${response.status}`);
-+    }
-+    await get().loadWorkspaces();
-+    get().setCurrentWorkspace(payload.workspace.workspace_id);
-+    return payload.workspace;
-+  },
-+
-+  updateWorkspace: async (workspaceId, params) => {
-+    const response = await fetch(
-+      toDataApiUrl(`/api/dataagent/workspaces/${encodeURIComponent(workspaceId)}/update`),
-+      {
-+        method: 'POST',
-+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-+        body: JSON.stringify(params),
-+      },
-+    );
-+    const payload = (await response.json()) as { workspace?: DatasourceWorkspaceSummary; detail?: string; error?: string };
-+    if (!response.ok || !payload.workspace) {
-+      throw new Error(payload.detail || payload.error || `${response.status}`);
-+    }
-+    workspaceRequest = null;
-+    await get().loadWorkspaces();
-+    return payload.workspace;
-+  },
-+
-+  deleteWorkspace: async (workspaceId) => {
-+    const response = await fetch(
-+      toDataApiUrl(`/api/dataagent/workspaces/${encodeURIComponent(workspaceId)}/delete`),
-+      { method: 'POST', headers: { Accept: 'application/json' } },
-+    );
-+    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
-+    if (!response.ok) {
-+      return {
-+        ok: false,
-+        error: (payload.detail || payload.error || `${response.status}`) as string,
-+      };
-+    }
-+    if (payload.ok === false) {
-+      return payload as unknown as DeleteWorkspaceResult;
-+    }
-+    // loadWorkspaces 内部自动回选 default/唯一空间并回写 localStorage；
-+    // 页面挂载点 key={workspaceId} 随 currentWorkspaceId 变化自动重挂载。
-+    workspaceRequest = null;
-+    await get().loadWorkspaces();
-+    return payload as unknown as DeleteWorkspaceResult;
-+  },
 +}));
 +
-+/**
-+ * 会话工作空间归桶（chat-workspace-isolation-plan）：空串/缺省/'default' 归一为
-+ * 'default'，其余按字面量精确匹配。与后端 project_adapter._workspace_bucket 同口径。
-+ */
-+export function workspaceBucket(workspaceId?: string | null): string {
-+  const raw = String(workspaceId ?? '').trim();
-+  return raw && raw !== 'default' ? raw : 'default';
++/** 会话是否在该工作空间里显示；没有记录工作空间的会话在默认工作空间里显示，与后端 session_matches_workspace 一致。 */
++export function sessionInWorkspace(ownerId: string | null | undefined, workspaceId: string): boolean {
++  const owner = String(ownerId ?? '').trim();
++  return owner ? owner === workspaceId : ['', 'default', DEFAULT_WORKSPACE_ID].includes(workspaceId);
 +}
-+
 diff --git a/jiuwenswarm/channels/web/frontend/src/stores/sessionStore.ts b/jiuwenswarm/channels/web/frontend/src/stores/sessionStore.ts
 index 43b065002f08bfaa77d38bfbe2125bd307e686c8..02a62d684f79b4b624238a273f28f467ff39ff93 100644
 --- a/jiuwenswarm/channels/web/frontend/src/stores/sessionStore.ts
@@ -5990,10 +4742,10 @@ index 43b065002f08bfaa77d38bfbe2125bd307e686c8..02a62d684f79b4b624238a273f28f467
      saveAgentSelectionIntent(sessionId, intent);
      set((state) => {
 diff --git a/jiuwenswarm/channels/web/frontend/src/stores/workspaceStore.ts b/jiuwenswarm/channels/web/frontend/src/stores/workspaceStore.ts
-index de1530785c1fd41df904e6c8edabe01a42ee4558..3ac7d3e060ba1ed53b76ad1587d3ee056c98e6b0 100644
+index c832982b2aaead8deeca56d7725f7ef1abacd94c..0e8616a0ceb5c68eb77d8f0bda08a0f8dc7eafce 100644
 --- a/jiuwenswarm/channels/web/frontend/src/stores/workspaceStore.ts
 +++ b/jiuwenswarm/channels/web/frontend/src/stores/workspaceStore.ts
-@@ -2,13 +2,19 @@ import { create } from 'zustand';
+@@ -2,13 +2,24 @@ import { create } from 'zustand';
  import i18n from '../i18n';
  import { projectRegistryClient, ProjectRemoveResult } from '../features/workspace/projectRegistryClient';
  import { archivedTaskClient, findBatchSessionResult } from '../features/workspace/archivedTaskClient';
@@ -6001,20 +4753,25 @@ index de1530785c1fd41df904e6c8edabe01a42ee4558..3ac7d3e060ba1ed53b76ad1587d3ee05
 +import { persistWorkMode } from '../features/workspace/workModeStorage';
  import type { ProjectInfo, Session, WorkMode } from '../types';
  import { useChatStore } from './chatStore';
-+import { useDatasourceWorkspaceStore, workspaceBucket } from './datasourceWorkspaceStore';
++import { sessionInWorkspace, useDatasourceWorkspaceStore } from './datasourceWorkspaceStore';
  import { useSessionStore } from './sessionStore';
  import { useCronStore } from './cronStore';
- import { chatRoutePath, parseChatRoute } from '../multi-session/routing/route';
+ import { chatRouteUrl, parseChatRoute } from '../multi-session/routing/route';
  
-+/** 当前数据源工作空间的归桶 id（过滤会话列表用，'default' = 默认空间）。 */
-+function currentWorkspaceBucket(): string {
-+  return workspaceBucket(useDatasourceWorkspaceStore.getState().currentWorkspaceId);
++/** 会话是否属于当前数据工作空间的会话列表。 */
++function inCurrentWorkspace(session: Pick<Session, 'workspace_id'>): boolean {
++  return sessionInWorkspace(session.workspace_id, useDatasourceWorkspaceStore.getState().currentWorkspaceId);
++}
++
++/** 请求会话列表时的工作空间；还没有选择时按默认工作空间请求。 */
++function listedWorkspaceId(): string {
++  return useDatasourceWorkspaceStore.getState().currentWorkspaceId || 'default';
 +}
 +
  export const PROJECT_SESSION_PAGE_SIZE = 10;
  const DEFAULT_PROJECT_ID = 'default';
  const DEFAULT_CODE_PROJECT_ID = 'default_code';
-@@ -37,6 +43,7 @@ interface UpsertSessionOptions {
+@@ -37,6 +48,7 @@ interface UpsertSessionOptions {
  }
  
  interface WorkspaceState {
@@ -6022,18 +4779,18 @@ index de1530785c1fd41df904e6c8edabe01a42ee4558..3ac7d3e060ba1ed53b76ad1587d3ee05
    workMode: WorkMode;
    projects: ProjectInfo[];
    projectSessions: Record<string, Session[]>;
-@@ -276,6 +283,10 @@ function mergeVisibleSessionTitles(serverSessions: Session[], visibleSessions: S
+@@ -276,6 +288,10 @@ function mergeVisibleSessionTitles(serverSessions: Session[], visibleSessions: S
  function shouldKeepPendingLocalSession(session: Session): boolean {
    if (session.pinned) return false;
    if (!getSessionTitle(session)) return false;
-+  // 方案 A（全隔离）：本地进行中豁免只保留当前空间桶内的会话。切空间后，
++  // 本地进行中豁免只保留当前空间的会话。切空间后，
 +  // 旧空间的运行中会话不因「本地 pending 未入列」豁免而留在新空间列表
 +  //（该会话仍在新空间重载后的服务端响应之外，但此前被无条件保留）。
-+  if (workspaceBucket(session.workspace_id) !== currentWorkspaceBucket()) return false;
++  if (!inCurrentWorkspace(session)) return false;
    const runtime = useChatStore.getState().getRuntime(session.session_id);
    return session.is_processing === true
      || runtime?.isProcessing === true
-@@ -327,7 +338,7 @@ export function getWorkspaceModeRevision(): number {
+@@ -327,7 +343,7 @@ export function getWorkspaceModeRevision(): number {
  }
  
  export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
@@ -6042,39 +4799,37 @@ index de1530785c1fd41df904e6c8edabe01a42ee4558..3ac7d3e060ba1ed53b76ad1587d3ee05
    projects: [],
    projectSessions: {},
    projectSessionTotals: {},
-@@ -426,7 +437,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
+@@ -426,7 +442,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
        sessionVisibility: { ...state.sessionVisibility, [projectId]: { visibleCount: requestedLimit } },
      }));
      try {
 -      const payload = await projectRegistryClient.getSessions(projectId, requestedLimit, mode);
-+      // 多工作空间：按当前工作空间归桶过滤会话，后端未带参时不过滤
++      // 按当前工作空间过滤会话，后端未带参时不过滤
 +      const payload = await projectRegistryClient.getSessions(
 +        projectId,
 +        requestedLimit,
 +        mode,
-+        currentWorkspaceBucket(),
++        listedWorkspaceId(),
 +      );
        if (!isCurrent()) return;
        const sessions = reconcileVisibleProjectSessions(
          (payload.sessions || []).filter((session) => (session.work_mode || 'work') === mode),
-@@ -485,7 +502,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
+@@ -485,7 +507,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
        && getWorkspaceModeRevision() === modeRevision
        && requestedRefreshEpoch === workspaceRefreshEpoch;
      try {
 -      const payload = await projectRegistryClient.pinnedSessions();
-+      // 多工作空间：置顶区同样按当前工作空间归桶过滤
-+      const payload = await projectRegistryClient.pinnedSessions(currentWorkspaceBucket());
++      // 置顶区同样按当前工作空间过滤
++      const payload = await projectRegistryClient.pinnedSessions(listedWorkspaceId());
        if (!isCurrent()) return;
        const { workMode, projects } = get();
        const visibleProjectIds = new Set(projects.map((project) => project.project_id));
-@@ -649,6 +667,23 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
+@@ -649,6 +672,21 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
    upsertSession: (session, options = {}) => {
      const state = get();
      const isCronSession = Boolean(session.cron_id?.trim());
-+    // 多工作空间（决策四）：归属不属于当前空间的会话不进普通列表/置顶区
-+    //（缺字段视为默认桶，不会误删存量会话）
-+    if (!isCronSession
-+      && workspaceBucket(session.workspace_id) !== currentWorkspaceBucket()) {
++    // 不属于当前空间的会话不进普通列表和置顶区
++    if (!isCronSession && !inCurrentWorkspace(session)) {
 +      set((current) => ({
 +        projectSessions: patchSessionLists(
 +          current.projectSessions,
@@ -6294,10 +5049,10 @@ index 01132d01cc14aa0b60e212b6075390bc46d04fd6..7316da17fff07e8a72e000955dc91ea7
 +SETUP_BASE_NAME = 'DataSwarm-0.0.2.beta-windows'
 +SETUP_FILENAME = 'DataSwarm-0.0.2.beta-windows.exe'
 diff --git a/jiuwenswarm/common/config.py b/jiuwenswarm/common/config.py
-index b558994d94a3d216708caa9777cc878870e2bfe3..bd036852928a05d057a051492a18a6ccf3ecedf5 100644
+index 54a0c1ff6751adf183bd298545f36940f1b2af18..b6ea07baedb0f7488da55e7fbd921e180e4196eb 100644
 --- a/jiuwenswarm/common/config.py
 +++ b/jiuwenswarm/common/config.py
-@@ -2549,6 +2549,9 @@ def _decrypt_model_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]
+@@ -2550,6 +2550,9 @@ def _decrypt_model_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]
              logger.warning("Ignoring invalid field types in model entry %d; edit the model in Settings", index)
          if entry.get("model_config_obj") is None:
              entry["model_config_obj"] = {}
@@ -6307,7 +5062,7 @@ index b558994d94a3d216708caa9777cc878870e2bfe3..bd036852928a05d057a051492a18a6cc
          mcc = entry.get("model_client_config")
          if isinstance(mcc, dict):
              if mcc.get("api_key"):
-@@ -3238,7 +3241,7 @@ def get_default_models(config: dict[str, Any] | None = None) -> list[dict[str, A
+@@ -3264,7 +3267,7 @@ def get_default_models(config: dict[str, Any] | None = None) -> list[dict[str, A
              "timeout": 1800,
              "verify_ssl": False,
          },
@@ -6316,7 +5071,7 @@ index b558994d94a3d216708caa9777cc878870e2bfe3..bd036852928a05d057a051492a18a6cc
      }
      if alias:
          entry["alias"] = alias
-@@ -3457,7 +3460,7 @@ def ensure_defaults_list_in_config() -> list[dict[str, Any]]:
+@@ -3483,7 +3486,7 @@ def ensure_defaults_list_in_config() -> list[dict[str, Any]]:
                      "client_provider": "${MODEL_PROVIDER}",
                      "endpoint_profile": "${ENDPOINT_PROFILE:-openai}",
                  },
@@ -7147,19 +5902,19 @@ index 0000000000000000000000000000000000000000..b304c97f11d18899796d3e9da71ffd27
 +]
 diff --git a/jiuwenswarm/runtime/cron/workspace_binding.py b/jiuwenswarm/runtime/cron/workspace_binding.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..7103d2b65a3a78b155113f45002463942e860be7
+index 0000000000000000000000000000000000000000..d015756cdaf589045d773cd035549a17ec8a138c
 --- /dev/null
 +++ b/jiuwenswarm/runtime/cron/workspace_binding.py
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,105 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +"""定时任务与数据工作空间的绑定。
 +
-+Agent 在某个数据工作空间的会话里创建定时任务时，记录「任务 ID → workspace_id」；
++在某个数据工作空间的会话里或定时任务页面创建定时任务时，记录「任务 ID → workspace_id」；
 +任务执行时 Gateway 以 ``cron_id`` 预建执行会话，AgentServer 据此取回 workspace_id
 +写入执行会话的 metadata，命令执行环境随之注入同一工作空间。
 +
 +绑定单独存放在 cron 任务文件旁的 ``cron_workspaces.json``，与任务定义的序列化格式解耦。
-+未绑定的任务归默认工作空间（空串）。
++未绑定的任务在默认工作空间执行。
 +"""
 +
 +from __future__ import annotations
@@ -7168,6 +5923,7 @@ index 0000000000000000000000000000000000000000..7103d2b65a3a78b155113f4500246394
 +import logging
 +import os
 +import tempfile
++from collections.abc import Callable
 +from pathlib import Path
 +
 +from filelock import FileLock
@@ -7176,6 +5932,15 @@ index 0000000000000000000000000000000000000000..7103d2b65a3a78b155113f4500246394
 +
 +_BINDING_FILE_NAME = "cron_workspaces.json"
 +_LOCK_TIMEOUT_SECONDS = 10
++
++# 未绑定的任务取哪个工作空间，由产品在启动时提供。
++_default_workspace: Callable[[], str] = str
++
++
++def set_default_workspace(resolver: Callable[[], str]) -> None:
++    """设置默认工作空间的来源；``resolver`` 返回空串表示没有默认工作空间。"""
++    global _default_workspace
++    _default_workspace = resolver
 +
 +
 +def _binding_path() -> Path:
@@ -7238,14 +6003,14 @@ index 0000000000000000000000000000000000000000..7103d2b65a3a78b155113f4500246394
 +
 +
 +def get_cron_workspace(job_id: str) -> str:
-+    """任务所属的数据工作空间；未绑定返回空串（默认工作空间）。"""
++    """任务所属的数据工作空间；未绑定返回默认工作空间，没有默认工作空间时返回空串。"""
 +    job_key = str(job_id or "").strip()
 +    if not job_key:
 +        return ""
-+    return _read(_binding_path()).get(job_key, "")
++    return _read(_binding_path()).get(job_key) or _default_workspace()
 +
 +
-+__all__ = ["bind_cron_workspace", "get_cron_workspace", "unbind_cron_workspace"]
++__all__ = ["bind_cron_workspace", "get_cron_workspace", "set_default_workspace", "unbind_cron_workspace"]
 diff --git a/jiuwenswarm/runtime/request.py b/jiuwenswarm/runtime/request.py
 index 8723b185a2faad64de03f040b5b613001f275d35..19ff7e886e52fad3abda17e5b5001912ace9859d 100644
 --- a/jiuwenswarm/runtime/request.py
@@ -7266,10 +6031,10 @@ index 8723b185a2faad64de03f040b5b613001f275d35..19ff7e886e52fad3abda17e5b5001912
      except (OSError, ValueError) as exc:
          logger.warning("Failed to synchronize Runtime request metadata: %s", exc)
 diff --git a/jiuwenswarm/runtime/session_provisioner.py b/jiuwenswarm/runtime/session_provisioner.py
-index c11797f6b0ca04a73d1fe027b6c6454894ed144a..078f28f7da242a20dcca44aeddf7ab367d3f732b 100644
+index 747282f8ea247366fc66c005f58b889ecca04ca9..0c59e63b620674adb09390cd7fc7413375a74fdf 100644
 --- a/jiuwenswarm/runtime/session_provisioner.py
 +++ b/jiuwenswarm/runtime/session_provisioner.py
-@@ -111,6 +111,17 @@ def _require_optional_bool(name: str, value: object) -> None:
+@@ -114,6 +114,17 @@ def _require_optional_bool(name: str, value: object) -> None:
          _require_bool(name, value)
  
  
@@ -7287,7 +6052,7 @@ index c11797f6b0ca04a73d1fe027b6c6454894ed144a..078f28f7da242a20dcca44aeddf7ab36
  def _session_fork_error_code(error: ValueError) -> str:
      message = str(error)
      if "not found" in message:
-@@ -170,6 +181,8 @@ class SessionCreateInput:
+@@ -177,6 +188,8 @@ class SessionCreateInput:
      moa_enabled: bool | None = None
      moa_model_enabled: bool | None = None
      cron_id: str = ""
@@ -7296,7 +6061,7 @@ index c11797f6b0ca04a73d1fe027b6c6454894ed144a..078f28f7da242a20dcca44aeddf7ab36
      client_app: str = ""
      execution_profile: str = "default"
      role_instructions: str = ""
-@@ -733,6 +746,7 @@ class RuntimeSessionProvisioner:
+@@ -774,6 +787,7 @@ class RuntimeSessionProvisioner:
                  "user_id": provision_input.user_id,
                  "model_name": provision_input.model_name,
                  "cron_id": provision_input.cron_id,
@@ -7304,7 +6069,7 @@ index c11797f6b0ca04a73d1fe027b6c6454894ed144a..078f28f7da242a20dcca44aeddf7ab36
                  "is_swarm": provision_input.is_swarm,
                  "team": provision_input.team_hint,
                  "previous_mode": provision_input.previous_mode,
-@@ -1105,6 +1119,7 @@ class RuntimeSessionProvisioner:
+@@ -1153,6 +1167,7 @@ class RuntimeSessionProvisioner:
                          moa_enabled=moa_enabled,
                          moa_model_enabled=moa_model_enabled,
                          cron_id=str(provision_input.cron_id or "").strip(),
@@ -7313,7 +6078,7 @@ index c11797f6b0ca04a73d1fe027b6c6454894ed144a..078f28f7da242a20dcca44aeddf7ab36
                          client_app=provision_input.client_app,
                          execution_profile=execution_profile,
 diff --git a/jiuwenswarm/server/control/config_service.py b/jiuwenswarm/server/control/config_service.py
-index 5bc0c7aa0b359fffa01d2a0b8ea621187c628460..c133e6c3803fd63ae792d209dcc678a4cfeb6795 100644
+index b60c5d546160a44c4cfe95818e045b9af8144087..ea0ef2c26d8007df616dc2eb1e27a93dc7b0dbd7 100644
 --- a/jiuwenswarm/server/control/config_service.py
 +++ b/jiuwenswarm/server/control/config_service.py
 @@ -185,6 +185,8 @@ _CONFIG_SET_ENV_MAP = {
@@ -7339,17 +6104,15 @@ index 4da4b691f7bf9f42e5399030c41f4086bf40e006..2ad6de378f9a83847d78de8b5ca72bf4
              return _from_triple(request, load_project_sessions(params, request.user_id))
          if request.req_method == ReqMethod.PROJECT_GET_CRON_SESSIONS:
 diff --git a/jiuwenswarm/server/control/store/project_queries.py b/jiuwenswarm/server/control/store/project_queries.py
-index 2a788d86e9c9f371316dc79d32b4d3c367c4bc58..974d1f0b0b97777ed2f7c27506f5afa3c7814a74 100644
+index 2a788d86e9c9f371316dc79d32b4d3c367c4bc58..fdfbea0fd31b98c3cbed434843e2509c65642558 100644
 --- a/jiuwenswarm/server/control/store/project_queries.py
 +++ b/jiuwenswarm/server/control/store/project_queries.py
-@@ -33,6 +33,27 @@ from jiuwenswarm.server.runtime.session.work_mode import resolve_request_work_mo
+@@ -33,6 +33,26 @@ from jiuwenswarm.server.runtime.session.work_mode import resolve_request_work_mo
  logger = logging.getLogger(__name__)
  
  
-+def _workspace_bucket(workspace_id: Any) -> str:
-+    """会话工作空间归桶：空串/'default' 归一为 'default'（与前端 workspaceBucket 同口径）。"""
-+    raw = str(workspace_id or "").strip()
-+    return raw if raw and raw != "default" else "default"
++# 默认工作空间的 ID：顶层数据库配置对应 default，首次使用时自动创建的是 default-ws。
++_DEFAULT_WORKSPACES = frozenset({"default", "default-ws"})
 +
 +
 +def _requested_workspace(params: dict[str, Any] | None) -> str | None:
@@ -7360,17 +6123,18 @@ index 2a788d86e9c9f371316dc79d32b4d3c367c4bc58..974d1f0b0b97777ed2f7c27506f5afa3
 +def session_matches_workspace(session: dict[str, Any], requested: str | None) -> bool:
 +    """按请求的 workspace_id 过滤会话；requested 为空时不过滤。
 +
-+    会话按 metadata 的 workspace_id 归桶精确匹配，无该字段的会话归默认桶。
++    会话按 metadata 的 workspace_id 精确匹配；没有记录的会话在默认工作空间里显示（与前端 sessionInWorkspace 一致）。
 +    """
 +    if not requested:
 +        return True
-+    return _workspace_bucket(session.get("workspace_id")) == _workspace_bucket(requested)
++    owner = str(session.get("workspace_id") or "").strip()
++    return owner == requested if owner else requested in _DEFAULT_WORKSPACES
 +
 +
  def attribute_session_project(
      metadata: dict[str, Any],
      visible_project_ids: set[str],
-@@ -214,9 +235,11 @@ def load_project_info(params: dict[str, Any]) -> tuple[dict[str, Any] | None, st
+@@ -214,9 +234,11 @@ def load_project_info(params: dict[str, Any]) -> tuple[dict[str, Any] | None, st
      return {"project": info, **info}, None, None
  
  
@@ -7383,7 +6147,7 @@ index 2a788d86e9c9f371316dc79d32b4d3c367c4bc58..974d1f0b0b97777ed2f7c27506f5afa3
      Sessions of a removed project are left out: removing a project hides its
      content, pinned conversations included.  Their ``pinned`` flag stays in the
      session metadata, so restoring the project puts them back in the pinned
-@@ -237,11 +260,15 @@ def load_pinned_sessions() -> dict[str, Any]:
+@@ -237,11 +259,15 @@ def load_pinned_sessions() -> dict[str, Any]:
      all_projects = project_store.list_projects(include_hidden=True, cache_bust=True)
      _, removed_project_ids = split_project_ids(all_projects)
  
@@ -7399,7 +6163,7 @@ index 2a788d86e9c9f371316dc79d32b4d3c367c4bc58..974d1f0b0b97777ed2f7c27506f5afa3
              if not pinned_session_admitted(
                  session.get("session_id"), session
              ):
-@@ -349,11 +376,15 @@ def load_project_sessions(
+@@ -349,11 +375,15 @@ def load_project_sessions(
          if project is None or project.hidden:
              return None, "project not found", "NOT_FOUND"
  
@@ -7415,7 +6179,7 @@ index 2a788d86e9c9f371316dc79d32b4d3c367c4bc58..974d1f0b0b97777ed2f7c27506f5afa3
              if attribute_session_project(
                  session, visible_project_ids, removed_project_ids
              ) != project_id:
-@@ -390,12 +421,16 @@ def load_project_cron_sessions(
+@@ -390,12 +420,16 @@ def load_project_cron_sessions(
          if project is None or project.hidden:
              return None, "project not found", "NOT_FOUND"
  
@@ -7433,7 +6197,7 @@ index 2a788d86e9c9f371316dc79d32b4d3c367c4bc58..974d1f0b0b97777ed2f7c27506f5afa3
              session_id = str(session.get("session_id") or "")
              # 兜底：目录名符合 cron_*_{job_id} 约定但元数据缺 cron_id 的存量 team
 diff --git a/jiuwenswarm/server/handlers/bootstrap.py b/jiuwenswarm/server/handlers/bootstrap.py
-index bf133e4ce75fd5322b3bfd7a715cf160049745d8..c824b099f6c74d443569dbc1f85fc97c6d547ea7 100644
+index ddc17a14b8403989596504edba4945deabc04551..3f3b8540a48f3293c59099704452243c46777645 100644
 --- a/jiuwenswarm/server/handlers/bootstrap.py
 +++ b/jiuwenswarm/server/handlers/bootstrap.py
 @@ -273,6 +273,7 @@ async def handle_session_create(ctx: RequestContext) -> None:
@@ -7445,10 +6209,10 @@ index bf133e4ce75fd5322b3bfd7a715cf160049745d8..c824b099f6c74d443569dbc1f85fc97c
                  execution_profile=params.get("execution_profile", "default"),
                  role_instructions=params.get("role_instructions", ""),
 diff --git a/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py b/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
-index 104770958e0a9b14688e8a1c8815856843e60765..3907110a75bb918f517ce2a2ae94e9718f52149a 100644
+index 827e83e4d7397aa184a611723e260cabad4c763a..faa5715895615a153524042942352528004192ee 100644
 --- a/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
 +++ b/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
-@@ -13483,7 +13483,7 @@ class JiuWenSwarmDeepAdapter:
+@@ -13560,7 +13560,7 @@ class JiuWenSwarmDeepAdapter:
      def _build_work_agent_mode_rail(self, *, compact: bool = False) -> Any | None:
          """构建 work profile 的 plan rail（只读白名单 + 通用工作计划提示词）。
  
@@ -7457,7 +6221,7 @@ index 104770958e0a9b14688e8a1c8815856843e60765..3907110a75bb918f517ce2a2ae94e971
          白名单只放调研与计划文件写入，其余会产生业务副作用的工具在 plan 期间
          一律被拦截。
          """
-@@ -16475,7 +16475,8 @@ class JiuWenSwarmDeepAdapter:
+@@ -16552,7 +16552,8 @@ class JiuWenSwarmDeepAdapter:
          # 注入 project_dir 供 cron tool 路由解析任务归属项目（设计文档 §5.1）
          if isinstance(project_dir, str) and project_dir.strip():
              normalized_metadata.setdefault("project_dir", project_dir.strip())
@@ -7499,7 +6263,7 @@ index 7bdd62548858de1a7485b3de12528fc54b483ff1..72383a8188713602ff6787210d1be2c2
  
  
 diff --git a/jiuwenswarm/server/runtime/session/session_info.py b/jiuwenswarm/server/runtime/session/session_info.py
-index e1015a9a7f2fd6e708f0d8940b2a04e210dd81d5..d0945de6930f97f1b6df439e7cd771921f843f7c 100644
+index fe6dcf5e0d1fabbab0992396188edb0b62ecd1f9..8564a7ab1370d374780adaaf54fc7d122a14a77e 100644
 --- a/jiuwenswarm/server/runtime/session/session_info.py
 +++ b/jiuwenswarm/server/runtime/session/session_info.py
 @@ -1,3 +1,4 @@
@@ -7507,7 +6271,7 @@ index e1015a9a7f2fd6e708f0d8940b2a04e210dd81d5..d0945de6930f97f1b6df439e7cd77192
  """会话对外信息（SessionInfo）投影：会话元数据 → 面向 Web/TUI 消费的字段。
  
  中立门面，Gateway（web handlers）与 AgentServer（E2A handler / 适配器）共用，
-@@ -56,11 +57,14 @@ def to_session_info(meta: dict[str, Any]) -> dict[str, Any]:
+@@ -64,11 +65,14 @@ def to_session_info(meta: dict[str, Any], *, for_tui: bool = False) -> dict[str,
              else None
          ),
          "model": str(meta.get("model", "")),
@@ -7523,7 +6287,7 @@ index e1015a9a7f2fd6e708f0d8940b2a04e210dd81d5..d0945de6930f97f1b6df439e7cd77192
          "lifecycle_operation": meta.get("lifecycle_operation"),
          "execution_blocked": bool(meta.get("execution_blocked", False)),
 diff --git a/jiuwenswarm/server/runtime/session/session_metadata.py b/jiuwenswarm/server/runtime/session/session_metadata.py
-index a4a43b4c2931de4ea6c9f354fd65899c800744cc..83cb1623acc5b747e6a1994464d9e0008d69cb4a 100644
+index 9e3204a667a09df84f96a59d34bc76ac697e7482..5eb72541f467721a2908e38638a238227a697d84 100644
 --- a/jiuwenswarm/server/runtime/session/session_metadata.py
 +++ b/jiuwenswarm/server/runtime/session/session_metadata.py
 @@ -1,3 +1,4 @@
@@ -7564,7 +6328,7 @@ index a4a43b4c2931de4ea6c9f354fd65899c800744cc..83cb1623acc5b747e6a1994464d9e000
      channel_metadata: dict[str, Any] | None = None,
      agent_group_name: str = "",
      client_app: str = "",
-@@ -1957,6 +1970,7 @@ def init_session_metadata(
+@@ -1958,6 +1971,7 @@ def init_session_metadata(
          "pin_order": 0,
          "status": "idle",
          "work_mode": resolved_work_mode,
@@ -7572,7 +6336,7 @@ index a4a43b4c2931de4ea6c9f354fd65899c800744cc..83cb1623acc5b747e6a1994464d9e000
      }
      from jiuwenswarm.common.model_selection_store import validate_model_mode
  
-@@ -2082,6 +2096,7 @@ def update_session_metadata(
+@@ -2085,6 +2099,7 @@ def update_session_metadata(
      sync: bool = False,
      sync_write: bool = False,
      work_mode: str | None = None,
@@ -7580,7 +6344,7 @@ index a4a43b4c2931de4ea6c9f354fd65899c800744cc..83cb1623acc5b747e6a1994464d9e000
      session_equipment: dict[str, Any] | None = None,
      session_runtime_binding: dict[str, Any] | None = None,
      session_harness_checkpoint: dict[str, Any] | None = None,
-@@ -2182,6 +2197,7 @@ def update_session_metadata(
+@@ -2185,6 +2200,7 @@ def update_session_metadata(
              "pin_order": pin_order if pin_order is not None else 0,
              "status": "idle",
              "work_mode": resolved_work_mode,
@@ -7588,7 +6352,7 @@ index a4a43b4c2931de4ea6c9f354fd65899c800744cc..83cb1623acc5b747e6a1994464d9e000
              "is_paused": bool(is_paused) if is_paused is not None else False,
          }
          if session_language is not None:
-@@ -2268,6 +2284,14 @@ def update_session_metadata(
+@@ -2271,6 +2287,14 @@ def update_session_metadata(
              existing_wm = metadata.get("work_mode")
              if not _has_valid_work_mode(existing_wm):
                  metadata["work_mode"] = normalized_wm
@@ -7603,7 +6367,7 @@ index a4a43b4c2931de4ea6c9f354fd65899c800744cc..83cb1623acc5b747e6a1994464d9e000
          # 显式清除优先级高于 title 入参
          if clear_title:
              metadata["title"] = ""
-@@ -2362,7 +2386,9 @@ def sync_session_request_metadata(
+@@ -2365,7 +2389,9 @@ def sync_session_request_metadata(
      explicit_mode_provided: bool = False,
      explicit_model_provided: bool = False,
      work_mode: str | None = None,
@@ -7613,7 +6377,7 @@ index a4a43b4c2931de4ea6c9f354fd65899c800744cc..83cb1623acc5b747e6a1994464d9e000
  ) -> str | None:
      """校验请求带来的参数与磁盘 metadata.json 是否需要更新，并按字段语义写入。
  
-@@ -2468,6 +2494,7 @@ def sync_session_request_metadata(
+@@ -2471,6 +2497,7 @@ def sync_session_request_metadata(
              "pin_order": 0,
              "status": "idle",
              "work_mode": resolved_work_mode,
@@ -7621,7 +6385,7 @@ index a4a43b4c2931de4ea6c9f354fd65899c800744cc..83cb1623acc5b747e6a1994464d9e000
          }
          effective_project_dir = project_dir or None
          if single_use:
-@@ -2545,6 +2572,14 @@ def sync_session_request_metadata(
+@@ -2548,6 +2575,14 @@ def sync_session_request_metadata(
          # 不覆盖用户在该会话用 /model 切换过的模型
          if model is not None and explicit_model_provided:
              metadata["model"] = model
@@ -7636,7 +6400,7 @@ index a4a43b4c2931de4ea6c9f354fd65899c800744cc..83cb1623acc5b747e6a1994464d9e000
          # last_user_message_at：覆盖式
          if last_user_message_at is not None:
              metadata["last_user_message_at"] = last_user_message_at
-@@ -2586,6 +2621,10 @@ def sync_session_request_metadata(
+@@ -2589,6 +2624,10 @@ def sync_session_request_metadata(
          if is_chat_turn:
              metadata["last_message_at"] = _current_timestamp()
  
@@ -7660,10 +6424,10 @@ index 8aaa536957025de5a95007680df2d11b439eeb88..a7342ce41dba9b634b36ac032294df62
  from jiuwenswarm.server.runtime.skill.skilldev.context import SkillDevContext
  from jiuwenswarm.server.runtime.skill.skilldev.schema import (
 diff --git a/jiuwenswarm/server/worker/execution_requests.py b/jiuwenswarm/server/worker/execution_requests.py
-index a300be9024e44b1ebe36e14d1af049350b0af68d..4be7b6758514b4ae79cd16f0143aa0fbf13ef738 100644
+index 0ece284f7046197e46421d67f1b55a74910409e6..5f609800e91e36a062ca6fc56e82098fd37e4e8e 100644
 --- a/jiuwenswarm/server/worker/execution_requests.py
 +++ b/jiuwenswarm/server/worker/execution_requests.py
-@@ -3555,6 +3555,7 @@ class ExecutionRequests:
+@@ -3556,6 +3556,7 @@ class ExecutionRequests:
                      moa_enabled=params.get("moa_enabled"),
                      moa_model_enabled=params.get("moa_model_enabled"),
                      cron_id=str(params.get("cron_id") or "").strip(),

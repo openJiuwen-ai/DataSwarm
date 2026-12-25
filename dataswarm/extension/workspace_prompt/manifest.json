@@ -1,0 +1,12 @@
+{
+  "package_type": "extension",
+  "schemaVersion": 1,
+  "package": {
+    "id": "dataswarm.workspace.prompt",
+    "version": "1.0.0",
+    "domain": "agentserver",
+    "displayName": "DataSwarm 数据工作空间提示",
+    "description": "把会话所属的数据工作空间告诉主智能体、团队成员和通用子智能体。"
+  },
+  "extensions": [{"id": "workspace-prompt", "runtime": "backend", "module": "entry.py"}]
+}
