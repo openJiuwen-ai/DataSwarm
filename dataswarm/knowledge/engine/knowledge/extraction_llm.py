@@ -691,6 +691,16 @@ def read_extraction_config() -> dict:
     return {"configured": configured, "env_override": env_override, "config": config}
 
 
+def _normalize_extraction_channel(payload: dict) -> dict:
+    return {
+        "model_name": str(payload.get("model_name") or "").strip(),
+        "api_key": str(payload.get("api_key") or "").strip(),
+        "api_base": str(payload.get("api_base") or "").strip(),
+        "client_provider": str(payload.get("client_provider") or "OpenAI").strip() or "OpenAI",
+        "enable_thinking": _parse_enable_thinking(payload.get("enable_thinking")),
+    }
+
+
 def save_extraction_config(payload: dict) -> dict:
     """整通道写入 knowledge_extraction 节点（三键必填，与生效纪律一致）。
 
@@ -700,13 +710,7 @@ def save_extraction_config(payload: dict) -> dict:
     from ..common import config as engine_config
     from ..metrics.llm import default_config_path
 
-    config = {
-        "model_name": str(payload.get("model_name") or "").strip(),
-        "api_key": str(payload.get("api_key") or "").strip(),
-        "api_base": str(payload.get("api_base") or "").strip(),
-        "client_provider": str(payload.get("client_provider") or "OpenAI").strip() or "OpenAI",
-        "enable_thinking": _parse_enable_thinking(payload.get("enable_thinking")),
-    }
+    config = _normalize_extraction_channel(payload)
     missing = [k for k in ("model_name", "api_key", "api_base") if not config[k]]
     if missing:
         raise ValueError(f"missing required fields: {', '.join(missing)}")
@@ -717,6 +721,21 @@ def save_extraction_config(payload: dict) -> dict:
 
     engine_config.update_config(_mutate, path=default_config_path())
     return read_extraction_config()
+
+
+def test_extraction_connection(payload: dict) -> dict:
+    """用提交的通道配置发起一次最小模型调用，验证地址、密钥与模型可用；不保存配置。"""
+    config = _normalize_extraction_channel(payload)
+    missing = [k for k in ("model_name", "api_key", "api_base") if not config[k]]
+    if missing:
+        raise ValueError(f"missing required fields: {', '.join(missing)}")
+    protocol = "anthropic" if config["client_provider"].lower() == "anthropic" else "openai"
+    provider = ExtractionLLMProvider(
+        model=config["model_name"], api_key=config["api_key"], api_base=config["api_base"],
+        protocol=protocol, max_tokens=512, timeout_s=20, disable_thinking=not config["enable_thinking"],
+    )
+    provider.complete('Reply with one JSON object: {"ok": true}.', "Connectivity probe.")
+    return {"ok": True, "model": config["model_name"], "protocol": protocol}
 
 
 def clear_extraction_config() -> dict:

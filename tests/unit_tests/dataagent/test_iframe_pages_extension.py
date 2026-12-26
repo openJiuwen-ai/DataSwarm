@@ -170,6 +170,75 @@ async def test_menu_main_footer_render_and_workspace_change(monkeypatch):
     assert renders == []
 
 
+@pytest.mark.asyncio
+async def test_selected_workspace_persisted_in_ops_state_survives_refresh(monkeypatch):
+    from dataswarm.extension.iframe_pages import entry
+    from dataswarm.extension.iframe_pages.workspaces import SELECT, Workspace
+    from jiuwenswarm.extensions_v2.webui.models import RenderStatus, RenderTarget, UiActionInput
+
+    monkeypatch.setenv("DATASWARM_ENGINE_PUBLIC_URL", "https://engine.example/")
+    monkeypatch.setenv("DATASWARM_ENGINE_URL", "http://127.0.0.1:30099/")
+    extension = entry.create_extension()
+    monkeypatch.setattr(extension._workspaces._api, "list", AsyncMock(return_value=(
+        Workspace("ws-1", "销售空间"), Workspace("ws-2", "财务空间"),
+    )))
+    stored = {"selected_workspace": {"workspace_id": "ws-2"}}
+
+    def ops_with_state():
+        renders = []
+
+        async def render(request):
+            renders.append(request)
+            return SimpleNamespace(status=RenderStatus.DELIVERED)
+
+        async def state_get(ref):
+            value = stored.get(ref.key)
+            return SimpleNamespace(exists=value is not None, value=value, version=1 if value else 0)
+
+        async def state_set(ref, value):
+            stored[ref.key] = value
+            return SimpleNamespace(is_set=True, changed=True, version=1)
+
+        ops = SimpleNamespace(
+            package_metadata=SimpleNamespace(package_id=PACKAGE),
+            ui=SimpleNamespace(render=render),
+            state=SimpleNamespace(get=state_get, set=state_set),
+        )
+        return ops, renders
+
+    def event(slot_id, connection_id, instance_key=""):
+        target = RenderTarget("", slot_id, PACKAGE, instance_key, "application", connection_id)
+        return SimpleNamespace(event_input=UiActionInput("ui.ready", target))
+
+    # A new connection after F5 restores the stored workspace before rendering the Iframe.
+    ops, renders = ops_with_state()
+    await extension._make_ready(entry.SLOT_MENU_MAIN)(
+        event(entry.SLOT_MENU_MAIN, "browser-f5", "ds.page.glossary"), ops, _accept())
+    assert all("workspace_id=ws-2" in src for src in renders[0].root.props["src"].values())
+
+    ops, renders = ops_with_state()
+    await extension._make_ready(entry.SLOT_FOOTER)(
+        event(entry.SLOT_FOOTER, "browser-f5"), ops, _accept())
+    footer_target = renders[0].target
+    menu = renders[0].root.children[0]
+    assert menu.events["ui.change"]["args"] == {"workspace_id": "ws-2", "chosen": True}
+
+    # Switching persists the new workspace.
+    ops, renders = ops_with_state()
+    select = SimpleNamespace(event_input=UiActionInput("ui.click", footer_target, {
+        "action_id": SELECT, "args": {"workspace_id": "ws-1"}, "data": {},
+    }))
+    assert (await extension.on_workspace_action(select, ops, _accept())).accepted
+    assert stored == {"selected_workspace": {"workspace_id": "ws-1"}}
+    assert renders[0].root.children[0].events["ui.change"]["args"] == {"workspace_id": "ws-1", "chosen": True}
+
+    # Another refresh starts from the newly persisted workspace.
+    ops, renders = ops_with_state()
+    await extension._make_ready(entry.SLOT_MENU_MAIN)(
+        event(entry.SLOT_MENU_MAIN, "browser-f5-2", "ds.page.glossary"), ops, _accept())
+    assert all("workspace_id=ws-1" in src for src in renders[0].root.props["src"].values())
+
+
 def test_engine_url_defaults_and_override(monkeypatch):
     from dataswarm.extension.iframe_pages import entry
 

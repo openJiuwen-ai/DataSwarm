@@ -77,12 +77,12 @@
 
 ### 域与规模（2026-12-26 登记快照）
 
-当前登记 10 个业务域模块，共 164 个接口、135 个不同地址模板；每个接口的完整形状以生成的 OpenAPI 为准。按 OpenAPI tag 统计：
+当前登记 10 个业务域模块，共 165 个接口、136 个不同地址模板；每个接口的完整形状以生成的 OpenAPI 为准。按 OpenAPI tag 统计：
 
 | tag | 接口数 | 主要地址前缀 | 业务模块（`service/v1/domains/`） |
 |---|---|---|---|
 | `workspaces` | 8 | `/v1/workspaces...` | `workspaces.py` |
-| `settings` | 9 | `/v1/settings/{graph,embedding,knowledge-extraction}`（及 `:test`） | `settings.py` |
+| `settings` | 10 | `/v1/settings/{graph,embedding,knowledge-extraction}`（及 `:test`） | `settings.py` |
 | `data-sources` | 22 | `/v1/data-source-types`、`/v1/workspaces/{workspace_id}/data-sources...` | `data_sources.py` |
 | `sql` | 4 | `/v1/workspaces/{workspace_id}/data-sources/{source_id}/sql:execute|preview`、`/metadata-sql:execute|preview` | `data_sources.py` |
 | `semantic` | 14 | `/v1/workspaces/{workspace_id}/semantic/...` | `semantic.py` |
@@ -93,7 +93,7 @@
 | `analyses` | 27 | `/v1/workspaces/{workspace_id}/analyses...`、`/analysis-sessions/...` | `analysis.py` |
 | `inspection` | 16 | `/v1/workspaces/{workspace_id}/inspection-...` | `inspection.py` |
 
-巡检的「执行修复」入口恒返回 `403 ACCESS_DENIED`（产品对业务数据库只读）；图谱和向量设置接口（`/v1/settings/graph`、`/v1/settings/embedding` 及各自 `:test`）带准入检查（`guard`），只接受本机回环地址或已配置的 HTTPS 公共地址、且 `Origin` 为空/`null`/同源的请求；宿主内部的分析会话动作接口标为 `instance`，只接受带实例令牌的本机调用。
+巡检的「执行修复」入口恒返回 `403 ACCESS_DENIED`（产品对业务数据库只读）；图谱和向量设置接口（`/v1/settings/graph`、`/v1/settings/embedding` 及各自 `:test`）带准入检查（`guard`），只接受本机回环地址或已配置的 HTTPS 公共地址、且 `Origin` 为空/`null`/同源的请求；知识提取模型设置接口（`/v1/settings/knowledge-extraction` 及 `:test`）沿用普通跨域策略，不设该准入检查；宿主内部的分析会话动作接口标为 `instance`，只接受带实例令牌的本机调用。
 
 ### 信封
 
@@ -134,9 +134,9 @@
 
 - Python：`dataswarm/knowledge/client/engine_client.py` 的 `KnowledgeEngineClient` + `HttpTransport`（经 `EngineError` 暴露 `code/status/retryable/details`），只允许调用 `/v1/` 开头的路径；引擎进程内测试与进程内调用用 `service/v1/local.py` 的 `LocalTransport`。Agent 客户端、宿主分析会话、插件、技能脚本都经 `/v1` 调用，不再有旧地址分支。
 - 浏览器 SPA（`dataswarm/frontend/`）：所有请求走 `src/utils/engineApi.ts`（`engineRequest`、`fetchAllPages`、`pickDeclared`、`EngineApiError`、`setWorkspaceSource`）。`{workspace_id}` 未显式给定时取数据源工作空间 store 的当前空间；成功只把 `data` 交给调用方，失败转成 `EngineApiError`；查询参数过滤空值且只发接口声明过的参数；POST 自动带 `Idempotency-Key`；响应回显的 `workspace_id` 与请求时不一致或等待期间用户切换了空间时抛 `workspace_changed`，防止跨空间写入。各业务 api 模块（数据源、元数据、看板、术语、知识、指标、语义浏览、本体工作台）只经这一层发请求。
-- 宿主 Web 前端（`jiuwenswarm/channels/web/frontend`，经基座 patch 维护）：工作空间 store（`stores/datasourceWorkspaceStore.ts`）与知识抽取设置（`features/settings/services/knowledgeExtractionApi.ts`）经 `utils/dataEngineApi.ts` 调用 `/v1/workspaces`（`GET` 分页列表、`POST` 新建带幂等键、`PATCH`/`DELETE`）和 `/v1/settings/knowledge-extraction`（`GET`/`PUT`/`DELETE`）；`utils/dataEngineUrl.ts` 只把 `/v1/` 开头的相对地址指向知识引擎。
+- 宿主 Web 前端（`jiuwenswarm/channels/web/frontend`，经基座 patch 维护）：工作空间 store（`stores/datasourceWorkspaceStore.ts`）经 `utils/dataEngineApi.ts` 调用 `/v1/workspaces`（`GET` 分页列表、`POST` 新建带幂等键、`PATCH`/`DELETE`）；`utils/dataEngineUrl.ts` 只把 `/v1/` 开头的相对地址指向知识引擎。知识提取模型设置由系统插件 `dataswarm.knowledge-extraction.settings` 的后端调用 `/v1/settings/knowledge-extraction`（`GET`/`PUT`/`DELETE`，及 `:test`）。
 - 命令行 `dwcli`：`ROUTES` 是纯字典字面量，每条命令写「方法 + 地址模板 + 查询参数白名单」；服务端新增查询参数必须同步白名单；契约测试逐条核对命令指向真实登记的接口且参数名一致。
-- 产品技能与插件：技能脚本经 `dwcli` 或 `dw_common/scripts/dw_client.py` 调用 `/v1`；`dw-bi-dashboard` 直接调用 `POST /v1/workspaces/{workspace_id}/dashboards:import-from-report`；设置插件调用 `/v1/settings/{embedding,graph}` 及 `:test`；`iframe_pages` 调用 `GET /v1/workspaces`；分析依据面板插件与页面调用 `GET /v1/workspaces/{workspace_id}/analyses?session_id=...` 并订阅 `GET /v1/workspaces/{workspace_id}/analyses:events` 的 SSE 流（`sync` 给出当前分析编号与 revision，`invalidate` 提示刷新）。
+- 产品技能与插件：技能脚本经 `dwcli` 或 `dw_common/scripts/dw_client.py` 调用 `/v1`；`dw-bi-dashboard` 直接调用 `POST /v1/workspaces/{workspace_id}/dashboards:import-from-report`；设置插件调用 `/v1/settings/{embedding,graph}` 及 `:test`，知识提取模型设置插件调用 `/v1/settings/knowledge-extraction` 及 `:test`；`iframe_pages` 调用 `GET /v1/workspaces`；分析依据面板插件与页面调用 `GET /v1/workspaces/{workspace_id}/analyses?session_id=...` 并订阅 `GET /v1/workspaces/{workspace_id}/analyses:events` 的 SSE 流（`sync` 给出当前分析编号与 revision，`invalidate` 提示刷新）。
 - 非 `/v1` 的入口：进程入口只额外回答 `/healthz`（引擎只监听本机时仅本机可访问）、页面托管的 `/embed` 与 SPA 路由/静态资产（S16），以及 CORS 预检；它们不套用 `/v1` 信封。引擎入口对 `/v1` 之外的其它业务地址一律回 `{"error": "not_found"}` 的 404；`/v1` 地址上不属于 `GET/POST/PATCH/PUT/DELETE` 的方法由入口直接回 405 `{"error": "method_not_allowed"}`。
 
 ### 契约产物与自动化核验

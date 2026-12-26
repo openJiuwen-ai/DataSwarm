@@ -59,19 +59,11 @@ function footerFrame(revision, selected, chosen, ids) {
   };
 }
 
-async function footer({ remembered, loaded = ['default-ws', 'sales', 'finance'] }) {
+async function footer({ remembered }) {
   const window = setup('http://127.0.0.1:30002/');
   window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} });
   globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   if (remembered) localStorage.setItem('dw.workspace', remembered);
-  let lists = 0;
-  globalThis.fetch = async (url) => {
-    assert.equal(url, 'http://127.0.0.1:30003/v1/workspaces?page_size=500');
-    lists += 1;
-    return Response.json({ request_id: 'r', trace_id: 't', data: {
-      items: loaded.map((id) => ({ workspace_id: id, name: id })), next_page_token: '',
-    } });
-  };
   const { WebUIInstanceView, componentCatalog, componentRendererRegistry, createMockTransport, createWebUIRuntime, store } = bundle(`
     export { WebUIInstanceView } from './src/features/webui/react/WebUIInstanceView';
     export { componentRendererRegistry } from './src/features/webui/renderer/adapters/componentRegistry';
@@ -93,8 +85,6 @@ async function footer({ remembered, loaded = ['default-ws', 'sales', 'finance'] 
     show: (...frame) => act(async () => transport.injectRenderFrame(footerFrame(...frame))),
     dispatches: transport.dispatches,
     current: () => store.getState().currentWorkspaceId,
-    names: () => store.getState().workspaces.map(({ name }) => name),
-    lists: () => lists,
     async close() {
       await act(async () => root.unmount());
       runtime.dispose();
@@ -115,7 +105,6 @@ test('a new connection is told the remembered workspace, then conversations foll
   assert.equal(view.dispatches.length, 1);
   assert.equal(view.current(), 'finance');
   assert.equal(localStorage.getItem('dw.workspace'), 'finance');
-  assert.deepEqual(view.names(), ['default-ws', 'sales', 'finance']);
   await view.close();
 });
 
@@ -133,7 +122,6 @@ test('an unavailable workspace list leaves the remembered workspace alone', asyn
   const view = await footer({ remembered: 'sales' });
   await view.show(1, 'default-ws', false, []);
   assert.equal(view.dispatches.length, 0);
-  assert.equal(view.lists(), 0);
   assert.equal(view.current(), 'sales');
   await view.close();
 });

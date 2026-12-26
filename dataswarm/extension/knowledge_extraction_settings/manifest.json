@@ -1,0 +1,48 @@
+{
+  "package_type": "extension",
+  "schemaVersion": 1,
+  "package": {
+    "id": "dataswarm.knowledge-extraction.settings",
+    "version": "1.0.0",
+    "domain": "agentserver",
+    "displayName": "DataSwarm 知识提取模型设置",
+    "description": "在设置→模型里配置知识提取和文档抽取使用的专用模型；未配置时使用对话主模型。"
+  },
+  "extensions": [
+    {
+      "id": "extraction-settings",
+      "runtime": "backend",
+      "module": "entry.py"
+    }
+  ],
+  "ui": {
+    "apiVersion": 1,
+    "items": [
+      {
+        "id": "extraction",
+        "type": "web.slot.contribution",
+        "slot": "application.settings",
+        "kind": "section",
+        "location": {"menu": "models"},
+        "title": {"zh": "知识提取模型", "en": "Knowledge extraction model"}
+      },
+      {
+        "id": "config",
+        "type": "web.slot.contribution",
+        "slot": "application.settings",
+        "kind": "item",
+        "scope": "application",
+        "renderer": {"kind": "webui-tree"},
+        "location": {
+          "menu": "models",
+          "section": "dataswarm.knowledge-extraction.settings::extraction"
+        },
+        "title": {"zh": "知识提取模型", "en": "Knowledge extraction model"},
+        "description": {
+          "zh": "数据源接入后自动提炼业务知识、以及文档导入后提取知识时使用的模型；未配置时默认使用对话主模型。",
+          "en": "Model used to distill business knowledge from onboarded datasources and to extract knowledge from documents; falls back to the primary chat model when not configured."
+        }
+      }
+    ]
+  }
+}

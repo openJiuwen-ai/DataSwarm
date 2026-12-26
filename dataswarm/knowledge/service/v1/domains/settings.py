@@ -233,16 +233,20 @@ def read_extraction(req: V1Request) -> dict:
     return extraction_llm.read_extraction_config()
 
 
+_EXTRACTION_CHANNEL_BODY = Obj({
+    "model_name": Str(required=True, min_length=1, max_length=256),
+    "api_key": Str(required=True, min_length=1, max_length=4096),
+    "api_base": Str(required=True, min_length=1, max_length=2048),
+    "client_provider": Str(default="OpenAI", max_length=64),
+    "enable_thinking": Any_(description="思考开关：布尔，或 1/true/yes/on/enabled 这类文本"),
+}, additional=False)
+_EXTRACTION_TESTED = Obj({"ok": Bool(), "model": Str(), "protocol": Str()}, additional=False)
+
+
 @route(
     "PUT", "/v1/settings/knowledge-extraction", operation_id="replaceKnowledgeExtractionSettings",
     summary="保存知识抽取专用的模型配置", tags=(TAG,), capability=CAP_SETTINGS,
-    body=Obj({
-        "model_name": Str(required=True, min_length=1, max_length=256),
-        "api_key": Str(required=True, min_length=1, max_length=4096),
-        "api_base": Str(required=True, min_length=1, max_length=2048),
-        "client_provider": Str(default="OpenAI", max_length=64),
-        "enable_thinking": Any_(description="思考开关：布尔，或 1/true/yes/on/enabled 这类文本"),
-    }, additional=False),
+    body=_EXTRACTION_CHANNEL_BODY,
     response=_EXTRACTION, legacy=("POST /api/dataagent/knowledge/extraction-config",),
 )
 def save_extraction(req: V1Request) -> dict:
@@ -250,6 +254,20 @@ def save_extraction(req: V1Request) -> dict:
         return extraction_llm.save_extraction_config(dict(req.body))
     except ValueError as exc:
         raise ApiError(BAD_REQUEST.code, str(exc)) from exc
+
+
+@route(
+    "POST", "/v1/settings/knowledge-extraction:test", operation_id="testKnowledgeExtractionSettings",
+    summary="用提交的模型配置做一次连接测试，不保存", tags=(TAG,), capability=CAP_SETTINGS,
+    body=_EXTRACTION_CHANNEL_BODY, response=_EXTRACTION_TESTED,
+)
+def test_extraction(req: V1Request) -> dict:
+    try:
+        return extraction_llm.test_extraction_connection(dict(req.body))
+    except ValueError as exc:
+        raise ApiError(BAD_REQUEST.code, str(exc)) from exc
+    except extraction_llm.ExtractionLLMError as exc:
+        raise ApiError(CONFIG_CONNECTION_FAILED.code, str(exc)) from exc
 
 
 @route(

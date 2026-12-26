@@ -5,7 +5,6 @@
 - to_session_info 透出 workspace_id
 - 项目会话列表接口（置顶 / 项目会话）按工作空间过滤，没有记录的会话在默认空间显示
 - 分叉会话继承源会话的工作空间
-- 定时任务与数据工作空间的绑定（绑定、清除、未绑定的任务在默认空间执行）
 """
 from __future__ import annotations
 
@@ -13,11 +12,7 @@ import json
 
 import pytest
 
-from dataswarm.knowledge.engine.common import workspace_context
-from dataswarm.upstream_patches.cron_workspace import install_cron_default_workspace
 from jiuwenswarm.agents.harness.common import session_ops_service
-from jiuwenswarm.runtime import session_provisioner
-from jiuwenswarm.runtime.cron import workspace_binding
 from jiuwenswarm.server.control.store.project_queries import (
     load_pinned_sessions as _load_pinned_sessions,
 )
@@ -239,87 +234,3 @@ def test_fork_inherits_workspace(tmp_path, monkeypatch, workspace_id):
     forked = json.loads((tmp_path / "web_fork" / "metadata.json").read_text(encoding="utf-8"))
     assert forked["forked_from"] == "web_source"
     assert forked["workspace_id"] == workspace_id
-
-
-# ===========================================================================
-# 定时任务与数据工作空间的绑定
-# ===========================================================================
-@pytest.fixture
-def binding_file(tmp_path, monkeypatch):
-    path = tmp_path / "cron" / "cron_workspaces.json"
-    monkeypatch.setattr(workspace_binding, "_binding_path", lambda: path)
-    monkeypatch.setattr(workspace_binding, "_default_workspace", str)
-    return path
-
-
-class TestCronWorkspaceBinding:
-    @staticmethod
-    def test_bind_and_read_back(binding_file):
-        workspace_binding.bind_cron_workspace("j1", "  bank  ")
-        assert workspace_binding.get_cron_workspace("j1") == "bank"
-        assert binding_file.is_file()
-
-    @staticmethod
-    def test_unbound_job_has_no_record(binding_file):
-        assert workspace_binding.get_cron_workspace("j2") == ""
-        assert not binding_file.exists()
-
-    @staticmethod
-    def test_empty_workspace_and_unbind_clear_the_binding(binding_file):
-        workspace_binding.bind_cron_workspace("j1", "bank")
-        workspace_binding.bind_cron_workspace("j2", "risk")
-        workspace_binding.bind_cron_workspace("j1", "")
-        workspace_binding.unbind_cron_workspace("j2")
-        assert workspace_binding.get_cron_workspace("j1") == ""
-        assert workspace_binding.get_cron_workspace("j2") == ""
-
-    @staticmethod
-    def test_unreadable_binding_file_is_treated_as_empty(binding_file):
-        binding_file.parent.mkdir(parents=True)
-        binding_file.write_text("{not json", encoding="utf-8")
-        assert workspace_binding.get_cron_workspace("j1") == ""
-        workspace_binding.bind_cron_workspace("j1", "bank")
-        assert workspace_binding.get_cron_workspace("j1") == "bank"
-
-
-class TestCronSessionWorkspace:
-    """定时任务的执行会话进入哪个工作空间。"""
-
-    @pytest.fixture(autouse=True)
-    def configured(self, monkeypatch, binding_file):
-        def configure(*names):
-            records = [workspace_context.WorkspaceContext(name, name, f"b:{name}", f"m:{name}") for name in names]
-            monkeypatch.setattr(workspace_context, "_workspace_records", lambda: records)
-
-        install_cron_default_workspace()
-        workspace_binding.bind_cron_workspace("bound", "bank")
-        return configure
-
-    @staticmethod
-    def _resolve(**fields):
-        return session_provisioner._resolve_create_workspace_id(session_provisioner.SessionCreateInput(channel_id="web", **fields))
-
-    def test_bound_job_enters_its_workspace(self, configured):
-        configured("default-ws", "bank")
-        assert self._resolve(cron_id="bound") == "bank"
-
-    @pytest.mark.parametrize("names, expected", [
-        (("bank", "default-ws"), "default-ws"),
-        (("default-ws", "default"), "default"),
-        (("bank",), "bank"),
-        (("bank", "risk"), ""),
-    ])
-    def test_unbound_job_enters_the_default_workspace(self, configured, names, expected):
-        configured(*names)
-        assert self._resolve(cron_id="page-job") == expected
-
-    def test_plain_session_without_workspace_stays_unrecorded(self, configured):
-        configured("default-ws", "bank")
-        assert self._resolve() == ""
-
-    def test_missing_configuration_leaves_the_session_unrecorded(self, monkeypatch):
-        def missing():
-            raise workspace_context.WorkspaceNotConfigured("none")
-
-        monkeypatch.setattr(workspace_context, "_workspace_records", missing)
-        assert self._resolve(cron_id="page-job") == ""

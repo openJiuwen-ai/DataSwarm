@@ -136,6 +136,11 @@ def _apply_defaults() -> None:
     if exe_dir and exe_dir not in (os.environ.get("PATH") or "").split(path_sep):
         os.environ["PATH"] = exe_dir + path_sep + (os.environ.get("PATH") or "")
         logger.info("[dataswarm-boot] PATH 前置服务 Python 目录: %s", exe_dir)
+    # 冻结形态：写 runtime/bin/python(.cmd) 别名并前插 PATH，让 skill 文档的字面
+    # `python xxx.py` 落到本产品 exe；非冻结形态无操作。
+    from dataswarm.python_alias import ensure_frozen_python_alias
+
+    ensure_frozen_python_alias()
     if _protect_analysis_results(Path(os.environ["JIUWENSWARM_DATA_DIR"]) / "config" / "config.yaml"):
         logger.info("[dataswarm-boot] 配置的卸载受保护名单已补上 %s", _PROTECTED_RESULT_READ)
 

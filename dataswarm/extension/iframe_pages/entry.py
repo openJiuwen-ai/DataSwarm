@@ -15,6 +15,7 @@ from typing import Any
 
 from openjiuwen.core.events import Event, EventHandler, EventHandlerOps, EventNext, HandlerLevel
 from openjiuwen.core.extension import ExtensionRegistrar
+from openjiuwen.core.extension.data import StateRef
 
 from jiuwenswarm.extensions_v2.webui.constants import CODE_DELIVERY_FAILED, WebUIEvent
 from jiuwenswarm.extensions_v2.webui.models import (
@@ -38,6 +39,7 @@ SLOT_FOOTER = "application.sidebar.footer"
 
 MENU_INSTANCE_PREFIX = "ds.page."
 FOOTER_INSTANCE_KEY = "ds.iframe.footer"
+WORKSPACE_STATE_KEY = "selected_workspace"
 
 PAGES: tuple[tuple[str, str, str, str], ...] = (
     ("data-management", "数据资产", "Data Assets", "database"),
@@ -115,6 +117,7 @@ class PluginState:
     menu_targets: dict[str, Any] = field(default_factory=dict)
     main_targets: dict[str, Any] = field(default_factory=dict)
     footer_target: Any | None = None
+    state_restored: bool = False
 
 
 class DataSwarmIframePages:
@@ -151,6 +154,44 @@ class DataSwarmIframePages:
             logger.warning("[dataswarm-iframe] ui.render failed", exc_info=True)
             return False
         return output is not None and output.status is RenderStatus.DELIVERED
+
+    @staticmethod
+    def _workspace_state_ref(package_id: str) -> StateRef:
+        return StateRef(package=package_id, key=WORKSPACE_STATE_KEY, scope="application")
+
+    async def _restore_workspace(self, state: PluginState, ops: EventHandlerOps, package_id: str) -> None:
+        """Restore the last selected workspace from durable plugin state once per connection."""
+        if state.state_restored:
+            return
+        state.state_restored = True
+        try:
+            state_ops = ops.state
+        except Exception:  # noqa: BLE001 - state namespace is optional in lightweight hosts
+            return
+        try:
+            snapshot = await state_ops.get(self._workspace_state_ref(package_id))
+        except Exception:
+            logger.warning("[dataswarm-iframe] workspace state unreadable", exc_info=True)
+            return
+        value = getattr(snapshot, "value", None)
+        if not getattr(snapshot, "exists", False) or not isinstance(value, dict):
+            return
+        workspace_id = str(value.get("workspace_id") or "").strip()
+        if workspace_id:
+            state.footer.current = workspace_id
+            state.footer.chosen = True
+
+    async def _persist_workspace(self, ops: EventHandlerOps, package_id: str, workspace_id: str) -> None:
+        if not workspace_id:
+            return
+        try:
+            state_ops = ops.state
+        except Exception:  # noqa: BLE001 - state namespace is optional in lightweight hosts
+            return
+        try:
+            await state_ops.set(self._workspace_state_ref(package_id), {"workspace_id": workspace_id})
+        except Exception:
+            logger.warning("[dataswarm-iframe] workspace state not saved", exc_info=True)
 
     def _make_ready(self, slot_id: str) -> EventHandler:
         async def on_ready(event: Event, ops: EventHandlerOps | None, next_handler: EventNext) -> UiActionOutput:
@@ -193,6 +234,7 @@ class DataSwarmIframePages:
                 target = replace(request.target, package_id=package_id, instance_key=instance_key)
                 state.main_targets[instance_key] = target
                 async with state.footer.lock:
+                    await self._restore_workspace(state, ops, package_id)
                     if not state.footer.workspaces:
                         await self._workspaces.reload(state.footer)
                 root = self.build_main_root(state, page_id)
@@ -203,6 +245,7 @@ class DataSwarmIframePages:
             target = replace(request.target, package_id=package_id, instance_key=FOOTER_INSTANCE_KEY)
             state.footer_target = target
             async with state.footer.lock:
+                await self._restore_workspace(state, ops, package_id)
                 await self._workspaces.reload(state.footer)
                 delivered = await self._render(ops, target, footer_root(state.footer))
             if not delivered:
@@ -261,6 +304,8 @@ class DataSwarmIframePages:
                 return UiActionOutput(accepted=False, status="invalid_action")
             state.footer_target = replace(request.target, package_id=ops.package_metadata.package_id,
                                           instance_key=FOOTER_INSTANCE_KEY)
+            if footer.chosen and footer.current != previous:
+                await self._persist_workspace(ops, ops.package_metadata.package_id, footer.current)
             await self._render(ops, state.footer_target, footer_root(footer))
             if footer.current != previous:
                 # Keep-mounted pages do not remount on workspace change: re-render every mounted iframe.
