@@ -147,7 +147,7 @@ def test_host_operations_accept_only_this_machine_with_the_instance_token():
 
 def test_analysis_actions_are_bounded_and_need_no_idempotency_key():
     actions = [op for op in _operations().values() if "{session_id}" not in op.path]
-    assert len(actions) == 13
+    assert len(actions) == 14
     for op in actions:
         assert op.security == "local" and not op.side_effects, op.operation_id
         if op.body is not None:

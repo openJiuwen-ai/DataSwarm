@@ -1,0 +1,51 @@
+:root {
+  --color-surface-page: #f5f7f9;
+  --color-surface-card: #ffffff;
+  --color-text-primary: #191919;
+  --color-text-chat: #3f3f46;
+  --color-text-secondary: #777777;
+  --color-text-link: #0067d1;
+  --color-border-default: #e4e4e7;
+  --color-border-hover: #a1a1aa;
+  --color-border-accent: rgba(37, 99, 235, 0.5);
+  --color-action-primary-subtle: rgba(37, 99, 235, 0.12);
+  --color-action-secondary: #f4f4f5;
+  --color-datasource-selected: #f0f7ff;
+  --color-feedback-success: #16a34a;
+  --color-feedback-success-subtle: rgba(22, 163, 74, 0.1);
+  --color-feedback-warning: #d97706;
+  --color-feedback-warning-subtle: rgba(217, 119, 6, 0.1);
+  --color-feedback-danger: #dc2626;
+  --color-chat-accent: #1476ff;
+  --effect-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --effect-shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.04);
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-family: var(--font-body);
+}
+
+.analysis-panel-page {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface-card);
+  overflow: hidden;
+}
+
+.analysis-panel-empty {
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.7;
+}

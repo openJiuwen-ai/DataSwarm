@@ -2822,6 +2822,88 @@
         ]
       }
     },
+    "/v1/workspaces/{workspace_id}/analyses:events": {
+      "get": {
+        "operationId": "streamAnalysisEvents",
+        "summary": "订阅一个会话的分析进度失效事件（SSE 流）",
+        "description": "连接后先收到 sync 事件（当前会话的分析编号与 revision），之后每次提交收到 invalidate 事件（analysis_id、revision），15 秒无事件时发心跳注释行；客户端断开即释放订阅。成功时直接返回 text/event-stream，不使用 JSON 信封。",
+        "tags": [
+          "analyses"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "query",
+            "required": true,
+            "description": "产品会话编号",
+            "schema": {
+              "type": "string",
+              "description": "产品会话编号",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-Sent Events 流：event 为事件名，data 为 JSON 对象；`data` 的公共字段见接口说明",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "analysis:read",
+        "x-scope": "workspace",
+        "x-idempotency": "none",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
     "/v1/workspaces/{workspace_id}/analysis-sessions/{session_id}:begin": {
       "post": {
         "operationId": "beginAnalysisSession",

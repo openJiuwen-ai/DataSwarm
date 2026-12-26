@@ -35,11 +35,18 @@ logger = logging.getLogger(__name__)
 
 _MD_LINE_PREFIX = re.compile(r"(?:#{1,6}|[-*+]|\d{1,3}\.)[ \t]+")
 _HEADING_LINE = re.compile(r"^#{1,6}[ \t]+(.+?)\s*$", re.MULTILINE)
+# Typographic quotes the model tends to emit when quoting ASCII-quoted source
+# text; fold them so both sides compare equal without changing the span.
+_QUOTE_FOLDS = {
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u2032": "'", "\uff07": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"', "\u2033": '"', "\uff02": '"',
+}
 
 
 def _normalized_with_positions(value: str) -> tuple[str, list[int]]:
-    """Strip markdown marks (emphasis/inline code/heading and list prefixes) and
-    collapse whitespace, keeping each output character's original-text offset."""
+    """Strip markdown marks (emphasis/inline code/heading and list prefixes),
+    collapse whitespace, and fold typographic quotes to ASCII, keeping each
+    output character's original-text offset."""
     out: list[str] = []
     positions: list[int] = []
     pending_space = False
@@ -69,7 +76,7 @@ def _normalized_with_positions(value: str) -> tuple[str, list[int]]:
             out.append(" ")
             positions.append(i)
             pending_space = False
-        out.append(ch)
+        out.append(_QUOTE_FOLDS.get(ch, ch))
         positions.append(i)
         i += 1
     return "".join(out), positions
@@ -80,10 +87,11 @@ def _locate_quote(text: str, quote: str) -> tuple[int, int]:
 
     LLMs routinely drop markdown marks (``**``/backticks/list numbering) when
     quoting "verbatim", so bolded definitions — usually the most important
-    ones — fail a byte-exact search. The fallback normalizes both sides and
-    maps the hit back onto original-text offsets. Returns ``(-1, -1)`` when
-    unmatched; quotes normalizing to under 2 characters are treated as
-    unmatched (too short to trust a fuzzy hit).
+    ones — fail a byte-exact search. They also normalize ASCII quotes to
+    typographic ``“”``/``‘’``. The fallback normalizes both sides (markdown,
+    whitespace, quote forms) and maps the hit back onto original-text offsets.
+    Returns ``(-1, -1)`` when unmatched; quotes normalizing to under 2
+    characters are treated as unmatched (too short to trust a fuzzy hit).
     """
     pos = text.find(quote)
     if pos >= 0:

@@ -6,7 +6,7 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `jiuwenswarm/channels/web/frontend/src/{features,components,stores,services}`；基座前端由 patch 恢复，目录内不生成产品 AGENTS.md |
-| 最近一次修订日期 | 2026-12-14 |
+| 最近一次修订日期 | 2026-12-24 |
 | 关联 feature | F_07_ontology-workbench.md |
 
 ## 范围 / 边界
@@ -18,10 +18,11 @@
 ## 不变量
 
 1. **展示只读**：页面不为补资料自动取数、召回、检查或运行模型。本体工作台显式保存写语义元数据；显式“读取前10行”执行有界只读预览，“检验使用”执行召回，不生成分析答案。
-2. 分析状态由 App **单次读取并共享**给过程卡和右侧页签，不各自重复请求。
-3. `useAnalysisWorkbench` 收到 `chat.analysis_updated` 后合并刷新，**只允许一个请求在途**；连接正常时无周期轮询，断线每 6.5 秒兜底，重连/聚焦补读，失败保留旧数据并重试。
-4. 工作台随业务阶段自动打开；手动选标签后暂停跟随，关闭后同一分析不反复弹出。
-5. 工作依据并入 `ToolPanel/ExpandedPanel` 的同一右侧工作区，与任务、产物页签切换，默认对话/工作区各占 50%，可拖拽及全屏；收起态保留工作依据入口，ChatPanel 内不再嵌套第二个面板。
+2. 分析依据面板是独立适配页（`dataswarm/adapters/jiuwenswarm/analysis_panel/`），由 AgentServer 插件通过 `conversation.panel.right` 推 `Iframe` 加载，展示面各自通过知识引擎公开接口读取状态，不依赖宿主 App 共享状态。
+3. 面板页面通过 `GET /v1/workspaces/{workspace_id}/analyses?session_id=...` 读取只读投影（`/v1` 信封的 `data.items`），并订阅知识引擎 SSE `GET /v1/workspaces/{workspace_id}/analyses:events?session_id=...`；收到 `sync` / `invalidate` 后按 revision 去重，**只允许一个请求在途**；连接正常时无周期轮询，断线每 6.5 秒兜底，重连/聚焦补读，失败保留旧数据并重试。
+4. 右侧插件页签由 `open_when`（`tool.call:analysis_task` / `tool.done:analysis_task`）在会话内首次分析时自动打开；后续由入口卡或用户点击页签打开，宽度使用宿主默认布局。手动选标签后暂停跟随，关闭后同一分析不反复弹出。
+5. 会话入口卡由插件通过 `conversation.session.content.after` 推送到最终回复后。卡片优先显示标准化问题，附带识别概念、任务进度、前三项子任务及状态、已记录的 SQL 条数和报告交付状态。优先展示报告摘要，暂无报告时可展示阶段判断。只读现有数据，原始 SQL 与完整记录留在面板内。使用宿主原生的 `outputOrder.requestId` 标识回复槽位。缺少该标识的旧消息不补挂卡片。插件通过 `conversation.header.actions` 在对话右上方展示状态和任务进度。两处均打开本会话右侧插件页签，面板内产物就地预览。侧栏没有独立分析追踪页。
+   默认展示当前工作空间与会话中最近一条有效记录。仅当一条记录仍在执行、revision 为 0、没有意图、上下文、任务或报告且已超过自身 wall_seconds 时，才跳过该空登记并提示正在查看历史分析。可在选择器中切回原记录，四个选项卡始终基于同一条分析。
 6. `WorkflowProgress/WorkflowOverview` 位于对应提问的对话过程卡中，独立一行"执行过程"默认收起，执行中用转圈图标及实际活动任务/阶段预览；完成后停止转圈，点击整行回看横向自适应依赖图。子任务标题、状态、详情链接独立保留；交付全文在右侧详情。任务边来自 `depends_on`；**不把 SQL 成功当任务完成**，不编造未记录的报告依赖。
 7. 新增工作台交互**固定使用产品动效**，不跟随系统减少动态效果设置；历史内容不重播，不修改执行状态或引入模型调用。
 8. `ProgressiveText` 将新文字按长度在 0.48–2.2 秒内分批呈现；折叠详情打开时才挂载正文；预留完整布局避免滚动跳变。
@@ -41,11 +42,12 @@
 
 ## 接口契约
 
-- `features/`：`chatTimeline`（会话）、`analysisWorkbench`（工作台）、`analysisTrace`（分析追踪）、`semanticBrowser`（语义浏览）、`dataAsset`/`datasource`/`metricsV2`（数据资产）、`governance`（治理）等。
+- `features/`：`chatTimeline`（会话）、`semanticBrowser`（语义浏览）、`dataAsset`/`datasource`/`metricsV2`（数据资产）、`governance`（治理）等。
+- 分析依据面板与入口卡：`dataswarm/adapters/jiuwenswarm/analysis_panel/`（定制模块，含插件与 iframe 页面）。
 - `components/`：`ArtifactsPanel`、`CronPanel`、`ToolPanel`/`ExpandedPanel` 等。
 - `stores/`：`chatStore`、`agentCatalogStore`、`connectorStore`、`cronStore`、`datasourceWorkspaceStore`、`goalStore`、`harnessStore` 等。
 - `services/`：`streamDeltaBatcher`、`webClient`、`sessionEventGate` 等。
-- 通知事件：`chat.analysis_updated`（会话/空间/分析 ID/版本）→ `useAnalysisWorkbench`。
+- 事件流：知识引擎 SSE `/v1/workspaces/{workspace_id}/analyses:events?session_id=...` 推送 `sync`（当前分析的编号与 revision）和 `invalidate`（分析 ID 与 revision）。
 
 ## 数据结构 / 状态机
 
@@ -55,5 +57,5 @@
 
 ## 与其它 spec 的关系
 
-- 上游：S09 提供 `trace_view` 投影与通知事件；S02 提供分析状态。
+- 上游：S09 提供 `trace_view` 投影与失效通知；S02 提供分析状态；S08 提供分析事件流接口。
 - 关联：S13 约束前端不重放/不改写历史；S12 约束技能提示不投影到前端。

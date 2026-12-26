@@ -58,7 +58,8 @@
 - 文档抽取和派生深化默认使用对话的主模型，也可以为它们单独指定模型（环境变量，或者 `knowledge.yaml` 里的 `knowledge_extraction` 设置）。
 - 文档抽取和知识派生都是提交之后立即返回。派生任务的状态每次变化都写进元数据库，进程重启之后可以读回；重启之前没有跑完的任务，读回时记为失败并注明被中断。
 - 上传的文档放在导入目录里，单个文件不超过 30 MiB。解析 PDF、DOCX 时限制解压之后的大小，超过限制时拒绝并说明原因。
-- 从数据结构派生时，像业务对象的表会另派生一条绑定到整张表的候选：这张表有标识列，除标识和技术列之外至少有一列有业务含义，并且表名不像临时、备份、日志或归档表。数据源配置 `derive_entities` 可以关闭这项派生，默认开启。模型在同一次逐表调用里为它命名并给出定义；没有定义的候选保留模板原文，不自动发布。
+- 从数据结构派生时，L1（不调用模型）只派生时间维度占位候选和像业务对象的表级实体候选；普通文本列不再生成占位，深化时由模型从表结构中选择并定义业务列，模型给出定义才创建候选。表级实体候选的规则：这张表有标识列，除标识和技术列之外至少有一列有业务含义，并且表名不像临时、备份、日志或归档表。数据源配置 `derive_entities` 可以关闭表级实体派生，默认开启。模型在同一次逐表调用里为表级实体命名并给出定义；没有定义的候选保留模板原文，不自动发布。
+- 深化提示词超字符预算时按列拆成多批调用模型，不丢弃列；单批内先降级样例再截断列名/类型并标记 `truncated`。
 
 ## 改哪里，验证哪里
 
@@ -69,7 +70,7 @@
 | 文档上传、解析、大小限制 | `tests/unit_tests/dataagent/test_document_import_guardrails.py`、`test_document_cleaning.py` |
 | 后台抽取、成本确认 | `tests/unit_tests/dataagent/test_knowledge_extraction_jobs.py`、`test_knowledge_extraction_retry.py` |
 | 调用模型的客户端 | `tests/unit_tests/dataagent/test_extraction_llm.py` |
-| 从数据结构派生 | `tests/unit_tests/dataagent/test_schema_candidates.py`、`test_schema_enrichment.py`、`test_knowledge_schema_enrichment_timeout.py` |
+| 从数据结构派生 | `tests/unit_tests/dataagent/test_schema_candidates.py`、`test_schema_enrichment.py`、`test_knowledge_schema_enrichment_scale.py`、`test_knowledge_schema_enrichment_timeout.py` |
 | 和已有知识的关系判定 | `tests/unit_tests/dataagent/test_knowledge_conflict_ladder.py` |
 | 分析时怎么使用知识 | `tests/unit_tests/web/test_analysis_knowledge_flow.py` |
 

@@ -46,6 +46,9 @@ class LocalTransport:
             raw_body=body or b"",
             principal=self.principal,
         ))
+        if response.stream is not None:
+            response.stream.close()
+            raise RuntimeError("SSE 流式接口只能经 HTTP 调用")
         return response.status, response.body, {key.lower(): value for key, value in response.headers.items()}
 
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -114,9 +114,29 @@ class V1Request:
 
 
 @dataclass
+class EventStream:
+    """一次 SSE 流式响应：迭代给出 ``(事件名, JSON 数据)`` 帧，``None`` 表示心跳。
+
+    由 HTTP 传输层写出；进程内传输不承载流式响应。
+    """
+
+    frames: Iterator[tuple[str, dict[str, Any]] | None]
+
+    def close(self) -> None:
+        """Stop the producer so its ``finally`` releases subscriptions."""
+        close = getattr(self.frames, "close", None)
+        if close is not None:
+            close()
+
+
+@dataclass
 class V1Response:
-    """一次 ``/v1`` 响应：HTTP 状态、JSON 对象和额外的响应头。"""
+    """一次 ``/v1`` 响应：HTTP 状态、JSON 对象和额外的响应头。
+
+    ``stream`` 非空时表示 SSE 流式响应（``streaming=True`` 的接口），此时不使用 JSON 信封。
+    """
 
     status: int
     body: dict[str, Any]
     headers: dict[str, str] = field(default_factory=dict)
+    stream: EventStream | None = None

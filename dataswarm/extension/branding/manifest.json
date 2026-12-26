@@ -1,0 +1,36 @@
+{
+  "package_type": "extension",
+  "schemaVersion": 1,
+  "package": {
+    "id": "dataswarm.branding",
+    "version": "1.0.0",
+    "domain": "webui",
+    "displayName": "DataSwarm 品牌外观",
+    "description": "以 WebUI 外观部件提供 DataSwarm 品牌名、欢迎区配图、欢迎语与助手头像。"
+  },
+  "appearance": {
+    "identity": {
+      "name": "DataSwarm"
+    },
+    "welcome": {
+      "modes": {
+        "work": {
+          "zh": "你的智能数据工作伙伴",
+          "en": "your intelligent data work partner"
+        }
+      }
+    },
+    "mascot": {
+      "src": "assets/welcome.svg"
+    },
+    "teamMemberAvatars": [
+      {
+        "role": "leader",
+        "default": "assets/assistant-avatar.png"
+      }
+    ],
+    "replyAvatar": {
+      "default": "assets/assistant-avatar.png"
+    }
+  }
+}

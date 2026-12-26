@@ -1,97 +1,20 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""Commit notifications, production port resolution and authenticated WS relay."""
+"""Commit notifications, bounded subscriber queues and the SSE event stream."""
 
-from unittest.mock import AsyncMock, Mock
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from dataswarm.knowledge.engine.analysis import notify, task_store
-from jiuwenswarm.gateway.channel_manager.web import analysis_http
+from dataswarm.knowledge.service.v1.http import sse_frame, write_response
+from dataswarm.knowledge.service.v1.request import V1Request, V1Response
 
 
-@pytest.mark.parametrize(
-    "env,expected",
-    [
-        # 没有任何配置时不推算网关端口，也就不发通知
-        ({}, ""),
-        ({"WEB_PORT": "27123"}, "http://127.0.0.1:27123/internal/analysis/notify"),
-        ({"JIUWENSWARM_WEB_PORT": "31234"}, "http://127.0.0.1:31234/internal/analysis/notify"),
-        (
-            {"WEB_PORT": "27123", "JIUWENSWARM_WEB_PORT": "31234"},
-            "http://127.0.0.1:27123/internal/analysis/notify",
-        ),
-        (
-            {"WEB_PORT": "27123", "GATEWAY_URL": "http://localhost:28123"},
-            "http://localhost:28123/internal/analysis/notify",
-        ),
-        ({"ANALYSIS_NOTIFY_URL": "http://127.0.0.1:29123/custom"}, "http://127.0.0.1:29123/custom"),
-    ],
-)
-def test_notification_uses_production_instance_config(monkeypatch, env, expected):
-    for key in ("WEB_PORT", "JIUWENSWARM_WEB_PORT", "GATEWAY_URL", "ANALYSIS_NOTIFY_URL"):
-        monkeypatch.delenv(key, raising=False)
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-    assert notify.resolve_notify_url() == expected
-
-
-def test_no_notification_without_a_configured_gateway(monkeypatch):
-    """没有配置网关地址时不发通知，也不尝试连接；分析结果照常保存。"""
-    for key in ("WEB_PORT", "JIUWENSWARM_WEB_PORT", "GATEWAY_URL", "ANALYSIS_NOTIFY_URL"):
-        monkeypatch.delenv(key, raising=False)
-    connection = Mock()
-    monkeypatch.setattr(notify.http.client, "HTTPConnection", connection)
-    assert notify.send({"analysis_id": "a", "session_id": "s", "workspace_id": "w", "revision": 1}) is False
-    connection.assert_not_called()
-
-
-def test_only_committed_changes_publish_and_notification_failure_does_not_undo_commit(monkeypatch, semantic_db):
-    monkeypatch.setattr(task_store, "_ensure", lambda: None)
-    publications = []
-
-    def published(state, owner):
-        # This separate connection can already read the committed revision.
-        publications.append((task_store.get(state["analysis_id"])["revision"], owner))
-
-    monkeypatch.setattr(notify, "publish", published)
-    task_store.create({"analysis_id": "push-check", "workspace_id": "default", "revision": 0}, "owner")
-    with task_store.mutate("push-check") as state:
-        state["value"] = "saved"
-    assert publications == [(0, "owner"), (1, "owner")]
-    with pytest.raises(ValueError):
-        with task_store.mutate("push-check") as state:
-            state["value"] = "rollback"
-            raise ValueError("rollback")
-    assert len(publications) == 2
-    assert task_store.get("push-check")["value"] == "saved"
-    monkeypatch.setattr(notify, "publish", Mock(side_effect=OSError("unavailable")))
-    with task_store.mutate("push-check") as state:
-        state["value"] = "still committed"
-    assert task_store.get("push-check")["value"] == "still committed"
-
-
-def test_gateway_relay_validates_origin_token_and_sends_only_identifiers(monkeypatch):
-    monkeypatch.setattr("dataswarm.knowledge.service.internal_auth.get_struct_change_token", lambda: "test-token")
-    monkeypatch.setattr(analysis_http, "_session_exists", lambda _: True)
-    channel = Mock()
-    channel._clients_for_session.return_value = {object()}
-    channel.send_session_event = AsyncMock()
-    app = FastAPI()
-    analysis_http.attach_analysis_routes(app, channel)
-    client = TestClient(app, client=("127.0.0.1", 12345))
-    payload = {"session_id": "owner", "workspace_id": "space", "analysis_id": "a", "revision": 4}
-    headers = {"X-Jiuwen-Struct-Change-Token": "test-token"}
-    assert client.post(analysis_http.NOTIFY_PATH, json=payload).status_code == 401
-    response = client.post(analysis_http.NOTIFY_PATH, json={**payload, "secret": "excluded"}, headers=headers)
-    assert response.status_code == 200
-    assert response.json() == {"ok": True, "delivered": 1}
-    channel.send_session_event.assert_awaited_once_with("owner", "chat.analysis_updated", payload)
-    assert client.post(analysis_http.NOTIFY_PATH, json={**payload, "revision": -1}, headers=headers).status_code == 400
-    assert client.post(analysis_http.NOTIFY_PATH, content="invalid", headers=headers).status_code == 400
-    outsider = TestClient(app, client=("10.0.0.5", 12345))
-    assert outsider.post(analysis_http.NOTIFY_PATH, json=payload, headers=headers).status_code == 403
+def _payload(analysis_id: str = "a", session_id: str = "s", workspace_id: str = "w", revision: int = 1) -> dict:
+    return {"analysis_id": analysis_id, "session_id": session_id, "workspace_id": workspace_id, "revision": revision}
 
 
 def test_publish_coalesces_revisions_without_business_payload(monkeypatch):
@@ -112,102 +35,177 @@ def test_publish_coalesces_revisions_without_business_payload(monkeypatch):
     ]
 
 
-def test_notification_http_transport_works_on_an_arbitrary_production_port(monkeypatch):
-    import json
-    from http.server import BaseHTTPRequestHandler, HTTPServer
-    from threading import Thread
+def test_only_committed_changes_publish_and_notification_failure_does_not_undo_commit(monkeypatch, semantic_db):
+    monkeypatch.setattr(task_store, "_ensure", lambda: None)
+    publications = []
 
-    received = []
+    def published(state, owner):
+        # This separate connection can already read the committed revision.
+        publications.append((task_store.get(state["analysis_id"])["revision"], owner))
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            received.append(
-                (
-                    self.path,
-                    self.headers.get("X-Jiuwen-Struct-Change-Token"),
-                    json.loads(self.rfile.read(int(self.headers["Content-Length"]))),
-                )
-            )
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b'{"ok":true}')
+    monkeypatch.setattr(notify, "publish", published)
+    task_store.create({"analysis_id": "push-check", "workspace_id": "default", "revision": 0}, "owner")
+    with task_store.mutate("push-check") as state:
+        state["value"] = "saved"
+    assert publications == [(0, "owner"), (1, "owner")]
+    with pytest.raises(ValueError), task_store.mutate("push-check") as state:
+        state["value"] = "rollback"
+        raise ValueError("rollback")
+    assert len(publications) == 2
+    assert task_store.get("push-check")["value"] == "saved"
 
-        def log_message(self, *_args):
-            pass
+    def fail_publish(*_args, **_kwargs):
+        raise OSError("unavailable")
 
-    server = HTTPServer(("127.0.0.1", 0), Handler)
-    thread = Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    monkeypatch.delenv("ANALYSIS_NOTIFY_URL", raising=False)
-    monkeypatch.delenv("GATEWAY_URL", raising=False)
-    monkeypatch.setenv("WEB_PORT", str(server.server_port))
-    monkeypatch.setattr("dataswarm.knowledge.service.internal_auth.get_struct_change_token", lambda: "test-token")
-    payload = {"analysis_id": "a", "session_id": "s", "workspace_id": "w", "revision": 5}
+    monkeypatch.setattr(notify, "publish", fail_publish)
+    with task_store.mutate("push-check") as state:
+        state["value"] = "still committed"
+    assert task_store.get("push-check")["value"] == "still committed"
+
+
+def test_dispatch_batch_stays_within_workspace_and_session():
+    matching = notify.subscribe("w", "s")
+    other_session = notify.subscribe("w", "other")
+    other_workspace = notify.subscribe("w2", "s")
     try:
-        assert notify.send(payload)
-        assert received == [(notify.NOTIFY_PATH, "test-token", payload)]
+        notify._dispatch_batch([_payload()])
+        assert matching.wait(0.1) == _payload()
+        assert other_session.wait(0.05) is None
+        assert other_workspace.wait(0.05) is None
     finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=2)
+        for subscription in (matching, other_session, other_workspace):
+            notify.unsubscribe(subscription)
 
 
-def test_real_gateway_websocket_receives_notification_only_for_owning_session(monkeypatch):
-    """The route is mounted the way the Gateway mounts it: through the extension's route wrapper."""
-    from contextlib import ExitStack
-
-    from agent_gateway.channel_manager.base import RobotMessageRouter
-    from agent_gateway.channel_manager.web import web_channel_app
-    from agent_gateway.channel_manager.web.web_connect import WebChannel, WebChannelConfig
-    from agent_gateway.extensions_v2.assembly import get_gateway_assembly, shutdown_gateway_extensions
-
-    from jiuwenswarm.extensions.dataswarm_gateway.extension import install_http_routes
-
-    # Restore the Gateway's own register_http_routes after the test.
-    monkeypatch.setattr(web_channel_app, "register_http_routes", web_channel_app.register_http_routes)
-    install_http_routes()
-    install_http_routes()  # idempotent: the routes are attached once
-    monkeypatch.setattr("dataswarm.knowledge.service.internal_auth.get_struct_change_token", lambda: "test-token")
-    monkeypatch.setattr(analysis_http, "_session_exists", lambda _: True)
-    channel = WebChannel(WebChannelConfig(enabled=True, path="/production-events"), RobotMessageRouter())
-    channel.on_message(lambda _: False)
-
-    async def ping(ws, req_id, params, session_id):
-        await channel.send_response(ws, req_id, ok=True, payload={"session_id": session_id})
-
-    channel.register_method("test.ping", ping)
-    app = web_channel_app.build_web_channel_app(channel)
-    assert [getattr(route, "path", None) for route in app.routes].count(analysis_http.NOTIFY_PATH) == 1
-    owns_extensions = get_gateway_assembly() is None
-    with TestClient(app, client=("127.0.0.1", 12345)) as client, ExitStack() as cleanup:
-        if owns_extensions:
-            # A direct TestClient bypasses WebChannel.stop(), which normally releases the install lock.
-            cleanup.callback(client.portal.call, shutdown_gateway_extensions)
-        with client.websocket_connect("/production-events?user_id=u1&session_id=owner") as owner:
-            with client.websocket_connect("/production-events?user_id=u1&session_id=other") as other:
-                for socket in (owner, other):
-                    socket.send_json({"type": "req", "id": "ping", "method": "test.ping", "params": {}})
-                    assert _response(socket, "ping")["ok"]
-                payload = {"session_id": "owner", "workspace_id": "space", "analysis_id": "a", "revision": 7}
-                response = client.post(
-                    analysis_http.NOTIFY_PATH, json=payload, headers={"X-Jiuwen-Struct-Change-Token": "test-token"}
-                )
-                assert response.json() == {"ok": True, "delivered": 1}
-                frame = owner.receive_json()
-                assert frame == {"type": "event", "event": "chat.analysis_updated", "payload": payload}
-                # The other session sees its own response and never the analysis event.
-                other.send_json({"type": "req", "id": "after", "method": "test.ping", "params": {}})
-                skipped: list[dict] = []
-                assert _response(other, "after", skipped)["ok"]
-                assert all(item.get("event") != "chat.analysis_updated" for item in skipped)
+def test_subscription_queue_is_bounded_and_drops_oldest():
+    subscription = notify.subscribe("w", "s", max_events=2)
+    try:
+        for revision in (1, 2, 3):
+            subscription.offer(_payload(revision=revision))
+        assert subscription.wait(0.1) == _payload(revision=2)
+        assert subscription.wait(0.1) == _payload(revision=3)
+        assert subscription.wait(0.01) is None
+    finally:
+        notify.unsubscribe(subscription)
 
 
-def _response(socket, req_id: str, skipped: list | None = None) -> dict:
-    """Read frames until the response to ``req_id``; protocol events such as client.declarations are skipped."""
-    for _ in range(10):
-        frame = socket.receive_json()
-        if frame.get("type") == "res" and frame.get("id") == req_id:
-            return frame
-        if skipped is not None:
-            skipped.append(frame)
-    raise AssertionError(f"no response for {req_id}")
+def test_unsubscribe_closes_queue_and_wakes_waiters():
+    subscription = notify.subscribe("w", "s")
+    notify.unsubscribe(subscription)
+    assert subscription.closed is True
+    assert subscription.wait(0.01) is None
+    notify.unsubscribe(subscription)  # idempotent
+
+
+def test_publish_reaches_subscriber_with_coalesced_revision():
+    subscription = notify.subscribe("w-live", "s-live")
+    try:
+        notify.publish({"analysis_id": "a-live", "session_id": "s-live", "workspace_id": "w-live", "revision": 1})
+        notify.publish({"analysis_id": "a-live", "session_id": "s-live", "workspace_id": "w-live", "revision": 2})
+        event = subscription.wait(2.0)
+        assert event is not None
+        assert event["analysis_id"] == "a-live"
+        assert event["revision"] == 2
+    finally:
+        notify.unsubscribe(subscription)
+
+
+def test_sse_frame_formats_event_and_json_payload():
+    frame = sse_frame("invalidate", {"analysis_id": "a", "revision": 3})
+    assert frame == 'event: invalidate\ndata: {"analysis_id":"a","revision":3}\n\n'
+
+
+class _Writer:
+    def __init__(self):
+        self.data: list[bytes] = []
+
+    def write(self, data: bytes) -> None:
+        self.data.append(data)
+
+    def flush(self) -> None:
+        pass
+
+
+class _Handler:
+    def __init__(self):
+        self.wfile = _Writer()
+        self.headers: dict[str, str] = {}
+        self.sent_headers: list[tuple[str, str]] = []
+        self.status = 0
+        self.close_connection = False
+        self.json_response = None
+        self.query = {"session_id": "s-1"}
+
+    def _query_arg(self, parsed, key):
+        return self.query.get(key)
+
+    def _write_json(self, status, payload):
+        self.status = status
+        self.json_response = payload
+
+    def send_response(self, status):
+        self.status = status
+
+    def send_header(self, key, value):
+        self.sent_headers.append((key, value))
+
+    def end_headers(self):
+        pass
+
+
+def test_sse_route_streams_sync_and_invalidations(monkeypatch):
+    from dataswarm.knowledge.service.v1.domains.analysis import stream_analysis_events
+
+    handler = _Handler()
+    events = [_payload(session_id="s-1", revision=4)]
+    unsubscribed = []
+    subscribed = []
+    fake_sub = SimpleNamespace(
+        closed=False,
+        wait=lambda timeout: events.pop(0) if events else setattr(fake_sub, "closed", True) or None,
+    )
+    monkeypatch.setattr(notify, "subscribe", lambda workspace_id, session_id: subscribed.append(
+        (workspace_id, session_id)) or fake_sub)
+    monkeypatch.setattr(notify, "unsubscribe", lambda subscription: unsubscribed.append(subscription))
+    monkeypatch.setattr(task_store, "list_states", lambda **kwargs: [{"analysis_id": "a-1", "revision": 2}])
+    request = V1Request(
+        method="GET",
+        path="/v1/workspaces/w-1/analyses:events",
+        workspace_id="w-1",
+        params={"session_id": "s-1"},
+    )
+    stream = stream_analysis_events(request)
+    write_response(handler, V1Response(200, {}, headers={"X-Request-Id": "req-stream"}, stream=stream))
+    body = b"".join(handler.wfile.data).decode("utf-8")
+    assert handler.status == 200
+    assert subscribed == [("w-1", "s-1")]
+    assert "event: sync" in body
+    sync_line = next(line for line in body.splitlines() if line.startswith("event: sync"))
+    assert sync_line == "event: sync"
+    sync_payload = json.loads(body[body.index("event: sync") :].split("data: ", 1)[1].split("\n\n", 1)[0])
+    assert sync_payload == {
+        "session_id": "s-1",
+        "workspace_id": "w-1",
+        "analyses": [{"analysis_id": "a-1", "revision": 2}],
+    }
+    assert "event: invalidate" in body
+    assert '"revision":4' in body
+    assert ("Content-Type", "text/event-stream; charset=utf-8") in handler.sent_headers
+    assert ("X-Request-Id", "req-stream") in handler.sent_headers
+    assert handler.close_connection is True
+    assert unsubscribed == [fake_sub]
+
+
+def test_sse_route_requires_session_id():
+    from dataswarm.knowledge.service.v1 import registry
+    from dataswarm.knowledge.service.v1.router import dispatch
+
+    registry.load()
+    missing = dispatch(V1Request(method="GET", path="/v1/workspaces/w-1/analyses:events"))
+    assert missing.status == 422
+    assert missing.body["error"]["code"] == "VALIDATION_FAILED"
+    empty = dispatch(V1Request(
+        method="GET", path="/v1/workspaces/w-1/analyses:events", query={"session_id": [""]},
+    ))
+    assert empty.status == 422
+    assert empty.body["error"]["code"] == "VALIDATION_FAILED"

@@ -441,3 +441,54 @@ def test_nfr_t10_cancel_keeps_completed_tables(monkeypatch, tmp_path):
     assert provider.calls == 1
     assert _enriched_tables() == {"aaa"}
     assert "可重试续跑" in job["error"], job
+
+
+# ── 表结构发现阶段的取消 / 预算 / 缓存复用 ──────────────────────────────────
+
+
+def test_schema_discovery_respects_deadline_cancel_and_reflection_cache(monkeypatch, tmp_path):
+    """发现阶段逐表检查取消与任务预算，并复用任务内反射缓存避免重复反射。"""
+    from types import SimpleNamespace
+
+    prepare_metadata_db(monkeypatch, tmp_path)
+    reflected: list[str] = []
+    tables = ["notes", "other"]
+
+    def schema(_ref, table):
+        reflected.append(table)
+        return {"table": table, "columns": [{"name": "region", "type": "TEXT", "pk": False}]}
+
+    fake = SimpleNamespace(tables=lambda _ref: {"tables": list(tables)}, schema=schema)
+    from dataswarm.knowledge.engine.common import db as dataagent_db
+
+    monkeypatch.setattr(dataagent_db, "db_connector", fake)
+    ref = f"sqlite://{(tmp_path / 'discover.db').as_posix()}"
+
+    # 预算已过：不进入表结构反射
+    assert schema_enrichment._pending_tables("", ref, deadline=time.monotonic() - 1) == {}
+    assert reflected == []
+
+    # 取消回调在逐表循环生效：前一张发现后停止
+    groups = schema_enrichment._pending_tables(
+        "",
+        ref,
+        stop=lambda: len(reflected) >= 1,
+    )
+    assert reflected == ["notes"]
+    assert list(groups) == ["notes"]
+
+    # 任务内反射缓存复用：derive 反射过的表在发现阶段不再反射
+    reflected.clear()
+    from dataswarm.knowledge.engine.knowledge.schema_candidates import derive_candidates
+
+    cache: dict[str, list[dict]] = {}
+    assert derive_candidates(ref, source_id="src-cache", schema_cache=cache)["created_count"] == 0
+    assert reflected == ["notes", "other"]
+    groups = schema_enrichment._pending_tables(
+        lifecycle.source_key(ref),
+        ref,
+        schema_cache=cache,
+    )
+    assert reflected == ["notes", "other"]
+    assert sorted(groups) == ["notes", "other"]
+    assert all(assets == [] for assets in groups.values())

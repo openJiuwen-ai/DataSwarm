@@ -6,7 +6,7 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/knowledge/{documents,document_cleaning,extraction_admission,pdf_bounded_parser}.py` 及 `knowledge/` 其余模块 |
-| 最近一次修订日期 | 2026-12-14 |
+| 最近一次修订日期 | 2026-12-21 |
 | 关联 feature | （暂无） |
 
 ## 范围 / 边界
@@ -37,7 +37,8 @@
 - `knowledge/extraction_admission.py`：初始分批与成本准入、HMAC 指纹。
 - `knowledge/pdf_bounded_parser.py`：独立进程有界 PDF 解析。
 - 文档 HTTP 入口：显式 workspace、上限校验、上传历史按空间存储。
-- `knowledge/schema_candidates.py`：从数据结构派生候选，不调用模型。按列生成时间维度、业务维度术语候选；像业务对象的表（有标识列，除标识和技术列之外至少一列有业务含义，表名不像临时、备份、日志或归档表）另生成一条绑定到整张表的候选（`rule=entity`，来源只有表）。数据源配置 `derive_entities` 控制是否派生，默认开启。模型在同一次逐表调用里为它命名并给出定义；没有定义的候选保留模板原文，不自动发布。
+- `knowledge/schema_candidates.py`：从数据结构派生候选，不调用模型。L1 只为可静态识别的时间维度列生成占位术语候选；普通文本列不生成占位，是否有业务含义由 L2 模型基于表结构与样例判断，模型给出定义时才创建候选。像业务对象的表（有标识列，除标识和技术列之外至少一列有业务含义，表名不像临时、备份、日志或归档表）另生成一条绑定到整张表的候选（`rule=entity`，来源只有表）。数据源配置 `derive_entities` 控制是否派生，默认开启。模型在同一次逐表调用里为它命名并给出定义；没有定义的候选保留模板原文，不自动发布。
+- `knowledge/schema_enrichment.py`：逐表深化按 `KNOWLEDGE_SCHEMA_PROMPT_MAX_CHARS` 预算把列拆成多批调用模型，任何列都不因超预算被丢弃；单批内按样本、列名/类型顺序降级并标记 `truncated`。
 
 ## 数据结构 / 状态机
 

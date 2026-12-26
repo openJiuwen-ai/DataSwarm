@@ -10,6 +10,7 @@
 | `boot.py` | `dataswarm*` CLI 启动引导，注入数据目录、端口和进程环境默认值，再转入基座入口 | [入口声明](../pyproject.toml)、[启动与适配迁移决策](../docs/features/F_04_reduce-base-runtime-patch.md) |
 | `skills/`、`skill_runtime.py` | 产品技能唯一开发源、启动时自动部署及受管文件更新 | [技能指南](skills/AGENTS.md)、[S12](../docs/specs/S_12_product-skill-contract.md) |
 | `extension/`、`extension_runtime.py` | 产品系统插件及启动时的首次部署，JiuwenSwarm V2 负责加载 | [插件目录](extension/AGENTS.md)、[F10](../docs/features/F_10_analysis-worker-extension.md)、[F14](../docs/features/F_14_settings-plugin-pages.md) |
+| `adapters/jiuwenswarm/` | 面向 jiuwenswarm 的展示适配定制模块（分析依据面板插件与 iframe 页面） | [模块指南](adapters/jiuwenswarm/analysis_panel/AGENTS.md)、[F18](../docs/features/F_18_analysis-panel-adaptation.md) |
 | `baseline.json` | 只恢复 `jiuwenswarm/` 的精确基线锁；通过普通 MR 修改 | [双路径开发](../docs/agent-guide/patch-only-development.md) |
 | `upstream_patches/` | 对 openjiuwen 等外部依赖的运行时适配，包括 shell 环境、命令路由与空正文保护 | 各补丁模块说明、[迁移决策](../docs/features/F_04_reduce-base-runtime-patch.md) |
 | `knowledge/engine/` | 数据接入、分析执行、语义、指标、术语、知识、工作空间与治理等业务实现 | [业务模块入口](knowledge/engine/AGENTS.md) |

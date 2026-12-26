@@ -266,6 +266,8 @@ OLD_ADDRESS_ALLOWED = {
     "dataswarm/knowledge/service/v1/retired.py",
     # 进程入口的说明文字：旧地址已下线
     "dataswarm/knowledge/service/__main__.py",
+    # 运行态对齐脚本：主动探测旧地址已下线（应为 404），不是调用
+    "scripts/dev/verify-running-app.sh",
 }
 PRODUCT_CODE = {".py", ".ts", ".tsx", ".js", ".mjs", ".json", ".sh"}
 

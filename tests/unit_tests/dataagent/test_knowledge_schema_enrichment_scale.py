@@ -24,7 +24,7 @@ import pytest
 
 from dataswarm.knowledge.engine.knowledge import lifecycle, schema_candidates, schema_enrichment, store
 from dataswarm.knowledge.engine.knowledge.schema_candidates import derive_candidates
-from dataswarm.knowledge.engine.knowledge.schema_enrichment import EnrichmentResult
+from dataswarm.knowledge.engine.knowledge.schema_enrichment import EnrichedColumn, EnrichmentResult
 from tests.unit_tests.dataagent.fixtures.knowledge_fixture import (
     WORKSPACE,
     prepare_metadata_db,
@@ -57,9 +57,14 @@ def _text_column(name: str) -> dict:
     return {"name": name, "type": "TEXT", "null": True, "pk": False}
 
 
+def _time_column(name: str = "stat_date") -> dict:
+    """可被 L1 时间规则命中的列（普通文本列 L1 已不派生占位候选）。"""
+    return _text_column(name)
+
+
 def _wide_columns(count: int) -> list[dict]:
-    """可被 ``_classify`` 命中为业务维度的宽表列（非主键/技术列/时间列）。"""
-    return [_text_column(f"attr_{index:04d}") for index in range(count)]
+    """可被 ``_classify`` 命中为时间维度的宽表列（非主键/技术列）。"""
+    return [_text_column(f"attr_{index:04d}_date") for index in range(count)]
 
 
 def _patch_connector(
@@ -226,7 +231,7 @@ def test_nfr_s2_five_hundred_tables_respect_total_cap(scale_env, monkeypatch):
     """NFR-S2：500 张表 → 总候选 ≤200（total_cap）、cap_reached、tables_scanned 正确。"""
     monkeypatch.delenv("KNOWLEDGE_SCHEMA_DERIVE_MAX", raising=False)
     ref = _sqlite_ref(scale_env)
-    tables = {f"t{index:03d}": [_text_column("biz_label")] for index in range(500)}
+    tables = {f"t{index:03d}": [_time_column()] for index in range(500)}
     _patch_connector(monkeypatch, tables)
 
     result = derive_candidates(ref, source_id="src-scale")
@@ -345,7 +350,7 @@ def test_nfr_s5_hundred_tables_l2_completes_without_duplicates(scale_env, monkey
 def test_nfr_s6_reflection_failures_are_isolated(scale_env, monkeypatch):
     """NFR-S6：50 表中 5 张 schema() 抛异常 → ok=true、failed_tables=5、其余正常派生。"""
     ref = _sqlite_ref(scale_env)
-    tables = {f"t{index:03d}": [_text_column("biz_label")] for index in range(50)}
+    tables = {f"t{index:03d}": [_time_column()] for index in range(50)}
     failing = {f"t{index:03d}" for index in range(0, 50, 10)}
     assert len(failing) == 5
     _patch_connector(monkeypatch, tables, failing=failing)
@@ -364,7 +369,7 @@ def test_nfr_s6_reflection_failures_are_isolated(scale_env, monkeypatch):
 def test_nfr_s7_l1_scale_completes_within_budget(scale_env, monkeypatch):
     """NFR-S7：200 候选 + 200 既有资产 → 派生在宽松预算内完成（防 O(N²) 退化）。"""
     ref = _sqlite_ref(scale_env)
-    tables = {f"t{index:03d}": [_text_column("biz_label")] for index in range(200)}
+    tables = {f"t{index:03d}": [_time_column()] for index in range(200)}
     _patch_connector(monkeypatch, tables)
     for index in range(200):
         store.create_candidate(
@@ -406,3 +411,48 @@ def test_nfr_s8_wide_table_sampling_memory_bounds(scale_env, monkeypatch):
     assert len(samples) == 200
     assert all(len(values) <= 5 for values in samples.values())
     assert all(len(value) <= 40 for values in samples.values() for value in values)
+
+
+# ── L2 提示词预算：列多时分批覆盖而非丢弃尾部列 ──────────────────────────────
+
+
+def test_l2_prompt_over_budget_splits_batches_without_dropping_columns(scale_env, monkeypatch):
+    """宽表列多导致提示词超预算时拆成多批覆盖全部列，任何列都不被静默丢弃。"""
+    ref = _sqlite_ref(scale_env)
+    columns = [_text_column(f"attr_{index:03d}") for index in range(200)]
+    connector = SimpleNamespace(
+        tables=lambda _ref: {"tables": ["wide_orders"]},
+        schema=lambda _ref, table: {"table": table, "columns": columns},
+    )
+    from dataswarm.knowledge.engine.common import db as dataagent_db
+
+    monkeypatch.setattr(dataagent_db, "db_connector", connector)
+    monkeypatch.setenv("KNOWLEDGE_SCHEMA_PROMPT_MAX_CHARS", "3000")
+    known = {column["name"] for column in columns}
+    prompts: list[str] = []
+
+    class _AllColumnsProvider:
+        model = "fake"
+
+        def generate_typed(self, prompt, schema, *, temperature=0, max_retries=1):
+            prompts.append(prompt)
+            names = []
+            for line in prompt.splitlines():
+                if line.startswith("- "):
+                    token = line[2:].split(" ", 1)[0]
+                    if token in known:
+                        names.append(token)
+            return EnrichmentResult(
+                columns=[
+                    EnrichedColumn(column=name, definition=f"{name} 的业务定义", zh_name=f"业务{name}")
+                    for name in names
+                ]
+            )
+
+    applied = schema_enrichment._enrich_table(_AllColumnsProvider(), ref, "wide_orders", [])
+
+    assert len(prompts) > 1, "超预算未拆批"
+    assert all(len(prompt) <= 3000 for prompt in prompts)
+    assets = store.list_assets()
+    assert {a["source"]["schema"]["column"] for a in assets} == known
+    assert len(applied) == len(known)

@@ -54,6 +54,58 @@ python scripts/dataswarm/fork/dev_workspace.py status
 内部完整仓的基座仍被 Git 跟踪时，不自动取消跟踪或覆盖；`setup_dev.py` 保留原地
 安装兼容。上面的忽略式开发只适用于不跟踪基座目录的开源源码分支。
 
+## 同步上游更新
+
+贡献分支落后上游目标分支时，先合并上游，再展开当前基座并解决冲突。
+
+合并前先检查本地基座，有未进入 patch 的修改先保存：
+
+```powershell
+python scripts/dataswarm/fork/dev_workspace.py status
+```
+
+`changes` 非空表示基座目录有未归档修改。先 `snapshot` 保存到 `base-workspace/<产品分支>`
+（合并导致基线或 patch 变化后，snapshot 会拒绝用过期基座生成补丁），或把
+`jiuwenswarm/`、`jiuwenbox/` 复制到仓库外备份。
+
+然后合并上游，按所选策略 merge 或 rebase，以 merge 为例：
+
+```powershell
+git fetch <上游remote>
+git merge <上游remote>/<目标分支>
+```
+
+普通源码冲突按开源目标逐项解决，保留本分支仍有效的产品改动，禁止整份覆盖。
+`dataswarm/baseline.json` 与 `dataswarm/patch/dataswarm.patch` 可能随上游前进。
+
+patch 文件冲突时禁止用 `--ours` / `--theirs` 选边，也不手工拼接 patch 文本——两边
+各有一批基座改动，选边会丢掉另一边的修改。先在共同基线上分别展开两边 patch 得到
+两棵基座树，对基座子树做三方合并（`git merge-tree` 或逐文件合并），核对两边改动的
+文件都在且冲突已解决、测试通过，再以合并后的基座树继续 `snapshot`、归档。归档器
+从完整基座树按基线重新生成 patch（完整 diff），不在旧 patch 文本上叠加。
+
+合并后再次检查基座输入：
+
+```powershell
+python scripts/dataswarm/fork/dev_workspace.py status
+```
+
+- `inputs_changed` 为 false：基线/patch 未变，沿用现有基座目录。
+- `inputs_changed` 为 true 且 `changes` 为空：本地基座无未保存修改，直接展开新输入：
+
+  ```powershell
+  python scripts/dataswarm/fork/dev_workspace.py restore
+  ```
+
+- `inputs_changed` 为 true 且 `changes` 非空：restore 会拒绝覆盖。先备份本地基座修改，
+  再 `restore --discard` 展开新输入，把备份中的修改迁回基座目录并解决冲突、测试。
+- `restore` 报 patch 无法应用于基线：说明 patch 与合并后的基线不匹配，对照旧基线把
+  本地基座修改重新落到新基线，测试后重新 snapshot 和归档。
+
+基座目录有本地改动（包括迁移回来的修改）时，按 [patch 归档 MR](#patch-归档-mr) 重新
+`snapshot`、`archive_delta.py --dry-run`，确认有差异再推送归档。归档分支以开源仓目标
+最新 tip 为 parent，普通 MR 前进后重新归档会继承它们的最新内容。
+
 ## patch 归档 MR
 
 直接修改本机 `jiuwenswarm/` 和 `jiuwenbox/` 后先测试，再保存基座快照：

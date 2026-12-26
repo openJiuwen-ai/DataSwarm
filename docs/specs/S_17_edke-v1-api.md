@@ -6,7 +6,7 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/service/v1/`、`dataswarm/knowledge/service/{__main__,handler_base,graph_settings,frontend_pages}.py`、`dataswarm/knowledge/client/engine_client.py`、`packages/dwcli/src/dwcli/main.py`、`dataswarm/frontend/src/utils/engineApi.ts`、`scripts/dataswarm/edke_contract.py` |
-| 最近一次修订日期 | 2026-12-24 |
+| 最近一次修订日期 | 2026-12-26 |
 | 关联 feature | [F_17](../features/F_18_edke-v1-api-migration.md) |
 | 契约产物 | `docs/specs/S_17_edke-v1.openapi.json`、`docs/specs/S_17_edke-v1-legacy-mapping.md`（由脚本从接口登记生成，不手改，与本规约同目录同名前缀） |
 
@@ -55,7 +55,7 @@
 
 1. **正式接口只有 `/v1`。** 每条接口都必须显式登记方法、地址模板、`operation_id`、摘要、能力、作用域、请求/响应声明、是否有副作用、认证方式和取代的旧地址；没有通配符、没有前缀兜底、没有第二条语义相同的旧地址。包导入时不登记，服务绑定端口后在 `registry.load()` 里按固定域顺序导入完再开始服务。
 2. **地址模板规范。** 模板必须以 `/v1/` 开头、没有尾斜杠、没有连续斜杠；参数占满一整段（可以带 `:动作` 后缀）；`{workspace_id}` 只能出现在 `scope="workspace"` 的接口里；路径参数和查询参数不能同名；全局 `operation_id` 唯一；写方法（`POST/PATCH/PUT`）有副作用时必须声明请求体形状。匹配优先更具体的地址：路径参数更少的模板优先；参数个数相同时带 `:动作` 的优先于不带动作的（编号里允许出现冒号，`/{id}:probe` 不能输给 `/{id}`）。
-3. **响应信封固定。** 成功固定是 `{"request_id","trace_id","data"}`，`data` 必须是对象；工作空间作用域接口在 `data.workspace_id` 回显实际生效的工作空间（处理函数没写时由路由补上，声明为封闭对象的响应必须自己声明这个字段）。失败固定是 `{"request_id","trace_id","error"}`，`error` 至少含 `code/message/retryable`，有补充信息时才出现 `details`。`request_id` 每次请求新生成；`trace_id` 优先取合法的 W3C `traceparent` 第二段或 `X-Trace-Id`（字母数字、下划线、连字符，1–64 位），否则新生成。HTTP 响应带 `X-Request-Id` 与 `Cache-Control: no-store`。
+3. **响应信封固定。** 成功固定是 `{"request_id","trace_id","data"}`，`data` 必须是对象；唯一例外是 `streaming=True` 的 SSE 流式接口（当前只有 `GET /v1/workspaces/{workspace_id}/analyses:events`）：匹配、能力、工作空间和参数校验仍走同一套分发，失败仍回错误信封；成功后直接返回 `text/event-stream`，事件帧为 `event: <事件名>\ndata: <JSON>\n\n`，心跳为 `: ping` 注释行，不使用 JSON 信封；工作空间作用域接口在 `data.workspace_id` 回显实际生效的工作空间（处理函数没写时由路由补上，声明为封闭对象的响应必须自己声明这个字段）。失败固定是 `{"request_id","trace_id","error"}`，`error` 至少含 `code/message/retryable`，有补充信息时才出现 `details`。`request_id` 每次请求新生成；`trace_id` 优先取合法的 W3C `traceparent` 第二段或 `X-Trace-Id`（字母数字、下划线、连字符，1–64 位），否则新生成。HTTP 响应带 `X-Request-Id` 与 `Cache-Control: no-store`。
 4. **错误码是稳定契约。** 抛出的 `ApiError` 使用的码必须已登记，未登记直接是代码错误；每个码固定状态和 `retryable`，重复登记必须一致。错误 `message` 和递归的 `details` 字符串都经过 `mask_sensitive` 脱敏，不出现 SQL 参数、凭据、内部堆栈或上游原始响应；业务异常经 `mapping.py` 翻译成稳定码，翻译不了的是缺陷，记日志回 500。校验失败统一用 `422 VALIDATION_FAILED`，`details.fields` 每项是 `{name, reason, message}`，`reason` 取 `unknown_field/unknown_parameter/missing/type/enum/range/length/pattern/null/repeated`。
 5. **请求体与查询参数严格按声明。** 查询参数同名出现多次是 `repeated`；未声明的参数是 `unknown_parameter`；查询参数值从文本按声明类型解析（整数/数值/布尔），解析不了是 `type`。请求体为空时：接口不接受请求体则视为 `{}`，对象形状按缺省值填充，必填字段缺了报 `missing`。不接受请求体的接口收到非空对象时，把每个顶层字段报成 `body.<字段>` 的 `unknown_field`。请求体不是合法 JSON 是 `400 INVALID_JSON`；`Content-Type` 去掉参数后不是 `application/json` 是 `415 UNSUPPORTED_MEDIA_TYPE`；`Content-Length` 非法是 `400 INVALID_CONTENT_LENGTH`。单接口默认请求体上限 1 MiB，显式声明 `max_body_bytes` 的可放宽，任何接口不超过 64 MiB；超过回 `413 PAYLOAD_TOO_LARGE`，`details.limit_bytes` 给上限，触发绝对上限时连接不读取请求体并关闭。
 6. **游标分页。** 声明为列出的接口自动带 `page_size`（有默认值，超过上限按上限截断而不是拒绝）和 `page_token`。响应含 `items` 与 `next_page_token`；知道总数时含 `total`，还可带状态计数等附加字段。游标绑定下一页偏移、本轮每页条数和其余筛选参数的摘要；游标损坏、偏移非法或带着上一页游标换了筛选条件，回 `400 INVALID_PAGE_TOKEN`。
@@ -75,9 +75,9 @@
 - 工作空间内业务接口：`/v1/workspaces/{workspace_id}/<资源>...`。资源路径用复数 kebab-case；非 CRUD 命令写成 `/<资源或编号>:动作`，例如 `POST /v1/workspaces/{workspace_id}/metrics:query`、`POST /v1/workspaces/{workspace_id}/metrics:import-ossie`、`GET /v1/workspaces/{workspace_id}/glossary:resolve`、`POST /v1/workspaces/{workspace_id}/dashboards/{dashboard_id}/cards:reorder`、`POST /v1/workspaces/{workspace_id}/analysis-sessions/{session_id}:invoke`。编号参数本身可以含冒号，所以动作是这一段里最后一个 `:动作`。
 - JSON 字段一律 `snake_case`；查询参数只用接口声明的名字；工作空间只出现在路径和响应回显里，不在查询参数或请求体里传，也不再用 `X-Workspace-Id` 之类的请求头。
 
-### 域与规模（2026-12-24 登记快照）
+### 域与规模（2026-12-26 登记快照）
 
-当前登记 10 个业务域模块，共 163 个接口、134 个不同地址模板；每个接口的完整形状以生成的 OpenAPI 为准。按 OpenAPI tag 统计：
+当前登记 10 个业务域模块，共 164 个接口、135 个不同地址模板；每个接口的完整形状以生成的 OpenAPI 为准。按 OpenAPI tag 统计：
 
 | tag | 接口数 | 主要地址前缀 | 业务模块（`service/v1/domains/`） |
 |---|---|---|---|
@@ -90,7 +90,7 @@
 | `glossary` | 8 | `/v1/workspaces/{workspace_id}/glossary...` | `glossary.py` |
 | `knowledge` | 17 | `/v1/workspaces/{workspace_id}/knowledge...` | `knowledge.py` |
 | `dashboards` | 19 | `/v1/workspaces/{workspace_id}/dashboards...`、`/dimensions...` | `dashboards.py` |
-| `analyses` | 26 | `/v1/workspaces/{workspace_id}/analyses...`、`/analysis-sessions/...` | `analysis.py` |
+| `analyses` | 27 | `/v1/workspaces/{workspace_id}/analyses...`、`/analysis-sessions/...` | `analysis.py` |
 | `inspection` | 16 | `/v1/workspaces/{workspace_id}/inspection-...` | `inspection.py` |
 
 巡检的「执行修复」入口恒返回 `403 ACCESS_DENIED`（产品对业务数据库只读）；图谱和向量设置接口（`/v1/settings/graph`、`/v1/settings/embedding` 及各自 `:test`）带准入检查（`guard`），只接受本机回环地址或已配置的 HTTPS 公共地址、且 `Origin` 为空/`null`/同源的请求；宿主内部的分析会话动作接口标为 `instance`，只接受带实例令牌的本机调用。
@@ -136,7 +136,7 @@
 - 浏览器 SPA（`dataswarm/frontend/`）：所有请求走 `src/utils/engineApi.ts`（`engineRequest`、`fetchAllPages`、`pickDeclared`、`EngineApiError`、`setWorkspaceSource`）。`{workspace_id}` 未显式给定时取数据源工作空间 store 的当前空间；成功只把 `data` 交给调用方，失败转成 `EngineApiError`；查询参数过滤空值且只发接口声明过的参数；POST 自动带 `Idempotency-Key`；响应回显的 `workspace_id` 与请求时不一致或等待期间用户切换了空间时抛 `workspace_changed`，防止跨空间写入。各业务 api 模块（数据源、元数据、看板、术语、知识、指标、语义浏览、本体工作台）只经这一层发请求。
 - 宿主 Web 前端（`jiuwenswarm/channels/web/frontend`，经基座 patch 维护）：工作空间 store（`stores/datasourceWorkspaceStore.ts`）与知识抽取设置（`features/settings/services/knowledgeExtractionApi.ts`）经 `utils/dataEngineApi.ts` 调用 `/v1/workspaces`（`GET` 分页列表、`POST` 新建带幂等键、`PATCH`/`DELETE`）和 `/v1/settings/knowledge-extraction`（`GET`/`PUT`/`DELETE`）；`utils/dataEngineUrl.ts` 只把 `/v1/` 开头的相对地址指向知识引擎。
 - 命令行 `dwcli`：`ROUTES` 是纯字典字面量，每条命令写「方法 + 地址模板 + 查询参数白名单」；服务端新增查询参数必须同步白名单；契约测试逐条核对命令指向真实登记的接口且参数名一致。
-- 产品技能与插件：技能脚本经 `dwcli` 或 `dw_common/scripts/dw_client.py` 调用 `/v1`；`dw-bi-dashboard` 直接调用 `POST /v1/workspaces/{workspace_id}/dashboards:import-from-report`；设置插件调用 `/v1/settings/{embedding,graph}` 及 `:test`；`iframe_pages` 调用 `GET /v1/workspaces`。
+- 产品技能与插件：技能脚本经 `dwcli` 或 `dw_common/scripts/dw_client.py` 调用 `/v1`；`dw-bi-dashboard` 直接调用 `POST /v1/workspaces/{workspace_id}/dashboards:import-from-report`；设置插件调用 `/v1/settings/{embedding,graph}` 及 `:test`；`iframe_pages` 调用 `GET /v1/workspaces`；分析依据面板插件与页面调用 `GET /v1/workspaces/{workspace_id}/analyses?session_id=...` 并订阅 `GET /v1/workspaces/{workspace_id}/analyses:events` 的 SSE 流（`sync` 给出当前分析编号与 revision，`invalidate` 提示刷新）。
 - 非 `/v1` 的入口：进程入口只额外回答 `/healthz`（引擎只监听本机时仅本机可访问）、页面托管的 `/embed` 与 SPA 路由/静态资产（S16），以及 CORS 预检；它们不套用 `/v1` 信封。引擎入口对 `/v1` 之外的其它业务地址一律回 `{"error": "not_found"}` 的 404；`/v1` 地址上不属于 `GET/POST/PATCH/PUT/DELETE` 的方法由入口直接回 405 `{"error": "method_not_allowed"}`。
 
 ### 契约产物与自动化核验
@@ -146,8 +146,8 @@
 
 ## 数据结构 / 状态机
 
-- **接口登记（`Operation`）**：方法、地址模板、`operation_id`、摘要、处理函数、tag、能力、作用域、查询参数声明、请求体声明（含 `OneOf` 按判别字段选形状）、是否有副作用、成功状态码与 `also_returns`、准入检查、响应声明、旧地址列表、域错误码、是否列表及每页条数范围、请求体上限、认证方式、补充说明。登记不合法（重复路由/ID、`{workspace_id}` 越界、缺失请求体声明、状态码或旧地址写法非法、错误码未登记）在加载期直接报错。
-- **一次请求（`V1Request`）**：方法、路径、原始查询参数、小写请求头、原始请求体、调用主体、`request_id`、`trace_id`、调用方地址、本机监听端口、匹配到的接口、路径参数、校验后的参数与请求体、工作空间编号、分页器、本次响应状态码覆盖。响应（`V1Response`）是状态码、JSON 对象体、额外响应头。
+- **接口登记（`Operation`）**：方法、地址模板、`operation_id`、摘要、处理函数、tag、能力、作用域、查询参数声明、请求体声明（含 `OneOf` 按判别字段选形状）、是否有副作用、成功状态码与 `also_returns`、准入检查、响应声明、旧地址列表、域错误码、是否列表及每页条数范围、请求体上限、认证方式、是否 SSE 流式（仅 GET）、补充说明。登记不合法（重复路由/ID、`{workspace_id}` 越界、缺失请求体声明、状态码或旧地址写法非法、错误码未登记）在加载期直接报错。
+- **一次请求（`V1Request`）**：方法、路径、原始查询参数、小写请求头、原始请求体、调用主体、`request_id`、`trace_id`、调用方地址、本机监听端口、匹配到的接口、路径参数、校验后的参数与请求体、工作空间编号、分页器、本次响应状态码覆盖。响应（`V1Response`）是状态码、JSON 对象体、额外响应头；流式接口的响应体为空对象，另带 `EventStream`（迭代 `(事件名, JSON 对象)` 帧，`None` 为心跳），HTTP 层写完或客户端断开时关闭生产者以释放订阅，进程内 `LocalTransport` 不支持流式接口。
 - **工作空间上下文**：每个请求进入作用域时用 `workspace_context.set_current(workspace_id)` 解析并设置一次，得到恢复令牌；请求结束时 `reset`。解析不到抛 `WorkspaceNotFound`，映射为 `WORKSPACE_NOT_FOUND`。
 - **幂等记录**：`in_progress`（摘要、登记时间）→ `done`（摘要、状态码、响应体、登记时间），或释放删除；`in_progress` 超过 15 分钟视为过期；`done` 记录保留至少 24 小时（文件实现按修改时间清理）。
 - **错误码登记表**：`code → {code, status, retryable, message}`，进程内只增不改（重复登记必须状态和重试性相同）。

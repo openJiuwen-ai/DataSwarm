@@ -185,7 +185,22 @@ def test_registered_source_derives_without_default_binding(monkeypatch, tmp_path
     source_store.insert_source("orders", "sqlite", "Orders",
                                {"path": str(business), "auto_enrich": True, "auto_publish": False},
                                f"sqlite://{business}", workspace_id="ws-test")
-    _patch_provider(monkeypatch, FakeProvider([EnrichmentResult(columns=[])]))
+    _patch_provider(
+        monkeypatch,
+        FakeProvider(
+            [
+                EnrichmentResult(
+                    columns=[
+                        EnrichedColumn(
+                            column="order_status",
+                            definition="订单履约生命周期状态",
+                            zh_name="订单状态",
+                        )
+                    ]
+                )
+            ]
+        ),
+    )
     token = workspace_context.set_current(None)
     try:
         with pytest.raises(QueryValidationError, match="source_id is required"):
@@ -364,11 +379,29 @@ def test_build_prompt_carries_skip_and_disambiguation_rules():
 
 def test_pending_tables_excludes_touched_candidates(monkeypatch, tmp_path):
     """治理不变量：已深化 / 已编辑（revision>1）/ 已评审的候选不会被深化任务选中。"""
-    _prepare(monkeypatch, tmp_path)
-    from dataswarm.knowledge.engine.knowledge.schema_candidates import derive_candidates
+    from dataswarm.knowledge.engine.knowledge.schema_candidates import column_candidate_data
 
-    derive_candidates("mysql://biz")  # L1：4 条候选
-    assets = {a["source"]["schema"]["column"]: a for a in store.list_assets()}
+    _prepare(monkeypatch, tmp_path)
+    identity = schema_enrichment.lifecycle.source_key("mysql://biz")
+    assets = {}
+    for column, kind in (
+        ("order_status", "dimension"),
+        ("customer_name", "dimension"),
+        ("refund_reason", "dimension"),
+        ("order_dt", "time"),
+    ):
+        assets[column] = store.create_candidate(
+            column_candidate_data(
+                "orders",
+                column,
+                "VARCHAR(32)",
+                kind,
+                source_id="src-1",
+                identity=identity,
+                db_ref="mysql://biz",
+                content="疑似业务维度（schema 推断）：待确认",
+            )
+        )
     # 人工编辑（revision 递增）
     store.update_candidate(assets["order_status"]["asset_id"], {"content": "人工定义"})
     # 人工评审（approve）
@@ -393,11 +426,22 @@ def test_pending_tables_excludes_touched_candidates(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("zh_name", ["", "   ", "名" * 513])
 def test_enrichment_keeps_physical_title_when_zh_name_is_unusable(monkeypatch, tmp_path, zh_name):
-    _prepare(monkeypatch, tmp_path)
-    from dataswarm.knowledge.engine.knowledge.schema_candidates import derive_candidates
+    from dataswarm.knowledge.engine.knowledge.schema_candidates import column_candidate_data
 
-    derive_candidates("mysql://biz", source_id="src-1")
-    asset = next(asset for asset in store.list_assets() if asset["source"]["schema"]["column"] == "order_status")
+    _prepare(monkeypatch, tmp_path)
+    identity = schema_enrichment.lifecycle.source_key("mysql://biz")
+    asset = store.create_candidate(
+        column_candidate_data(
+            "orders",
+            "order_status",
+            "VARCHAR(32)",
+            "time",
+            source_id="src-1",
+            identity=identity,
+            db_ref="mysql://biz",
+            content="疑似时间维度（schema 推断）：order_status",
+        )
+    )
     provider = FakeProvider(
         [
             EnrichmentResult(
@@ -422,6 +466,8 @@ def test_enrichment_keeps_physical_title_when_zh_name_is_unusable(monkeypatch, t
 
 
 def test_same_named_columns_use_distinct_business_titles_after_enrichment(monkeypatch, tmp_path):
+    from dataswarm.knowledge.engine.knowledge.schema_candidates import column_candidate_data
+
     _prepare(monkeypatch, tmp_path)
     tables = {
         "customers": [{"name": "name", "type": "VARCHAR(64)", "pk": False}],
@@ -439,9 +485,20 @@ def test_same_named_columns_use_distinct_business_titles_after_enrichment(monkey
         "columns": ["name"],
         "rows": [["张三"]] if table == "customers" else [["甲公司"]],
     }
-    from dataswarm.knowledge.engine.knowledge.schema_candidates import derive_candidates
-
-    derive_candidates("mysql://biz", source_id="src-1")
+    identity = schema_enrichment.lifecycle.source_key("mysql://biz")
+    for table in ("customers", "sellers"):
+        store.create_candidate(
+            column_candidate_data(
+                table,
+                "name",
+                "VARCHAR(64)",
+                "dimension",
+                source_id="src-1",
+                identity=identity,
+                db_ref="mysql://biz",
+                content="疑似业务维度（schema 推断）：name",
+            )
+        )
     provider = FakeProvider(
         [
             EnrichmentResult(
@@ -477,6 +534,8 @@ def test_same_named_columns_use_distinct_business_titles_after_enrichment(monkey
 
 
 def test_same_business_title_with_different_definitions_still_conflicts(monkeypatch, tmp_path):
+    from dataswarm.knowledge.engine.knowledge.schema_candidates import column_candidate_data
+
     _prepare(monkeypatch, tmp_path)
     tables = {
         "customers": [{"name": "name", "type": "VARCHAR(64)", "pk": False}],
@@ -493,9 +552,20 @@ def test_same_business_title_with_different_definitions_still_conflicts(monkeypa
         "columns": ["name"],
         "rows": [["sample"]],
     }
-    from dataswarm.knowledge.engine.knowledge.schema_candidates import derive_candidates
-
-    derive_candidates("mysql://biz", source_id="src-1")
+    identity = schema_enrichment.lifecycle.source_key("mysql://biz")
+    for table in ("customers", "sellers"):
+        store.create_candidate(
+            column_candidate_data(
+                table,
+                "name",
+                "VARCHAR(64)",
+                "dimension",
+                source_id="src-1",
+                identity=identity,
+                db_ref="mysql://biz",
+                content="疑似业务维度（schema 推断）：name",
+            )
+        )
     provider = FakeProvider(
         [
             EnrichmentResult(
@@ -764,6 +834,31 @@ _REBIND_SOURCES = {
 }
 
 
+def test_job_reflects_each_table_once_across_derive_discovery_and_enrichment(monkeypatch, tmp_path):
+    """同一任务内 L1 派生、L2 发现与深化复用表结构反射缓存，每张表只反射一次。"""
+    fake = _prepare(monkeypatch, tmp_path)
+    tables = {
+        "orders": list(_TABLES["orders"]),
+        "notes": [{"name": "region", "type": "VARCHAR(32)", "null": True, "pk": False}],
+    }
+    calls: list[str] = []
+
+    def counting_schema(_ref, table):
+        calls.append(table)
+        return {"table": table, "columns": tables.get(table, [])}
+
+    fake.tables = lambda _ref: {"tables": list(tables)}
+    fake.schema = counting_schema
+    _patch_provider(monkeypatch, FakeProvider([EnrichmentResult(columns=[]), EnrichmentResult(columns=[])]))
+    schema_enrichment.submit("ws-test", db_ref="mysql://biz", source_id="src-1")
+    job = _wait_job()
+
+    assert job["status"] == "complete", job
+    assert job["tables_total"] == 2
+    # L1 派生反射一次；L2 发现与深化命中任务内缓存，不再重复反射
+    assert sorted(calls) == ["notes", "orders"]
+
+
 def _fake_sample_rows_ref_scoped(ref, table, limit=100):
     """按 ref 分发的样例查询（sample_rows 通道）：表不在当前源 → 模拟连接器「表不存在」。"""
     source = _REBIND_SOURCES[ref]
@@ -794,11 +889,12 @@ def test_two_sources_keep_schema_candidates_visible(monkeypatch, tmp_path):
     from dataswarm.knowledge.engine.knowledge.schema_candidates import derive_candidates
 
     _prepare_rebind(monkeypatch, tmp_path)
-    assert derive_candidates(_REF_A, source_id="src-a")["created_count"] == 4
-    assert derive_candidates(_REF_B, source_id="src-b")["created_count"] == 2
-    assert len(store.list_assets()) == 6
-    assert schema_enrichment.derivation_status("ws-test", "src-a")["candidates"] == 4
-    assert schema_enrichment.derivation_status("ws-test", "src-b")["candidates"] == 2
+    # L1 只为时间列生成占位：A 库 orders.order_dt 一条；B 库 products 没有时间列
+    assert derive_candidates(_REF_A, source_id="src-a")["created_count"] == 1
+    assert derive_candidates(_REF_B, source_id="src-b")["created_count"] == 0
+    assert len(store.list_assets()) == 1
+    assert schema_enrichment.derivation_status("ws-test", "src-a")["candidates"] == 1
+    assert schema_enrichment.derivation_status("ws-test", "src-b")["candidates"] == 0
 
 
 def _patch_provider_missing(monkeypatch):
@@ -820,16 +916,16 @@ def test_rebind_deactivates_previous_source_knowledge(monkeypatch, tmp_path):
     tables_total 虚高且 _sample_rows 打新库必失败。
     """
     _prepare_rebind(monkeypatch, tmp_path)
-    # 阶段 1：绑定 A 派生，L2 未跑（模拟未配 LLM）——候选 4 条未深化
+    # 阶段 1：绑定 A 派生，L2 未跑（模拟未配 LLM）——候选 1 条（order_dt 时间占位）未深化
     _patch_provider_missing(monkeypatch)
     schema_enrichment.submit("ws-test", db_ref=_REF_A, source_id="src-a")
     job = _wait_job()
     assert job["status"] == "failed", job
-    assert len([a for a in store.list_assets() if (a["source"] or {}).get("origin") == "schema_auto"]) == 4
+    assert len([a for a in store.list_assets() if (a["source"] or {}).get("origin") == "schema_auto"]) == 1
 
     # 换绑 B：sync_activation（bind 挂点，参数 = 新源完整 ref）伪删除 A 候选
     result = store.sync_activation(_REF_B)
-    assert result == {"deactivated": 4, "reactivated": 0}
+    assert result == {"deactivated": 1, "reactivated": 0}
     # A 候选从读路径消失（召回 / 评审列表 / 计数）
     assert store.list_assets() == []
 
@@ -888,7 +984,7 @@ def test_rebind_numeric_source_yields_zero_tables_not_failure(monkeypatch, tmp_p
         },
         "rows": {"products": [[199.0, 5]]},
     }
-    assert store.sync_activation(ref_c) == {"deactivated": 4, "reactivated": 0}
+    assert store.sync_activation(ref_c) == {"deactivated": 1, "reactivated": 0}
     provider_c = FakeProvider([EnrichmentResult(columns=[])])
     _patch_provider(monkeypatch, provider_c)
     schema_enrichment.submit("ws-test", db_ref=ref_c, source_id="src-c")
@@ -907,17 +1003,17 @@ def test_rebind_same_named_columns_of_new_source_derive_fresh(monkeypatch, tmp_p
     _prepare_rebind(monkeypatch, tmp_path)
     from dataswarm.knowledge.engine.knowledge.schema_candidates import derive_candidates
 
-    assert derive_candidates(_REF_A, source_id="src-a")["created_count"] == 4
+    assert derive_candidates(_REF_A, source_id="src-a")["created_count"] == 1
     # B 库换成与 A 同名同列的 orders 表（业务上是另一张表）
     _REBIND_SOURCES[_REF_B] = _REBIND_SOURCES[_REF_A]
-    assert store.sync_activation(_REF_B) == {"deactivated": 4, "reactivated": 0}
+    assert store.sync_activation(_REF_B) == {"deactivated": 1, "reactivated": 0}
     result = derive_candidates(_REF_B, source_id="src-b")
-    assert result["created_count"] == 4, result
+    assert result["created_count"] == 1, result
     assert result["skipped_existing"] == 0, result
-    # 可见的是 B 库自己的候选，db_ref 指向 B（按 column 索引，v2 title 为物理全限定名）
+    # 可见的是 B 库自己的候选，db_ref 指向 B
     assets = {a["source"]["schema"]["column"]: a for a in store.list_assets()}
-    assert len(assets) == 4
-    assert assets["order_status"]["source"]["schema"]["db_ref"] == "mysql:db_b"
+    assert len(assets) == 1
+    assert assets["order_dt"]["source"]["schema"]["db_ref"] == "mysql:db_b"
 
 
 def test_rebind_back_reactivates_without_rederiving(monkeypatch, tmp_path):
@@ -969,10 +1065,10 @@ def test_manual_knowledge_stays_active_across_rebind(monkeypatch, tmp_path):
             "owner": "tester",
         }
     )
-    assert derive_candidates(_REF_A)["created_count"] == 4
+    assert derive_candidates(_REF_A)["created_count"] == 1
     result = store.sync_activation(_REF_B)
     # 只伪删除 schema 派生资产（source_ref 非空）
-    assert result == {"deactivated": 4, "reactivated": 0}
+    assert result == {"deactivated": 1, "reactivated": 0}
     assets = {a["title"] for a in store.list_assets()}
     assert assets == {"手工术语"}
 
@@ -982,12 +1078,12 @@ def test_deactivate_source_pseudodeletes_and_rebind_reactivates(monkeypatch, tmp
     _prepare_rebind(monkeypatch, tmp_path)
     from dataswarm.knowledge.engine.knowledge.schema_candidates import derive_candidates
 
-    assert derive_candidates(_REF_A)["created_count"] == 4
-    assert store.deactivate_source(_REF_A) == {"deactivated": 4}
+    assert derive_candidates(_REF_A)["created_count"] == 1
+    assert store.deactivate_source(_REF_A) == {"deactivated": 1}
     assert store.list_assets() == []
     # 重绑同一物理库源：激活
-    assert store.sync_activation(_REF_A) == {"deactivated": 0, "reactivated": 4}
-    assert len(store.list_assets()) == 4
+    assert store.sync_activation(_REF_A) == {"deactivated": 0, "reactivated": 1}
+    assert len(store.list_assets()) == 1
 
 
 # ==========================================================================
@@ -1203,10 +1299,12 @@ def test_reverify_recovers_interrupted_auto_publish(monkeypatch, tmp_path):
     assert job["status"] == "complete", job
     # 判定中断的跳过清单随状态上报；LLM 跳过列不进自动发布，不在清单里
     assert job["verdict_failed"], job
-    assert all("order_dt" not in item and "refund_reason" not in item for item in job["verdict_failed"])
+    assert all("order_dt" not in item for item in job["verdict_failed"])
 
     assets = {a["source"]["schema"]["column"]: a for a in store.list_assets()}
-    assert all(assets[name]["status"] == "candidate" for name in ("order_status", "customer_name", "refund_reason"))
+    # 普通文本列没有 L1 占位：模型跳过的 refund_reason 不产生候选
+    assert "refund_reason" not in assets
+    assert all(assets[name]["status"] == "candidate" for name in ("order_status", "customer_name"))
     assert all("conflict_verdicts" not in assets[name]["source"] for name in ("order_status", "customer_name"))
     # 人工编辑一个孤儿候选（revision 2→3）：补判定不得触碰
     store.update_candidate(assets["customer_name"]["asset_id"], {"content": "人工修正的下单客户姓名"})
@@ -1224,9 +1322,10 @@ def test_reverify_recovers_interrupted_auto_publish(monkeypatch, tmp_path):
     assert assets["order_status"]["status"] == "published"
     assert "conflict_verdicts" in assets["order_status"]["source"]
     # 人工编辑过的候选与 LLM 跳过的模板候选保持待审核、判定结果不落库
-    assert assets["customer_name"]["status"] == "candidate" and assets["customer_name"]["revision"] == 3
+    # （L2 新建的候选初始 revision=1，人工编辑后为 2）
+    assert assets["customer_name"]["status"] == "candidate" and assets["customer_name"]["revision"] == 2
     assert "conflict_verdicts" not in assets["customer_name"]["source"]
-    assert assets["refund_reason"]["status"] == "candidate" and "conflict_verdicts" not in assets["refund_reason"]["source"]
+    assert assets["order_dt"]["status"] == "candidate" and "conflict_verdicts" not in assets["order_dt"]["source"]
 
 
 def test_reverify_disabled_with_auto_publish_off(monkeypatch, tmp_path):

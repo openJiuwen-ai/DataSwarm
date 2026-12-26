@@ -62,3 +62,18 @@ def test_base_patch_only_touches_base_source():
     paths = re.findall(r"^diff --git a/(\S+) b/", PATCH.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
     outside = [p for p in paths if not p.startswith("jiuwenswarm/")]
     assert outside == []
+
+
+def test_analysis_panel_and_notifications_stay_out_of_base_patch():
+    patch = PATCH.read_text(encoding="utf-8")
+    additions = "\n".join(line for line in patch.splitlines() if line.startswith("+"))
+    for marker in (
+        "gateway/channel_manager/web/analysis_http.py",
+        "attach_analysis_routes",
+        "/internal/analysis/notify",
+        "chat.analysis_updated",
+        "features/analysisWorkbench/",
+        "features/analysisTrace/",
+        "dataswarm.analysis.panel",
+    ):
+        assert marker not in additions, marker
