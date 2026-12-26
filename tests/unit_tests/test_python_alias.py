@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jiuwenswarm.common.utils import (
+from dataswarm.python_alias import (
     _windows_cmd_encoding,
     _write_python_aliases,
     ensure_frozen_python_alias,
@@ -26,8 +26,6 @@ def frozen_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path))
-    # get_user_workspace_dir 有模块级缓存，重置后按 env 重新解析
-    monkeypatch.setattr("jiuwenswarm.common.paths._workspace_base_dir", None)
     fake_exe = tmp_path / "DataSwarm.app" / "Contents" / "MacOS" / "dataswarm"
     fake_exe.parent.mkdir(parents=True)
     fake_exe.write_text("#!/bin/sh\n", encoding="utf-8")
@@ -44,7 +42,6 @@ def test_non_frozen_returns_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     """非冻结（源码/whl）形态不生成别名，行为零变化。"""
     monkeypatch.delattr(sys, "frozen", raising=False)
     monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("jiuwenswarm.common.paths._workspace_base_dir", None)
     assert ensure_frozen_python_alias() is None
     assert not (tmp_path / "runtime" / "bin").exists()
 

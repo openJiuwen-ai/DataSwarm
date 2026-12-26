@@ -898,6 +898,100 @@
         ]
       }
     },
+    "/v1/settings/knowledge-extraction:test": {
+      "post": {
+        "operationId": "testKnowledgeExtractionSettings",
+        "summary": "用提交的模型配置做一次连接测试，不保存",
+        "description": "用提交的模型配置做一次连接测试，不保存",
+        "tags": [
+          "settings"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TestKnowledgeExtractionSettingsData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST、INVALID_JSON",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "settings:manage",
+        "x-scope": "none",
+        "x-idempotency": "none",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestKnowledgeExtractionSettingsRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
     "/v1/workspaces": {
       "get": {
         "operationId": "listWorkspaces",
@@ -32827,6 +32921,55 @@
         "required": [
           "revision",
           "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "TestKnowledgeExtractionSettingsData": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TestKnowledgeExtractionSettingsRequest": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "api_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "api_base": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "client_provider": {
+            "type": "string",
+            "maxLength": 64,
+            "default": "OpenAI"
+          },
+          "enable_thinking": {
+            "description": "思考开关：布尔，或 1/true/yes/on/enabled 这类文本"
+          }
+        },
+        "required": [
+          "model_name",
+          "api_key",
+          "api_base"
         ],
         "additionalProperties": false
       },

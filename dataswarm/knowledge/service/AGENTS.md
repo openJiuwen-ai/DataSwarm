@@ -12,7 +12,7 @@
 
 - 默认监听本机地址 `127.0.0.1`，端口默认 30003（环境变量 `DATASWARM_ENGINE_PORT` 可以改）。要让其他机器上的浏览器直接访问引擎，用环境变量 `DATASWARM_ENGINE_HOST` 改成对外的地址（例如 `0.0.0.0`），并在部署时开放端口。
 - 页面直接访问引擎属于跨域请求。默认允许所有页面来源；需要限制时，用环境变量 `DATASWARM_ENGINE_CORS_ORIGINS` 指定允许的来源，多个用逗号分隔。
-- 向量和图谱设置页由各自插件交付。知识服务提供 `/v1/settings/embedding`、`/v1/settings/graph`（各自的 `:test`）和 `/v1/settings/knowledge-extraction`。设置接口单独处理宿主沙箱的跨域请求，保留 Host 校验，目前无管理令牌或用户身份校验。只在受控环境开放。远端使用时两端配置相同的 DATASWARM_ENGINE_PUBLIC_URL，使用浏览器可达的 HTTPS 地址并保留 Host。
+- 向量和图谱设置页由各自插件交付。知识服务提供 `/v1/settings/embedding`、`/v1/settings/graph`（各自的 `:test`）和 `/v1/settings/knowledge-extraction`（含 `:test`）。设置接口单独处理宿主沙箱的跨域请求，保留 Host 校验，目前无管理令牌或用户身份校验。只在受控环境开放。远端使用时两端配置相同的 DATASWARM_ENGINE_PUBLIC_URL，使用浏览器可达的 HTTPS 地址并保留 Host。
 - 业务 SPA 页面（6 个业务页）由知识服务同源托管：`frontend_pages.py` 提供 `/embed` 与 `/data-management`、`/data-source`、`/dataagent/*` 等 SPA 路由返回产品前端 `index.html`，以及发布产物静态资产（`/assets/*` 等）；dist 目录由 `DATASWARM_FRONTEND_DIST` 指定，未指定时读取包内 `dataswarm/frontend/dist`（源码在 `dataswarm/frontend/`）。系统插件 `dataswarm.iframe.pages` 只贡献菜单与受管 `Iframe` URL，不携带前端产物、不启动独立服务。见 [F15](../../../docs/features/F_15_iframe-pages-extension.md)。
 - 数据目录与基座共用：环境变量 `JIUWENSWARM_DATA_DIR`，没有设置时是 `~/.dataswarm`。
 - 启动脚本先加载数据目录下的 `config/.env`（已经设置的变量优先）。引擎 Python 入口在服务就绪前自动调用 `dataswarm.skill_runtime` 部署产品技能，直接运行模块也执行相同准备。

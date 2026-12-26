@@ -120,11 +120,43 @@ def test_knowledge_extraction_settings_round_trip(loaded):
     assert before in (True, False)
 
 
+def test_knowledge_extraction_settings_connection_test(loaded, monkeypatch):
+    from dataswarm.knowledge.engine.knowledge import extraction_llm
+
+    calls = []
+
+    def fake_complete(self, system_prompt, user_prompt, *, temperature=0.0):
+        calls.append((self.model, self.protocol, self.disable_thinking))
+        return '{"ok": true}'
+
+    monkeypatch.setattr(extraction_llm.ExtractionLLMProvider, "complete", fake_complete)
+    body = {"model_name": "m", "api_key": "k" * 8, "api_base": "https://llm.example/v1", "enable_thinking": True}
+    status, payload = call("POST", "/v1/settings/knowledge-extraction:test", body)
+    assert status == 200 and data_of(payload) == {"ok": True, "model": "m", "protocol": "openai"}
+    assert calls == [("m", "openai", False)]
+
+    status, payload = call("POST", "/v1/settings/knowledge-extraction:test",
+                           {**body, "client_provider": "Anthropic", "enable_thinking": False})
+    assert status == 200 and data_of(payload)["protocol"] == "anthropic"
+    assert calls[-1][:2] == ("m", "anthropic")
+
+    status, payload = call("POST", "/v1/settings/knowledge-extraction:test", {"model_name": "m"})
+    assert status == 422
+
+    def failing_complete(self, system_prompt, user_prompt, *, temperature=0.0):
+        raise extraction_llm.ExtractionLLMError("extraction request failed: ConnectError, status=None")
+
+    monkeypatch.setattr(extraction_llm.ExtractionLLMProvider, "complete", failing_complete)
+    status, payload = call("POST", "/v1/settings/knowledge-extraction:test", body)
+    assert status == 422 and payload["error"]["code"] == "CONFIG_CONNECTION_FAILED"
+
+
 def test_settings_operations_are_documented(loaded):
     document = openapi.build_document(registry.ROUTER)
     assert {path for path in document["paths"] if path.startswith("/v1/settings")} == {
         "/v1/settings/graph", "/v1/settings/graph:test", "/v1/settings/embedding",
         "/v1/settings/embedding:test", "/v1/settings/knowledge-extraction",
+        "/v1/settings/knowledge-extraction:test",
     }
     graph = document["paths"]["/v1/settings/graph"]["put"]
     assert graph["x-capability"] == "settings:manage" and graph["x-max-body-bytes"] == 16384

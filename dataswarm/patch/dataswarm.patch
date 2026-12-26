@@ -193,19 +193,6 @@ index b5f1b03d86e38e08ef5af24f45f2886fab24e7c8..32f51af5d750682287aac9033fdcce03
          if not pending:
              return False
          item = pending.pop()
-diff --git a/jiuwenswarm/agents/harness/common/rails/project_memory/files.py b/jiuwenswarm/agents/harness/common/rails/project_memory/files.py
-index d21101bd555e71b886349f32571caa2aa25c90ef..7466e6380b66fa2445f45ff04e885c8e96fab3ad 100644
---- a/jiuwenswarm/agents/harness/common/rails/project_memory/files.py
-+++ b/jiuwenswarm/agents/harness/common/rails/project_memory/files.py
-@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
- from fnmatch import fnmatchcase
- from pathlib import Path
- from threading import RLock
--from typing import Iterable, Optional
-+from typing import Any, Iterable, Optional
- 
- from jiuwenswarm.common.paths import logger
- 
 diff --git a/jiuwenswarm/agents/harness/common/session_ops_service.py b/jiuwenswarm/agents/harness/common/session_ops_service.py
 index 539ad4864bd0888f44a78eb58821c432464beadd..f56d463d2d7eda405b8ebedf6419c4a45fa79482 100644
 --- a/jiuwenswarm/agents/harness/common/session_ops_service.py
@@ -430,85 +417,6 @@ index 72a46e978af01d1d471246e0533ba9206c76e530..6e13ce5a02c3648ad0b9a3aee8fff27b
              )
          except Exception as exc:
              return f"[ERROR]: command failed to start: {exc}"
-diff --git a/jiuwenswarm/agents/harness/common/tools/cron/cron_runtime.py b/jiuwenswarm/agents/harness/common/tools/cron/cron_runtime.py
-index 01ac693b0dd4a43176e445e103b3fbaddf75cdbe..83055df10d261b89018f26053b1aa1b783673e66 100644
---- a/jiuwenswarm/agents/harness/common/tools/cron/cron_runtime.py
-+++ b/jiuwenswarm/agents/harness/common/tools/cron/cron_runtime.py
-@@ -1,3 +1,4 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
- from __future__ import annotations
- 
- import asyncio
-@@ -99,6 +100,7 @@ class _CronToolsCronBackend(CronToolBackend):
-         project_dir = str(metadata.get("project_dir") or "").strip()
-         project_id = str(metadata.get("project_id") or "").strip()
-         work_mode = str(metadata.get("work_mode") or "").strip()
-+        workspace_id = str(metadata.get("workspace_id") or "").strip()
-         model_name = str(metadata.get("model_name") or metadata.get("model") or "").strip()
-         app_id = str(metadata.get("app_id") or "").strip()
-         # 发起会话的用户路由键：AgentOS 下由 CronToolContext.user_id 透传
-@@ -120,6 +122,7 @@ class _CronToolsCronBackend(CronToolBackend):
-             project_dir=project_dir,
-             project_id=project_id,
-             work_mode=work_mode,
-+            workspace_id=workspace_id,
-             model_name=model_name,
-             app_id=app_id,
-             user_id=user_id,
-diff --git a/jiuwenswarm/agents/harness/common/tools/cron/cron_tools.py b/jiuwenswarm/agents/harness/common/tools/cron/cron_tools.py
-index fccbe2f4a9279319e027ef0c061e1d6d706ab2a1..b5147353f349d6266b8223e4ec4cc204fab56e2b 100644
---- a/jiuwenswarm/agents/harness/common/tools/cron/cron_tools.py
-+++ b/jiuwenswarm/agents/harness/common/tools/cron/cron_tools.py
-@@ -1,3 +1,4 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
- from __future__ import annotations
- 
- import asyncio
-@@ -173,6 +174,7 @@ class CronToolRoute:
-     work_mode: str = ""  # 当前会话锁定工作模式，用于 project_dir 归属消歧
-     model_name: str = ""  # 当前会话模型；创建任务时缺省继承，保证定时执行一致
-     user_id: str = ""  # 发起会话的用户路由键；AgentOS 下随 E2A 请求透传，供 job 归属创建者
-+    workspace_id: str = ""  # 当前会话的数据工作空间；创建任务时记为任务归属
-     group_id: str = ""  # 企业版群身份；随 E2A metadata.routing 透传，供 Gateway 查企业模型库
-     bot_id: str = ""  # 企业版机器人身份；缺省保持空，企业创建路径必须由 Gateway 用真实 routing 盖回
- 
-@@ -694,12 +696,25 @@ class CronTools:
-         sync_payload = job.to_dict()
-         sync_payload["project_dir"] = project_dir_val
-         await self._send("create", sync_payload)
-+        # 数据工作空间：优先显式参数，缺省取发起会话的工作空间；执行会话创建时按任务 ID 取回
-+        workspace_id = str(normalized.get("workspace_id") or "").strip() or r.workspace_id
-+        self._bind_workspace(job.id, workspace_id)
-         self._pending_deletes_for_route().discard(job.id)
-         self._pending_view_for_route()[job.id] = job
-         result = job.to_dict()
-+        result["workspace_id"] = workspace_id
-         result["gateway_mutation_status"] = "submitted"
-         return result
- 
-+    @staticmethod
-+    def _bind_workspace(job_id: str, workspace_id: str) -> None:
-+        from jiuwenswarm.runtime.cron.workspace_binding import bind_cron_workspace
-+
-+        try:
-+            bind_cron_workspace(job_id, workspace_id)
-+        except Exception:  # noqa: BLE001 — 绑定失败时任务归默认工作空间，不影响创建
-+            logger.warning("[CronTools] cron workspace binding failed: job=%s", job_id, exc_info=True)
-+
-     async def update_job(self, job_id: str, patch: dict[str, Any]) -> Any:
-         normalized_patch = dict(patch or {})
-         normalized_patch.pop("session_id", None)
-@@ -824,6 +839,10 @@ class CronTools:
-             )
-         else:
-             receipt = _delete_receipt(job_id, "pending", "gateway did not report whether the job was deleted")
-+        if receipt["status"] == "deleted":
-+            # 数据工作空间：Gateway 确认任务已删除后再解除它和工作空间的绑定；
-+            # 删除尚未确认时保留绑定，任务仍在时继续按原工作空间执行
-+            self._bind_workspace(job_id, "")
-         if receipt["status"] != "not_deleted" and (existing is not None or not remote_gateway):
-             self._pending_view_for_route().pop(job_id, None)
-             self._pending_deletes_for_route().add(job_id)
 diff --git a/jiuwenswarm/agents/harness/common/tools/send_file_to_user.py b/jiuwenswarm/agents/harness/common/tools/send_file_to_user.py
 index 2015bb38b9abe6032a166e78f92297ca1f8027cb..804eb5c007e41e12a792e4ead0d1712ceaffecfb 100644
 --- a/jiuwenswarm/agents/harness/common/tools/send_file_to_user.py
@@ -602,7 +510,7 @@ index 0000000000000000000000000000000000000000..2d792eaeab8a795747e4cf704d50900a
 +    path = shutil.which("bash")
 +    return path if path and (allow_wsl or not is_wsl_bash_path(path)) else None
 diff --git a/jiuwenswarm/channels/desktop/desktop_app.py b/jiuwenswarm/channels/desktop/desktop_app.py
-index 209e3bbf857402a2910b5bd24854859b5be6b66a..4f695d566aead61385a7346b518959ea126eabed 100644
+index 209e3bbf857402a2910b5bd24854859b5be6b66a..ccaba789e06320d656b13039c530f7f227505446 100644
 --- a/jiuwenswarm/channels/desktop/desktop_app.py
 +++ b/jiuwenswarm/channels/desktop/desktop_app.py
 @@ -1,3 +1,4 @@
@@ -610,15 +518,7 @@ index 209e3bbf857402a2910b5bd24854859b5be6b66a..4f695d566aead61385a7346b518959ea
  from __future__ import annotations
  
  import argparse
-@@ -62,6 +63,7 @@ from jiuwenswarm.common.utils import (
-     ensure_gateway_config,
-     prepare_local_gateway_config,
-     prepare_runtime_workspace,
-+    ensure_frozen_python_alias,
-     wait_for_pid_exit,
-     wait_for_tcp_port,
- )
-@@ -1066,11 +1068,13 @@ class _WindowApi:
+@@ -1066,11 +1067,13 @@ class _WindowApi:
          self,
          initial_path: str | None = None,
          title: str | None = None,
@@ -632,19 +532,15 @@ index 209e3bbf857402a2910b5bd24854859b5be6b66a..4f695d566aead61385a7346b518959ea
          )
  
      def describe_local_files(self, paths: list[str] | None = None) -> list[dict[str, Any]]:
-@@ -1620,6 +1624,11 @@ class DesktopRuntime:
+@@ -1620,6 +1623,7 @@ class DesktopRuntime:
          # in-flight upgrade restart (old gateway shutting down) can release
          # the lock before we fail.
          self._preflight_gateway_singleton()
-+        # 冻结形态：先写 python 别名 shim 并前插本进程 PATH，此后拉起的全部
-+        # 子进程（含 agent shell 命令，继承环境）里字面 `python`/`python3` 都落在
-+        # 别名上（skill SKILL.md 的字面约定）；非冻结形态为 None，行为零变化。
-+        ensure_frozen_python_alias()
 +
          from jiuwenswarm.extensions_v2.installation import prepare_for_launch
  
          prepare_runtime_workspace()
-@@ -2596,6 +2605,7 @@ class DesktopRuntime:
+@@ -2596,6 +2600,7 @@ class DesktopRuntime:
          self,
          initial_path: str | None = None,
          title: str | None = None,
@@ -652,7 +548,7 @@ index 209e3bbf857402a2910b5bd24854859b5be6b66a..4f695d566aead61385a7346b518959ea
      ) -> str | None:
          """Open a native file picker and return the selected absolute path."""
          if self.window is None or not hasattr(self.window, "create_file_dialog"):
-@@ -2605,11 +2615,16 @@ class DesktopRuntime:
+@@ -2605,11 +2610,16 @@ class DesktopRuntime:
          initial_dir = str(Path.home())
          if isinstance(initial_path, str) and initial_path.strip():
              candidate = Path(initial_path.strip()).expanduser()
@@ -758,19 +654,6 @@ index 8ba019c7f660ddcd394604988a581ce291f820bb..6bf994d0b88224aa4bdb17d76590d80a
            },
          );
          // 迁移 'new' 会话的已选技能到新会话
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/AgentPanel/FileViewer.tsx b/jiuwenswarm/channels/web/frontend/src/components/AgentPanel/FileViewer.tsx
-index f8dab25bffb64a9fdaa9dd120b234b6ece688458..bb6cfa801eef70fdec255b97271e219edb1f2f16 100644
---- a/jiuwenswarm/channels/web/frontend/src/components/AgentPanel/FileViewer.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/components/AgentPanel/FileViewer.tsx
-@@ -419,7 +419,7 @@ export function FileViewer({ filePath, fileName, reloadNonce = 0 }: FileViewerPr
-         ) : isMarkdown ? (
-           isEditing ? (
-             <textarea
--              className="w-full h-full min-h-[280px] resize-none rounded-lg border border-border bg-card p-3 text-sm text-text outline-none focus:border-accent/50"
-+              className="w-full h-full min-h-[280px] resize-none rounded-lg border border-border bg-card p-3 text-sm text-text outline-none focus:border-border-strong"
-               value={draftContent}
-               onChange={(event) => setDraftContent(event.target.value)}
-               disabled={saving}
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/AnalysisEffortSelector.css b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/AnalysisEffortSelector.css
 new file mode 100644
 index 0000000000000000000000000000000000000000..e536eaf0394c5222fd20d2c21618d105f4139e10
@@ -1195,68 +1078,8 @@ index 0000000000000000000000000000000000000000..de9732a02043d82273dc33e4c5088685
 +    </div>
 +  );
 +}
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css
-index b355b1e99128284b8a7164376e3af67bff44fc42..f48874eadcc7387a5b2598ae9a03b365f2128768 100644
---- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css
-+++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/ChatPanel.css
-@@ -1776,7 +1776,7 @@
- 
- .chat-mode-select__trigger:focus-visible {
-   outline: none;
--  box-shadow: 0 0 0 3px rgba(var(--color-action-primary-rgb), 0.18);
-+  box-shadow: var(--effect-focus-ring);
- }
- 
- .chat-mode-select--open .chat-mode-select__trigger,
-@@ -3573,7 +3573,7 @@
- 
- .chat-skill-select__trigger:focus-visible {
-   outline: none;
--  box-shadow: 0 0 0 3px rgba(var(--color-action-primary-rgb), 0.18);
-+  box-shadow: var(--effect-focus-ring);
- }
- 
- .chat-skill-select--open .chat-skill-select__trigger {
-@@ -4827,7 +4827,6 @@
-   z-index: 1;
-   pointer-events: auto;
-   cursor: pointer;
--  mix-blend-mode: multiply;
- }
- 
- /* 插件吉祥物：沿用蜜蜂的显示区域，按比例完整显示；透明图片不做正片叠底 */
-@@ -5391,6 +5390,29 @@
-   object-fit: var(--object-fit, cover);
- }
- 
-+/* ---- 数据源工作空间选择器（多工作空间 P2-2/P2-5）---- */
-+.chat-datasource-select {
-+  display: flex;
-+  align-items: center;
-+}
-+
-+/* 会话内工具栏静态展示（不可切换）：与工具栏按钮同高对齐 */
-+.chat-datasource-select--static {
-+  gap: 3px;
-+  height: 28px;
-+  padding: 0 6px;
-+  color: var(--color-text-secondary);
-+}
-+
-+.chat-datasource-select__label {
-+  max-width: 88px;
-+  overflow: hidden;
-+  text-overflow: ellipsis;
-+  white-space: nowrap;
-+  font-size: 12px;
-+  line-height: 1;
-+}
-+
- /* ===========================
-    ChatPanel - Message file download item
-    =========================== */
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
-index 0032b72af4d26d32719ebaf79604c461f86f02b6..d584686b26657902af6091931f4995b3d14c3bc2 100644
+index 0032b72af4d26d32719ebaf79604c461f86f02b6..c7c99dac6f824870ebe594dba4bb3e1618f47eaa 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
 @@ -80,6 +80,7 @@ import clsx from 'clsx';
@@ -1267,15 +1090,7 @@ index 0032b72af4d26d32719ebaf79604c461f86f02b6..d584686b26657902af6091931f4995b3
  import { getTeamSessionLive, subscribeTeamSessionLive, teamFollowUpLiveReady } from '../../services/sessionLive';
  import { getTeamQuota } from '../../services/teamApi';
  import { ENTERPRISE_ATTACHMENT_MAX_BYTES } from '../../services/obsUpload';
-@@ -258,6 +259,7 @@ import sendActiveIcon from '../../assets/send_active.svg';
- import { TeamMemberAvatar } from '../TeamMemberAvatar';
- import { CodeBranchSelector } from '../../features/code-mode/CodeBranchSelector';
- import { generateUuidV4 } from '../../utils/uuid';
-+import { WorkspaceSelector } from './WorkspaceSelector';
- import { buildInstalledSkillNames, filterEnabledMySkills } from '../../utils/mySkills';
- import { contextCompressionElapsedText, resolveCompactStartedAt } from '../../utils/contextCompression';
- import { useElapsedSeconds } from '../../hooks/useCompressionElapsed';
-@@ -1461,6 +1463,8 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -1461,6 +1462,8 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
    // 进入真实会话后开关只读：仅新建对话页可修改，真实会话可查看不可改
    const swarmflowSessionFrozen = activeSessionId !== NEW_CONVERSATION_ID && hasHistory;
    const swarmflowToggleDisabled = isProcessing || swarmflowSessionFrozen || !swarmflowAllowed;
@@ -1284,7 +1099,7 @@ index 0032b72af4d26d32719ebaf79604c461f86f02b6..d584686b26657902af6091931f4995b3
    // 会话级调度模式：实验开关「调度模式」打开才展示；团队按首条消息建好后不可再改，
    // 与 swarmflow 开关同一把锁（仅新建对话页可拨）。
    const teamScheduledDispatchEnabled = useTeamScheduledDispatchEnabled();
-@@ -3650,7 +3654,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -3650,7 +3653,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
            const beforeRange = range.cloneRange();
            beforeRange.selectNodeContents(el);
            beforeRange.setEnd(range.endContainer, range.endOffset);
@@ -1293,7 +1108,7 @@ index 0032b72af4d26d32719ebaf79604c461f86f02b6..d584686b26657902af6091931f4995b3
            const triggerLength = trigger.query.length + 1; // '/' + query
            setRangeStartByTextOffset(range, el, Math.max(0, beforeTextLength - triggerLength));
            range.deleteContents();
-@@ -3919,6 +3923,11 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -3919,6 +3922,11 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
      // 联动 selectedSkills：扫描 contenteditable 现有 chip，移除已不在的技能（backspace 删除等情况）
      const el = inputRef.current;
      if (el) {
@@ -1305,18 +1120,7 @@ index 0032b72af4d26d32719ebaf79604c461f86f02b6..d584686b26657902af6091931f4995b3
        const existingSkills = new Set<string>();
        el.querySelectorAll('[data-skill]').forEach((chip) => {
          const name = chip.getAttribute('data-skill');
-@@ -6114,6 +6123,10 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
-               </div>
- 
-               <div className="chat-input-actions" data-testid="chat-panel-input-actions">
-+                {/* 数据源工作空间：会话内静态展示当前工作空间（不可切换）；欢迎页（未开始对话）与单库时不渲染。 */}
-+                {activeSessionId && activeSessionId !== NEW_CONVERSATION_ID ? (
-+                  <WorkspaceSelector />
-+                ) : null}
-                 {startingFirstConversation && (
-                   <span className="text-xs text-text-muted" role="status" data-testid="chat-panel-first-message-status">
-                     {t('chatUi.turnStarting')}
-@@ -6144,6 +6157,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -6144,6 +6152,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
            )} */}
  
                  {(isAgentMode || isTeamMode) && <ContextUsageIndicator />}
@@ -1324,1533 +1128,12 @@ index 0032b72af4d26d32719ebaf79604c461f86f02b6..d584686b26657902af6091931f4995b3
  
                  <WebUIHost
                    slotId="conversation.input.model.before"
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/MediaRenderer.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/MediaRenderer.tsx
-index ca10c6c016aebbba59b7016b0ee65d59a0f02dff..61f7b6e1d4193f6e73a938d2e173079bf9abd770 100644
---- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/MediaRenderer.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/MediaRenderer.tsx
-@@ -1,4 +1,6 @@
- import { useEffect, useRef, useState } from 'react';
-+import { useTranslation } from 'react-i18next';
-+import { X } from 'lucide-react';
- import { MediaItem } from '../../types';
- import { FileIcon, getFileExtensionLabel } from '../FileIcon';
- import { displayFileName, normalizePath } from '../../features/sessionAssets/sessionAssets';
-@@ -50,7 +52,78 @@ function mediaSrc(item: MediaItem): string | undefined {
-   return undefined;
- }
- 
-+function isHtmlReport(item: MediaItem): boolean {
-+  return (item.filename || '').toLowerCase().endsWith('.html');
-+}
-+
-+/** HTML 报告预览源：url 优先（网关投递），本地产物走 raw-file 按路径读。 */
-+function htmlPreviewSrc(item: MediaItem): string | undefined {
-+  if (item.url) return item.url;
-+  if (item.path) return `/file-api/raw-file?path=${encodeURIComponent(item.path)}`;
-+  return undefined;
-+}
-+
-+/** 会话内 HTML 报告预览弹层：iframe sandbox=allow-scripts，内嵌 ECharts 可交互渲染
-+ *  （与 ArtifactsPanel/FilePreview 同安全口径——脚本放开、弹窗/跨域/表单仍禁）。 */
-+function HtmlReportOverlay({ item, onClose }: { item: MediaItem; onClose: () => void }) {
-+  const { t } = useTranslation();
-+  const filename = item.filename || 'report.html';
-+  const src = htmlPreviewSrc(item);
-+  useEffect(() => {
-+    const onKey = (event: KeyboardEvent) => {
-+      if (event.key === 'Escape') onClose();
-+    };
-+    window.addEventListener('keydown', onKey);
-+    return () => window.removeEventListener('keydown', onKey);
-+  }, [onClose]);
-+  return (
-+    <div data-testid="chat-msg-html-preview-root" className="fixed inset-0 z-[2100] flex items-center justify-center p-4">
-+      <button
-+        type="button"
-+        data-testid="chat-msg-html-preview-backdrop"
-+        className="absolute inset-0 bg-black/60"
-+        onClick={onClose}
-+        aria-label={t('common.close')}
-+      />
-+      <div
-+        data-testid="chat-msg-html-preview-dialog"
-+        className="relative flex h-[85vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl animate-rise"
-+      >
-+        <div className="flex items-center justify-between gap-3 border-b border-border bg-panel px-5 py-3">
-+          <h3 className="min-w-0 flex-1 truncate text-base font-semibold text-text" title={filename}>
-+            {filename}
-+          </h3>
-+          <button
-+            type="button"
-+            data-testid="chat-msg-html-preview-close"
-+            className="rounded-md border border-border bg-secondary p-1.5 text-text-muted transition-colors hover:text-text"
-+            onClick={onClose}
-+            aria-label={t('common.close')}
-+          >
-+            <X size={16} />
-+          </button>
-+        </div>
-+        {src ? (
-+          <iframe
-+            title={filename}
-+            src={src}
-+            sandbox="allow-scripts"
-+            className="block min-h-0 w-full flex-1 border-0 bg-transparent"
-+            data-testid="chat-msg-html-preview-frame"
-+          />
-+        ) : (
-+          <div className="flex flex-1 items-center justify-center text-sm text-text-muted">
-+            {t('artifacts.previewMissingPath')}
-+          </div>
-+        )}
-+      </div>
-+    </div>
-+  );
-+}
-+
- function FileCard({ item }: { item: MediaItem }) {
-+  const { t } = useTranslation();
-+  const [previewOpen, setPreviewOpen] = useState(false);
-   const filename = item.filename || 'file';
-   // 素材改过名的话（比如上传后在卡片上重命名过），这里显示新名字；图标类型、下载文件名
-   // 仍然按真实文件名走，重命名只影响这一处展示文字。displayName 本身不带扩展名（素材引用
-@@ -59,6 +132,7 @@ function FileCard({ item }: { item: MediaItem }) {
-   const extLabel = getFileExtensionLabel(filename);
-   const src = mediaSrc(item);
-   const showThumb = isImageItem(item) && Boolean(src);
-+  const canPreviewHtml = isHtmlReport(item) && Boolean(htmlPreviewSrc(item));
- 
-   const body = (
-     <>
-@@ -78,26 +152,41 @@ function FileCard({ item }: { item: MediaItem }) {
-     </>
-   );
- 
--  if (src) {
--    return (
--      <a
--        className="chat-msg-file-card"
--        data-testid="chat-panel-msg-file-card"
--        data-variant={filename}
--        href={src}
--        download={filename}
--        title={displayLabel}
--      >
--        {body}
--      </a>
--    );
--  }
--
--  return (
-+  const card = src ? (
-+    <a
-+      className="chat-msg-file-card"
-+      data-testid="chat-panel-msg-file-card"
-+      data-variant={filename}
-+      href={src}
-+      download={filename}
-+      title={displayLabel}
-+    >
-+      {body}
-+    </a>
-+  ) : (
-     <div className="chat-msg-file-card" data-testid="chat-panel-msg-file-card" data-variant={filename} title={displayLabel}>
-       {body}
-     </div>
-   );
-+
-+  if (!canPreviewHtml) return card;
-+
-+  return (
-+    <>
-+      <span className="inline-flex items-center gap-1.5">
-+        {card}
-+        <button
-+          type="button"
-+          data-testid="chat-panel-msg-file-preview"
-+          className="rounded-md border border-border bg-secondary px-2 py-1 text-xs text-text-muted transition-colors hover:text-text"
-+          onClick={() => setPreviewOpen(true)}
-+        >
-+          {t('chat.previewHtmlReport')}
-+        </button>
-+      </span>
-+      {previewOpen ? <HtmlReportOverlay item={item} onClose={() => setPreviewOpen(false)} /> : null}
-+    </>
-+  );
- }
- 
- function OverflowMenu({ items }: { items: MediaItem[] }) {
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WorkspaceSelector.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WorkspaceSelector.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..6314df9196f21018710801091c9e7c4fb343286f
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/WorkspaceSelector.tsx
-@@ -0,0 +1,81 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+/**
-+ * 数据源工作空间展示（多工作空间方案 P2-2/P2-5）。
-+ *
-+ * 会话内输入框工具栏静态展示会话归属的工作空间（不可切换；切换入口在左侧工作空间切换器）。
-+ * 下拉展示 name + 库名摘要（后端脱敏摘要）。
-+ */
-+import { useEffect } from 'react';
-+import { Database } from 'lucide-react';
-+import { useTranslation } from 'react-i18next';
-+import { useChatStore } from '../../stores/chatStore';
-+import { useSessionStore } from '../../stores/sessionStore';
-+import {
-+  useDatasourceWorkspaceStore,
-+  type DatasourceWorkspaceSummary,
-+} from '../../stores/datasourceWorkspaceStore';
-+
-+function summaryLabel(ws: DatasourceWorkspaceSummary, unboundLabel: string): string {
-+  const biz = ws.sources?.length
-+    ? ws.sources.map((source) => source.name || source.source_id).join(', ')
-+    : unboundLabel;
-+  const meta = ws.metadata?.database || ws.metadata?.type || '?';
-+  return `${biz} / ${meta}`;
-+}
-+
-+/** 当前激活会话归属的工作空间 id（决策四：toolbar 展示会话归属而非全局选择）。 */
-+function useActiveSessionWorkspaceId(): string {
-+  const activeSessionId = useChatStore((s) => s.activeSessionId);
-+  return useSessionStore((s) => {
-+    if (!activeSessionId) return '';
-+    const session = s.currentSession?.session_id === activeSessionId
-+      ? s.currentSession
-+      : s.sessions.find((item) => item.session_id === activeSessionId);
-+    return session?.workspace_id ?? '';
-+  });
-+}
-+
-+export function WorkspaceSelector() {
-+  const { t } = useTranslation();
-+  const { workspaces, currentWorkspaceId, isLoading, error, loadWorkspaces } =
-+    useDatasourceWorkspaceStore();
-+  useEffect(() => {
-+    void loadWorkspaces();
-+  }, [loadWorkspaces]);
-+
-+  const current = workspaces.find((ws) => ws.workspace_id === currentWorkspaceId) ?? null;
-+  const unboundLabel = t('datasourceWorkspace.unbound');
-+
-+  // 决策四：跨空间打开会话时应显示会话自己的归属，而非全局当前选择。
-+  // 注意：hook 必须在下方早返回之前调用——workspaces.length/isLoading 变化会触发
-+  // 该早返回，hook 位置在返回之后会导致两次渲染 hook 数量不一致（React 崩溃）。
-+  const sessionWorkspaceId = useActiveSessionWorkspaceId();
-+  const sessionWorkspaceName = (() => {
-+    if (!sessionWorkspaceId) return null; // 无归属信息 → 维持旧展示
-+    return workspaces.find((ws) => ws.workspace_id === sessionWorkspaceId)?.name
-+      ?? (sessionWorkspaceId === 'default' ? null : sessionWorkspaceId);
-+  })();
-+
-+  if (workspaces.length <= 1 && !error) {
-+    // 仅默认工作空间：不渲染（保持 UI 与单库时代一致）
-+    if (!isLoading && workspaces.length <= 1) return null;
-+  }
-+
-+  const title = current
-+    ? `${current.name}（${summaryLabel(current, unboundLabel)}）`
-+    : error
-+      ? `${t('datasourceWorkspace.loadFailed')}${error}`
-+      : t('datasourceWorkspace.selectTitle');
-+
-+  return (
-+    <div
-+      className="chat-datasource-select chat-datasource-select--static"
-+      title={sessionWorkspaceName ? t('datasourceWorkspace.sessionOwnerTitle', { name: sessionWorkspaceName }) : title}
-+    >
-+      <Database className="chat-input-btn-icon" strokeWidth={1.8} aria-hidden="true" />
-+      <span className="chat-datasource-select__label">
-+        {sessionWorkspaceName ?? (current ? current.name : '')}
-+      </span>
-+    </div>
-+  );
-+}
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/CronPanel/index.tsx b/jiuwenswarm/channels/web/frontend/src/components/CronPanel/index.tsx
-index eb51b7a5d680e6f33c2aaf53c0e005b46089e632..5d0e7ecb89eb0b890dad9fb00745c1263396cd0c 100644
---- a/jiuwenswarm/channels/web/frontend/src/components/CronPanel/index.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/components/CronPanel/index.tsx
-@@ -5,6 +5,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, TrendingUp, Newspaper, Briefcas
- import { webRequest, webClient } from '../../services/webClient';
- import { getArchiveErrorCode } from '../../features/workspace/archivedTaskClient';
- import { useCronStore, useWorkspaceStore } from '../../stores';
-+import { useDatasourceWorkspaceStore } from '../../stores/datasourceWorkspaceStore';
- import { projectRegistryClient } from '../../features/workspace/projectRegistryClient';
- import type { ProjectInfo } from '../../features/workspace/projectTypes';
- import type { Session } from '../../types';
-@@ -860,7 +861,8 @@ export default function CronPanel({ sessionId, onCreateViaChat, onSelectSession
-     // 选中真实项目时以项目自身模式为准；未选项目时用当前定时任务有效模式（work/code）。
-     const submittingWorkMode = value.workMode ?? activeWorkMode;
-     try {
--      await webRequest<{ job: CronJobDTO }>('cron.job.create', {
-+      const { currentWorkspaceId } = useDatasourceWorkspaceStore.getState();
-+      const { job } = await webRequest<{ job: CronJobDTO }>('cron.job.create', {
-         name: value.name.trim(),
-         description: value.description.trim(),
-         cron_expr: value.cronExpr.trim(),
-@@ -893,6 +895,11 @@ export default function CronPanel({ sessionId, onCreateViaChat, onSelectSession
-         mode: value.mode,
-         session_id: sessionId,
-       });
-+      if (currentWorkspaceId) {
-+        // 未记录工作空间的任务在默认工作空间执行，记录失败不影响任务本身
-+        await webRequest('dataswarm.cron.bind_workspace', { job_id: job.id, workspace_id: currentWorkspaceId })
-+          .catch((error: unknown) => console.warn('[CronPanel] workspace not recorded', error));
-+      }
-       clearCronError();
-       setSuccess(t('cron.success.created'));
-       setDrawer(null);
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/GoalBar/EditGoalModal.tsx b/jiuwenswarm/channels/web/frontend/src/components/GoalBar/EditGoalModal.tsx
-index e86e0dfa98205b04a0e259faf579474b3fb03b38..d983121ba2328cf3338098f9912ad0352ddf9fea 100644
---- a/jiuwenswarm/channels/web/frontend/src/components/GoalBar/EditGoalModal.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/components/GoalBar/EditGoalModal.tsx
-@@ -41,7 +41,7 @@ export function EditGoalModal({ initialObjective, onCancel, onSave }: EditGoalMo
-         <h3 className="mb-3 text-[15px] font-semibold text-text-strong" data-testid="goal-bar-edit-modal-title">{t('goal.editTitle')}</h3>
-         <textarea
-           autoFocus
--          className="w-full resize-none rounded-lg border border-border bg-bg px-3 py-2 text-[13px] text-text outline-none focus:border-accent"
-+          className="w-full resize-none rounded-lg border border-border bg-bg px-3 py-2 text-[13px] text-text outline-none focus:border-border-strong"
-           rows={5}
-           value={value}
-           onChange={(e) => setValue(e.target.value)}
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionPrompt.tsx b/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionPrompt.tsx
-index fda0eb029ba9dc34e40ef5951e5a2f71bd4e0308..4dcd7e2f2b1c7f4e6744c0cb02e29b2b4d4ba5f4 100644
---- a/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionPrompt.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionPrompt.tsx
-@@ -5,7 +5,7 @@
-  * 一次性收集所有页答案后提交；确认后前端合成「问题澄清」卡注入对话流。
-  */
- 
--import { useCallback, useMemo, useRef, useState } from 'react';
-+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
- import { useTranslation } from 'react-i18next';
- import ReactMarkdown from 'react-markdown';
- import remarkGfm from 'remark-gfm';
-@@ -108,6 +108,26 @@ export function InteractionPrompt({ pending, onSubmit, echoAnswer = true, varian
-     };
-   }, [current, isSkillPackage]);
- 
-+  const textareaRef = useRef<HTMLTextAreaElement>(null);
-+  // 输入框高度自适应内容（长口径/长描述不挤在两行里）；切页内容变化时重算
-+  useEffect(() => {
-+    const el = textareaRef.current;
-+    if (!el) return;
-+    el.style.height = 'auto';
-+    el.style.height = `${el.scrollHeight}px`;
-+  }, [page, st.custom]);
-+  // 纯输入题：进入或切页时自动聚焦，用户直接打字即可作答
-+  useEffect(() => {
-+    if (isFreeInput) textareaRef.current?.focus();
-+  }, [isFreeInput, page]);
-+
-+  /** 输入框占位符按场景切换：纯输入题 / 选项都不合适时的替代入口 / 已选后的补充说明 */
-+  const customPlaceholder = isFreeInput
-+    ? t('interactionPrompt.customPlaceholderFree')
-+    : st.selected.length > 0
-+      ? t('interactionPrompt.customPlaceholderSupplement')
-+      : t('interactionPrompt.customPlaceholder');
-+
-   const patch = useCallback(
-     (updater: (prev: PageState) => PageState) => {
-       setStates((prev) => {
-@@ -466,9 +486,10 @@ export function InteractionPrompt({ pending, onSubmit, echoAnswer = true, varian
-           {/* 自定义输入框：纯输入题 / 多选题常驻；单选题选中自定义后出现 */}
-           {(isFreeInput || (hasCustomOption && (isMulti || st.customActive))) && (
-             <textarea
-+              ref={textareaRef}
-               className="ix-prompt__custom"
-               value={st.custom}
--              placeholder={t('interactionPrompt.customPlaceholder')}
-+              placeholder={customPlaceholder}
-               onChange={(e) => setCustomText(e.target.value)}
-               rows={2}
-               disabled={submitting}
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionSlot.css b/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionSlot.css
-index 4ef423b2549cc8c007f2305265350a82d363f575..694053d86040a7961aebc80d389a7cf09d45ec70 100644
---- a/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionSlot.css
-+++ b/jiuwenswarm/channels/web/frontend/src/components/InteractionSlot/InteractionSlot.css
-@@ -58,7 +58,7 @@
- }
- 
- .auth-prompt__head:focus-visible {
--  box-shadow: inset 0 0 0 2px rgba(var(--color-action-primary-rgb), 0.3);
-+  box-shadow: var(--effect-focus-ring);
-   border-radius: 12px;
- }
- 
-@@ -400,12 +400,14 @@
-   font-size: 13px;
-   line-height: 1.5;
-   resize: none;
-+  /* 高度由 JS 随内容自适应（auto-grow），内部不出滚动条 */
-+  overflow-y: hidden;
-   outline: none;
- }
- 
- .ix-prompt__custom:focus,
- .ix-prompt__custom:focus-visible {
--  border-color: var(--color-action-primary);
-+  border-color: var(--color-border-focus);
-   outline: none;
-   box-shadow: none;
- }
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx b/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx
-index 3d187dc2b265bae1bb5dc9305d0fded98863ba90..e8438f942012233c422d511c242d7cbfce36cb56 100644
---- a/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/components/SessionsPanel/index.tsx
-@@ -5,6 +5,7 @@ import { CircleAlert } from 'lucide-react';
- import { FileViewer } from '../AgentPanel/FileViewer';
- import { containsIgnoredDirectory } from '../../features/fileTreeFilters';
- import { isHistoryPreviewFile } from '../../features/historyFilePreview';
-+import { confirmDialog } from '../../features/_shared/ui/Feedback';
- import { webRequest } from '../../services/webClient';
- import { getArchiveErrorCode, getArchiveErrorFinishingCause } from '../../features/workspace/archivedTaskClient';
- import { deleteSessionViewport } from '../../features/chatTimeline/sessionViewportCache';
-@@ -485,14 +486,15 @@ export function SessionsPanel({
-     const sessionId = session.session_id;
-     const displayLabel = parseSessionDisplayLabel(sessionId, t);
-     const isTeamSession = session.mode === 'team' && Boolean(session.team_name);
--    const confirmed = window.confirm(
--      isTeamSession
-+    const confirmed = await confirmDialog({
-+      title: isTeamSession
-         ? t('sessions.deleteTeamSessionConfirm', {
-             session: displayLabel,
-             team: session.team_name
-           })
--        : t('sessions.deleteConfirm', { session: displayLabel })
--    );
-+        : t('sessions.deleteConfirm', { session: displayLabel }),
-+      danger: true,
-+    });
-     if (!confirmed) return;
- 
-     setDeletingSessionId(sessionId);
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/SkillPanel/index.tsx b/jiuwenswarm/channels/web/frontend/src/components/SkillPanel/index.tsx
-index 81da27efdde3d523abe62fd56f59c16c25665a06..d00c99ec99b8331615f2b7608eaa10e012f81370 100644
---- a/jiuwenswarm/channels/web/frontend/src/components/SkillPanel/index.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/components/SkillPanel/index.tsx
-@@ -106,6 +106,7 @@ import type {
- } from './types';
- import { SequenceGuard, applyToggleToSelection } from './skillPanelGuards';
- import { waitForSkillRebuild } from './skillRebuildWait';
-+import { confirmDialog } from '../../features/_shared/ui/Feedback';
- 
- const REBUILD_POLL_MS = 3000;
- const REBUILD_WAIT_MS = 30 * 60 * 1000;
-@@ -1305,7 +1306,7 @@ export function SkillPanel({
-   const handleUninstall = useCallback(
-     async (pluginName: string) => {
-       if (!pluginName || batchSubmitting || batchSelecting) return;
--      const confirmed = window.confirm(t('skills.uninstallConfirm', { pluginName }));
-+      const confirmed = await confirmDialog({ title: t('skills.uninstallConfirm', { pluginName }), danger: true });
-       if (!confirmed) return;
- 
-       setActionTarget(`uninstall:${pluginName}`);
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/subagent/Subagent.css b/jiuwenswarm/channels/web/frontend/src/components/subagent/Subagent.css
-index 7af8d2ca904c75dd8f7bc8248eaa83d5098d68e7..d28d3eb0af3fdd15ec99eb6cb240450f361e5d4a 100644
---- a/jiuwenswarm/channels/web/frontend/src/components/subagent/Subagent.css
-+++ b/jiuwenswarm/channels/web/frontend/src/components/subagent/Subagent.css
-@@ -423,7 +423,6 @@
- 
- .subagent-expanded-panel {
-   display: flex;
--  flex: 1;
-   height: 100%;
-   min-width: 0;
-   overflow: hidden;
-@@ -479,7 +478,7 @@
- 
- .subagent-assignment {
-   width: fit-content;
--  margin: 16px 0 var(--subagent-content-gap) auto;
-+  margin: 16px 0 var(--subagent-content-gap);
-   border-radius: var(--radius-xl);
-   background: var(--color-surface-muted);
-   padding: 16px 20px;
-@@ -521,6 +520,7 @@
-   min-width: 0;
-   align-items: flex-start;
-   gap: var(--subagent-inline-gap);
-+  margin: var(--subagent-content-gap) 0 24px;
- }
- 
- .subagent-message__body {
-@@ -535,6 +535,7 @@
- }
- 
- .subagent-message__content {
-+  margin-top: 8px;
-   font-size: var(--font-size-sm);
-   line-height: 1.75;
- }
-diff --git a/jiuwenswarm/channels/web/frontend/src/components/ui/Input/Input.css b/jiuwenswarm/channels/web/frontend/src/components/ui/Input/Input.css
-index 54d626e8f4aa7dd7c2a409f0f7706b4c10dd4f2c..ccedf46437ee38639fcfeec5e096d64b95d86b8c 100644
---- a/jiuwenswarm/channels/web/frontend/src/components/ui/Input/Input.css
-+++ b/jiuwenswarm/channels/web/frontend/src/components/ui/Input/Input.css
-@@ -118,7 +118,7 @@
-   background: transparent;
-   box-shadow: none;
- }
--.ui-input--affixed:focus {
-+.ui-input.ui-input--affixed:focus {
-   border: 0;
-   box-shadow: none;
- }
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/ClawHubSearchModal/index.tsx b/jiuwenswarm/channels/web/frontend/src/features/ClawHubSearchModal/index.tsx
-index 7a9b2a8c14e5bce8aa3eaee2be020b619b5b23fd..f0a089f624a7f1b0c261ef0bcd2999904aca2553 100644
---- a/jiuwenswarm/channels/web/frontend/src/features/ClawHubSearchModal/index.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/features/ClawHubSearchModal/index.tsx
-@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
- import { webRequest } from "../../services/webClient";
- import { getSkillAvatar } from "../../utils/skillAvatar";
- import { isClawHubOriginInstalled } from "../../utils/skillNetUrl";
-+import { confirmDialog } from "../_shared/ui/Feedback";
- 
- type LoadState = "idle" | "loading" | "success" | "error";
- 
-@@ -272,9 +273,9 @@ export function ClawHubSearchModal({
-         if (!forceOverwrite && data.detail_key === "skills.clawhub.errors.skillAlreadyInstalled") {
-           setInstallingSlug(null);
- 
--          const confirmed = window.confirm(
--            t("skills.clawhub.replaceConfirm", { name: item.display_name || item.slug })
--          );
-+          const confirmed = await confirmDialog({
-+            title: t("skills.clawhub.replaceConfirm", { name: item.display_name || item.slug }),
-+          });
-           if (confirmed) {
-             // 用户确认后重新调用，带 force=true
-             await handleInstall(item, true);
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/OnlineSkillSearchPanel/index.tsx b/jiuwenswarm/channels/web/frontend/src/features/OnlineSkillSearchPanel/index.tsx
-index 78b62af6b6c648addbcfbb53968ea8ebd90fe092..1b59f8990ec9485f27e76f48c2c89337f18c17a4 100644
---- a/jiuwenswarm/channels/web/frontend/src/features/OnlineSkillSearchPanel/index.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/features/OnlineSkillSearchPanel/index.tsx
-@@ -4,6 +4,7 @@ import { webRequest } from '../../services/webClient';
- import { installSkillWithPlan } from '../../components/SkillPanel/SkillPackInstallPlan';
- import { getSkillAvatar } from '../../utils/skillAvatar';
- import { isClawHubOriginInstalled, normalizeSkillNetUrl } from '../../utils/skillNetUrl';
-+import { confirmDialog } from '../_shared/ui/Feedback';
- 
- type OnlineSource = 'skillnet' | 'clawhub' | 'teamskillshub';
- type LoadState = 'idle' | 'loading' | 'success' | 'error';
-@@ -250,7 +251,7 @@ export function OnlineSkillSearchPanel({
-             const data = await installSkillNet(item, force, abortController.signal);
-             if (!data.success) {
-               if (!force && data.detail_key === 'skills.skillNet.errors.skillAlreadyInstalled') {
--                if (window.confirm(t('skills.skillNet.replaceConfirm', { name: item.name }))) {
-+                if (await confirmDialog({ title: t('skills.skillNet.replaceConfirm', { name: item.name }) })) {
-                   force = true;
-                   continue;
-                 }
-@@ -293,7 +294,7 @@ export function OnlineSkillSearchPanel({
-             throwIfAborted(abortController.signal);
-             if (!data.success) {
-               if (!force && data.detail_key === 'skills.clawhub.errors.skillAlreadyInstalled') {
--                if (window.confirm(t('skills.clawhub.replaceConfirm', { name: item.name }))) {
-+                if (await confirmDialog({ title: t('skills.clawhub.replaceConfirm', { name: item.name }) })) {
-                   force = true;
-                   continue;
-                 }
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/SkillEvolutionModal/index.tsx b/jiuwenswarm/channels/web/frontend/src/features/SkillEvolutionModal/index.tsx
-index ec773684b11d409bc6f6be312ef903ffa22956fc..2ebfab7fbe571dbdf5e3d4f89f7f9b5d812f8415 100644
---- a/jiuwenswarm/channels/web/frontend/src/features/SkillEvolutionModal/index.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/features/SkillEvolutionModal/index.tsx
-@@ -1,6 +1,7 @@
- import { useCallback, useEffect, useMemo, useState } from "react";
- import { useTranslation } from "react-i18next";
- import { webRequest } from "../../services/webClient";
-+import { confirmDialog } from "../_shared/ui/Feedback";
- import { EmptyState } from "../../components/ui";
- 
- type EvolutionChange = {
-@@ -143,8 +144,8 @@ export function SkillEvolutionModal({
-   }, []);
- 
-   const handleDeleteEntry = useCallback(
--    (entryId: string) => {
--      const confirmed = window.confirm(t("skills.evolution.deleteConfirm"));
-+    async (entryId: string) => {
-+      const confirmed = await confirmDialog({ title: t("skills.evolution.deleteConfirm"), danger: true });
-       if (!confirmed) return;
-       setEntries((prev) => prev.filter((entry) => entry.id !== entryId));
-     },
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/SkillNetSearchModal/index.tsx b/jiuwenswarm/channels/web/frontend/src/features/SkillNetSearchModal/index.tsx
-index cbc1d94e9bed9f1cc3c7c23d792a91fc973187f0..7f730ecfb93ed2d481d053924cd1692be99eaf7a 100644
---- a/jiuwenswarm/channels/web/frontend/src/features/SkillNetSearchModal/index.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/features/SkillNetSearchModal/index.tsx
-@@ -8,6 +8,7 @@ import { webRequest } from "../../services/webClient";
- import type { WebError } from "../../types/websocket";
- import { getSkillAvatar } from "../../utils/skillAvatar";
- import { normalizeSkillNetUrl } from "../../utils/skillNetUrl";
-+import { confirmDialog } from "../_shared/ui/Feedback";
- 
- export { getSkillAvatar } from "../../utils/skillAvatar";
- 
-@@ -479,9 +480,9 @@ export function SkillNetSearchModal({
-             installingUrlsRef.current.delete(url);
-             syncInstallingState();
- 
--            const confirmed = window.confirm(
--              t("skills.skillNet.replaceConfirm", { name: item.skill_name })
--            );
-+            const confirmed = await confirmDialog({
-+              title: t("skills.skillNet.replaceConfirm", { name: item.skill_name }),
-+            });
-             if (confirmed) {
-               // 用户确认后重新调用，带 force=true
-               await handleInstall(item, true);
-@@ -528,9 +529,9 @@ export function SkillNetSearchModal({
-                 installingUrlsRef.current.delete(url);
-                 syncInstallingState();
- 
--                const confirmed = window.confirm(
--                  t("skills.skillNet.replaceConfirm", { name: item.skill_name })
--                );
-+                const confirmed = await confirmDialog({
-+                  title: t("skills.skillNet.replaceConfirm", { name: item.skill_name }),
-+                });
-                 if (confirmed) {
-                   // 用户确认后重新调用，带 force=true
-                   await handleInstall(item, true);
-@@ -1195,7 +1196,7 @@ export function SkillNetSearchModal({
-             <button
-               type="button"
-               data-testid="skill-net-search-modal-evaluate-overlay-backdrop"
--              className="absolute inset-0 z-0 m-0 cursor-pointer rounded-xl border-0 bg-bg-muted/50 p-0 appearance-none backdrop-brightness-[0.92] backdrop-saturate-[0.55] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/35"
-+              className="absolute inset-0 z-0 m-0 cursor-pointer rounded-xl border-0 bg-bg-muted/50 p-0 appearance-none backdrop-brightness-[0.92] backdrop-saturate-[0.55] focus:outline-none"
-               aria-label={t("skills.skillNet.evaluateModalBackdrop")}
-               onClick={dismissEvaluateOverlay}
-             />
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/_shared/ui/Feedback.css b/jiuwenswarm/channels/web/frontend/src/features/_shared/ui/Feedback.css
-new file mode 100644
-index 0000000000000000000000000000000000000000..cf85996e73b6cdfa321851cb66ee6aff6747aeb2
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/features/_shared/ui/Feedback.css
-@@ -0,0 +1,120 @@
-+.ui-dialog.feedback-confirm--default {
-+  width: min(440px, calc(100vw - 32px));
-+}
-+
-+.feedback-confirm-backdrop {
-+  position: fixed;
-+  inset: 0;
-+  z-index: 1300;
-+  display: flex;
-+  align-items: center;
-+  justify-content: center;
-+}
-+
-+.feedback-confirm-backdrop--workspace-delete {
-+  padding: 16px;
-+  background: rgba(0, 0, 0, 0.3);
-+}
-+
-+.feedback-confirm--workspace-delete {
-+  box-sizing: border-box;
-+  width: min(607px, calc(100vw - 32px));
-+  padding: 24px;
-+  color: var(--color-text-primary);
-+  border-radius: 8px;
-+  background: var(--color-surface-card);
-+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.16);
-+}
-+
-+.feedback-confirm__header {
-+  display: flex;
-+  min-height: 26px;
-+  align-items: flex-start;
-+  justify-content: space-between;
-+  gap: 24px;
-+}
-+
-+.feedback-confirm__header h3 {
-+  min-width: 0;
-+  margin: 0;
-+  color: var(--color-text-primary);
-+  font-size: 18px;
-+  font-weight: 500;
-+  line-height: 26px;
-+}
-+
-+.feedback-confirm__close {
-+  display: inline-flex;
-+  flex: 0 0 16px;
-+  align-items: center;
-+  justify-content: center;
-+  width: 16px;
-+  height: 16px;
-+  margin: 0;
-+  padding: 0;
-+  color: var(--color-text-secondary);
-+  border: 0;
-+  border-radius: 4px;
-+  background: transparent;
-+  cursor: pointer;
-+}
-+
-+.feedback-confirm__close:hover {
-+  color: var(--color-text-primary);
-+}
-+
-+.feedback-confirm__close:focus-visible,
-+.feedback-confirm__button:focus-visible {
-+  outline: none;
-+  box-shadow: var(--effect-focus-ring);
-+}
-+
-+.feedback-confirm__message {
-+  max-width: 448px;
-+  margin-top: 16px;
-+  color: var(--color-text-weak);
-+  font-size: 14px;
-+  font-weight: 400;
-+  line-height: 22px;
-+}
-+
-+.feedback-confirm__actions {
-+  display: flex;
-+  justify-content: flex-end;
-+  gap: 8px;
-+  margin-top: 38px;
-+}
-+
-+.feedback-confirm__button {
-+  width: 96px;
-+  height: 32px;
-+  padding: 4px 16px;
-+  color: var(--color-text-primary);
-+  font: inherit;
-+  font-size: 14px;
-+  font-weight: 400;
-+  line-height: 22px;
-+  border: 1px solid var(--color-button-border);
-+  border-radius: 999px;
-+  background: var(--color-surface-card);
-+  cursor: pointer;
-+  transition:
-+    color var(--duration-fast) var(--ease-out),
-+    background var(--duration-fast) var(--ease-out),
-+    border-color var(--duration-fast) var(--ease-out);
-+}
-+
-+.feedback-confirm__button:hover {
-+  background: var(--color-button-hover);
-+}
-+
-+.feedback-confirm__button--danger {
-+  color: var(--color-text-inverse);
-+  border-color: var(--color-workspace-delete-action);
-+  background: var(--color-workspace-delete-action);
-+}
-+
-+.feedback-confirm__button--danger:hover {
-+  border-color: var(--color-feedback-danger);
-+  background: var(--color-feedback-danger);
-+}
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/_shared/ui/Feedback.tsx b/jiuwenswarm/channels/web/frontend/src/features/_shared/ui/Feedback.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..b66443b7604e557907c84a0155d16c50e71e5be8
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/features/_shared/ui/Feedback.tsx
-@@ -0,0 +1,219 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+/**
-+ * 跨模块共享的交互反馈层：Toast / 确认框 / useAction。
-+ * ToastHost / ConfirmHost 在 App 主区挂载一次，所有模块经 toast.* / confirmDialog() 调用。
-+ * 交互约定（与 dataAsset 既有约定一致）：
-+ *   - 破坏性/状态变更操作 → confirmDialog() 弹确认框，确定才执行
-+ *   - 所有异步动作 → Button loading 防重复点 + toast.success/error 反馈结果
-+ */
-+
-+import { useEffect, useId, useState, type ReactNode } from 'react';
-+import { useTranslation } from 'react-i18next';
-+import { X } from 'lucide-react';
-+import { Button } from '../../../components/ui/Button/Button';
-+import '../../../components/ui/Dialog/Dialog.css';
-+import './Feedback.css';
-+
-+// ---- Toast：操作结果反馈（右上角浮层，自动消失） ----
-+
-+interface ToastItem {
-+  id: number;
-+  kind: 'success' | 'error';
-+  text: string;
-+}
-+
-+let toastListeners: Array<(t: ToastItem) => void> = [];
-+let toastSeq = 0;
-+
-+function emitToast(kind: ToastItem['kind'], text: string) {
-+  const item: ToastItem = { id: ++toastSeq, kind, text };
-+  toastListeners.forEach((l) => l(item));
-+}
-+
-+export const toast = {
-+  success: (text: string) => emitToast('success', text),
-+  error: (text: string) => emitToast('error', text),
-+};
-+
-+/** Toast 浮层宿主：挂在应用根部一次即可，页面用 toast.success()/toast.error() 触发 */
-+export function ToastHost() {
-+  const [items, setItems] = useState<ToastItem[]>([]);
-+  useEffect(() => {
-+    const listener = (t: ToastItem) => {
-+      setItems((cur) => [...cur, t]);
-+      window.setTimeout(() => setItems((cur) => cur.filter((x) => x.id !== t.id)), t.kind === 'error' ? 4500 : 2500);
-+    };
-+    toastListeners.push(listener);
-+    return () => {
-+      toastListeners = toastListeners.filter((l) => l !== listener);
-+    };
-+  }, []);
-+  return (
-+    <div className="pointer-events-none fixed right-4 top-4 z-[100] flex flex-col items-end gap-2">
-+      {items.map((t) => (
-+        <div
-+          key={t.id}
-+          role="status"
-+          className={`pointer-events-auto flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm shadow-lg ${
-+            t.kind === 'success' ? 'border-ok text-text-strong' : 'border-danger text-text-strong'
-+          }`}
-+          style={{
-+            backgroundColor:
-+              t.kind === 'success' ? 'var(--color-feedback-success-toast)' : 'var(--color-feedback-danger-toast)',
-+          }}
-+        >
-+          <span
-+            style={{ color: t.kind === 'success' ? 'var(--color-feedback-success)' : 'var(--color-feedback-danger)' }}
-+          >
-+            {t.kind === 'success' ? '✓' : '✕'}
-+          </span>
-+          {t.text}
-+        </div>
-+      ))}
-+    </div>
-+  );
-+}
-+
-+// ---- 确认框：破坏性/状态变更操作先确认再执行 ----
-+
-+export interface ConfirmOptions {
-+  title: string;
-+  message?: ReactNode;
-+  confirmText?: string;
-+  cancelText?: string;
-+  /** 危险操作（删除等）确认按钮用 danger 色 */
-+  danger?: boolean;
-+  appearance?: 'default' | 'workspace-delete';
-+}
-+
-+let confirmListener: ((opts: ConfirmOptions, resolve: (ok: boolean) => void) => void) | null = null;
-+
-+/** Promise 化确认框：await confirmDialog({ title, danger: true }) === 用户点了确定 */
-+export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
-+  return new Promise((resolve) => {
-+    if (confirmListener) confirmListener(opts, resolve);
-+    else resolve(window.confirm(opts.title)); // 宿主未挂载时兜底
-+  });
-+}
-+
-+/** 确认框宿主：挂在应用根部一次即可 */
-+export function ConfirmHost() {
-+  const { t } = useTranslation();
-+  const titleId = useId();
-+  const [pending, setPending] = useState<{ opts: ConfirmOptions; resolve: (ok: boolean) => void } | null>(null);
-+  useEffect(() => {
-+    confirmListener = (opts, resolve) => setPending({ opts, resolve });
-+    return () => {
-+      confirmListener = null;
-+    };
-+  }, []);
-+  useEffect(() => {
-+    if (!pending) return;
-+    const onKeyDown = (event: KeyboardEvent) => {
-+      if (event.key === 'Escape') {
-+        pending.resolve(false);
-+        setPending(null);
-+      }
-+    };
-+    document.addEventListener('keydown', onKeyDown);
-+    return () => document.removeEventListener('keydown', onKeyDown);
-+  }, [pending]);
-+  if (!pending) return null;
-+  const close = (ok: boolean) => {
-+    pending.resolve(ok);
-+    setPending(null);
-+  };
-+  const isWorkspaceDelete = pending.opts.appearance === 'workspace-delete';
-+  if (isWorkspaceDelete) {
-+    return (
-+      <div
-+        className="feedback-confirm-backdrop feedback-confirm-backdrop--workspace-delete"
-+        onClick={() => close(false)}
-+      >
-+        <div
-+          className="feedback-confirm feedback-confirm--workspace-delete"
-+          onClick={(event) => event.stopPropagation()}
-+          role="alertdialog"
-+          aria-modal="true"
-+          aria-labelledby={titleId}
-+          aria-describedby={pending.opts.message ? `${titleId}-message` : undefined}
-+        >
-+          <div className="feedback-confirm__header">
-+            <h3 id={titleId}>{pending.opts.title}</h3>
-+            <button
-+              type="button"
-+              className="feedback-confirm__close"
-+              aria-label={t('common.close')}
-+              title={t('common.close')}
-+              onClick={() => close(false)}
-+            >
-+              <X size={16} aria-hidden="true" />
-+            </button>
-+          </div>
-+          {pending.opts.message && (
-+            <div id={`${titleId}-message`} className="feedback-confirm__message">
-+              {pending.opts.message}
-+            </div>
-+          )}
-+          <div className="feedback-confirm__actions">
-+            <button type="button" className="feedback-confirm__button" onClick={() => close(false)} autoFocus>
-+              {pending.opts.cancelText ?? t('common.cancel')}
-+            </button>
-+            <button
-+              type="button"
-+              className="feedback-confirm__button feedback-confirm__button--danger"
-+              onClick={() => close(true)}
-+            >
-+              {pending.opts.confirmText ?? t('common.confirm')}
-+            </button>
-+          </div>
-+        </div>
-+      </div>
-+    );
-+  }
-+  return (
-+    <div
-+      className="fixed inset-0 z-[1300] flex items-center justify-center"
-+      style={{ background: 'var(--color-backdrop)' }}
-+      onClick={() => close(false)}
-+    >
-+      <div
-+        className="ui-dialog feedback-confirm--default overflow-y-auto"
-+        onClick={(e) => e.stopPropagation()}
-+        role="alertdialog"
-+        aria-modal="true"
-+        aria-labelledby={titleId}
-+        aria-describedby={pending.opts.message ? `${titleId}-message` : undefined}
-+      >
-+        <header className="flex items-center justify-between gap-6 px-6 pb-3 pt-6">
-+          <h3 id={titleId} className="m-0 text-xl font-semibold leading-7">{pending.opts.title}</h3>
-+          <Button
-+            variant="quiet"
-+            className="shrink-0"
-+            icon={<X size={20} aria-hidden="true" />}
-+            aria-label={t('common.close')}
-+            onClick={() => close(false)}
-+          />
-+        </header>
-+        {pending.opts.message && (
-+          <div id={`${titleId}-message`} className="px-6 pb-6 pt-3 text-sm leading-[22px] text-text-muted">
-+            {pending.opts.message}
-+          </div>
-+        )}
-+        <footer className="flex justify-end gap-2 px-6 pb-6 pt-3">
-+          <Button size="sm" className="min-w-[84px]" onClick={() => close(false)} autoFocus>
-+            {pending.opts.cancelText ?? t('common.cancel')}
-+          </Button>
-+          <Button
-+            size="sm"
-+            className="min-w-[84px]"
-+            variant={pending.opts.danger ? 'danger' : 'primary'}
-+            onClick={() => close(true)}
-+          >
-+            {pending.opts.confirmText ?? t('common.confirm')}
-+          </Button>
-+        </footer>
-+      </div>
-+    </div>
-+  );
-+}
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPage.css b/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPage.css
-index 55bb1c401d9978d72be84a903aa45a9139440fd2..98cfdb2b3a9098b3a733fb0f1f309f8a6efe88e8 100644
---- a/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPage.css
-+++ b/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPage.css
-@@ -393,7 +393,7 @@
- 
- .settings-model-provider-select__trigger:focus-visible {
-   outline: none;
--  border-color: var(--color-action-primary);
-+  border-color: var(--color-border-focus);
-   box-shadow: var(--effect-focus-ring);
- }
- 
-@@ -403,7 +403,7 @@
- 
- .settings-model-provider-select__trigger:disabled {
-   color: var(--color-text-tertiary);
--  background: var(--color-surface-card);
-+  background: var(--color-surface-muted);
-   cursor: not-allowed;
- }
- 
-@@ -535,7 +535,7 @@
- 
- .settings-model-provider-select__option:focus-visible {
-   outline: none;
--  box-shadow: inset 0 0 0 2px var(--color-action-primary);
-+  box-shadow: var(--effect-focus-ring);
- }
- 
- .settings-model-name-field {
-@@ -572,7 +572,7 @@
- }
- 
- .settings-model-name-field__combo > input:focus-visible {
--  border-color: var(--color-action-primary);
-+  border-color: var(--color-border-focus);
-   box-shadow: var(--effect-focus-ring);
- }
- 
-@@ -582,7 +582,7 @@
- 
- .settings-model-name-field__combo > input:disabled {
-   color: var(--color-text-tertiary);
--  background: var(--color-surface-card);
-+  background: var(--color-surface-muted);
-   cursor: not-allowed;
- }
- 
-@@ -820,6 +820,14 @@
-   object-fit: contain;
- }
- 
-+/* 无厂商 logo 的卡（如 Embedding）：40px 槽内居中放一枚线性图标 */
-+.settings-model-card__logo--icon {
-+  display: flex;
-+  align-items: center;
-+  justify-content: center;
-+  color: var(--color-settings-text-secondary);
-+}
-+
- .settings-model-card--no-logo {
-   grid-template-columns: minmax(0, 1fr) auto;
- }
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPageLayout.tsx b/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPageLayout.tsx
-index 50311d41cd4f511327a7f133fe4a299f444e37a6..9c821151637e668328b95345a7dc9a42f8f0ee99 100644
---- a/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPageLayout.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/features/settings/SettingsPageLayout.tsx
-@@ -1,4 +1,4 @@
--import { useCallback, useMemo, useState, useSyncExternalStore, type HTMLAttributes } from 'react';
-+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type HTMLAttributes } from 'react';
- import { Check, CircleAlert } from 'lucide-react';
- import { useTranslation } from 'react-i18next';
- import { Loading } from '../../components/ui';
-@@ -125,6 +125,11 @@ export function SettingsPageLayout({
-   const { definition, loadError, contributionErrors } = usePluginSettings(baseDefinition);
-   const { saveQueue, unsavedChanges } = useSettingsServices();
-   const [activeModuleId, setActiveModuleId] = useState<string | null>(null);
-+  // initialModuleId 变化时跟随切换：useState 只取初始值，设置页已挂载时（如首次使用引导
-+  // step4 在停留于知识图库模块期间请求 models 模块）需要 effect 响应后续导航请求
-+  useEffect(() => {
-+    if (initialModuleId) setActiveModuleId(initialModuleId);
-+  }, [initialModuleId]);
-   const [pendingModuleId, setPendingModuleId] = useState<string | null>(null);
-   const [inlineOperations, setInlineOperations] = useState<ReadonlyMap<string, number>>(() => new Map());
-   const registerInlineFeedback = useCallback((operation: string) => {
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/components/SettingsSection.tsx b/jiuwenswarm/channels/web/frontend/src/features/settings/components/SettingsSection.tsx
-index faadc51d319a87d0f67a0942a148927acb2a7a68..9cc990cc837f25dd9ee297054b2ca55783aeac52 100644
---- a/jiuwenswarm/channels/web/frontend/src/features/settings/components/SettingsSection.tsx
-+++ b/jiuwenswarm/channels/web/frontend/src/features/settings/components/SettingsSection.tsx
-@@ -6,16 +6,19 @@ export function SettingsSection({
-   description,
-   action,
-   separatedRows = false,
-+  testId,
-   children,
- }: {
-   title?: ReactNode;
-   description?: ReactNode;
-   action?: ReactNode;
-   separatedRows?: boolean;
-+  /** 透传到根元素的 data-testid（如首次使用引导的聚光灯定位） */
-+  testId?: string;
-   children: ReactNode;
- }) {
-   return (
--    <section className="settings-section">
-+    <section className="settings-section" data-testid={testId}>
-       {title || action ? (
-         <div className="settings-section__heading">
-           <div>
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/KnowledgeExtractionSettings.tsx b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/KnowledgeExtractionSettings.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..8dc601fa6ba09e63ac68792f0084bc620fe5550a
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/KnowledgeExtractionSettings.tsx
-@@ -0,0 +1,381 @@
-+import { useCallback, useEffect, useRef, useState } from 'react';
-+import { useTranslation } from 'react-i18next';
-+import { Brain, Check } from 'lucide-react';
-+import { Button } from '../../../../components/ui';
-+import { Form, FormDialog, useForm, type FormItem } from '../../../../components/form';
-+import { settingsActionIcons } from '../../../../assets/settings';
-+import { SettingsConfirmDialog, SettingsSection } from '../../components';
-+import type { SettingsCustomItemProps } from '../../registry/types';
-+import { useSettingsServices } from '../../services/SettingsServicesProvider';
-+import { useSettingsFormDialogClose } from '../../services/useSettingsFormDialogClose';
-+import {
-+  knowledgeExtractionApi,
-+  type KnowledgeExtractionConfig,
-+  type KnowledgeExtractionConfigState,
-+} from '../../services/knowledgeExtractionApi';
-+
-+type ValidationToast = { success: boolean; message: string };
-+
-+/** 表单草稿：协议用 openai/anthropic（对齐对话模型 ModelProtocol），
-+ *  保存时映射 client_provider（OpenAI/Anthropic）。 */
-+type ExtractionDraft = {
-+  protocol: string;
-+  api_base: string;
-+  api_key: string;
-+  model_name: string;
-+  enable_thinking: boolean;
-+};
-+
-+function configToDraft(config: KnowledgeExtractionConfig): ExtractionDraft {
-+  return {
-+    protocol: config.client_provider.toLowerCase() === 'anthropic' ? 'anthropic' : 'openai',
-+    api_base: config.api_base,
-+    api_key: config.api_key,
-+    model_name: config.model_name,
-+    enable_thinking: config.enable_thinking,
-+  };
-+}
-+
-+function draftToConfig(draft: ExtractionDraft): KnowledgeExtractionConfig {
-+  return {
-+    client_provider: draft.protocol === 'anthropic' ? 'Anthropic' : 'OpenAI',
-+    api_base: draft.api_base.trim(),
-+    api_key: draft.api_key.trim(),
-+    model_name: draft.model_name.trim(),
-+    enable_thinking: draft.enable_thinking,
-+  };
-+}
-+
-+/** 配置对话框：条件渲染子组件（每次打开重新 mount，
-+ *  表单初值取当时已加载的配置——对齐 ModelDialog / AgentConfigDialog 模式）。 */
-+function ExtractionConfigDialog({
-+  initial,
-+  connected,
-+  onClose,
-+  onSaved,
-+}: {
-+  initial: ExtractionDraft;
-+  connected: boolean;
-+  onClose: () => void;
-+  onSaved: (state: KnowledgeExtractionConfigState) => void;
-+}) {
-+  const { t } = useTranslation();
-+  const form = useForm<ExtractionDraft>({ initialValues: initial });
-+  const [submitting, setSubmitting] = useState(false);
-+  const [saveError, setSaveError] = useState('');
-+  const { discardConfirmationOpen, requestClose, cancelDiscard, confirmDiscard } = useSettingsFormDialogClose({
-+    id: 'knowledge-extraction-dialog',
-+    form,
-+    closeBlocked: submitting,
-+    onClose,
-+  });
-+
-+  const submitConfig = async () => {
-+    const result = form.validate();
-+    if (!result.valid) return;
-+    setSubmitting(true);
-+    setSaveError('');
-+    try {
-+      onSaved(await knowledgeExtractionApi.saveConfig(draftToConfig(result.values)));
-+      onClose();
-+    } catch (error) {
-+      setSaveError(error instanceof Error ? error.message : t('settingsPanel.feedback.saveFailed'));
-+    } finally {
-+      setSubmitting(false);
-+    }
-+  };
-+
-+  const formItems: FormItem<ExtractionDraft>[] = [
-+    {
-+      name: 'protocol',
-+      label: t('settingsPanel.models.protocol'),
-+      component: 'select',
-+      required: true,
-+      options: [
-+        { value: 'openai', label: t('settingsPanel.models.protocols.openai') },
-+        { value: 'anthropic', label: t('settingsPanel.models.protocols.anthropic') },
-+      ],
-+    },
-+    {
-+      name: 'api_base',
-+      label: t('settingsPanel.fields.api_base.title'),
-+      component: 'input',
-+      required: true,
-+      placeholder: t('settingsPanel.fields.api_base.placeholder'),
-+    },
-+    {
-+      name: 'api_key',
-+      label: t('settingsPanel.models.apiKeyLabel'),
-+      component: 'input',
-+      type: 'password',
-+      required: true,
-+      passwordVisibilityLabels: {
-+        show: t('settingsPanel.common.showValue'),
-+        hide: t('settingsPanel.common.hideValue'),
-+      },
-+      placeholder: t('settingsPanel.fields.api_key.placeholder'),
-+    },
-+    {
-+      name: 'model_name',
-+      label: t('settingsPanel.models.model'),
-+      component: 'input',
-+      required: true,
-+      helpTips: t('settingsPanel.models.modelIdHint'),
-+      placeholder: t('config.enterValue'),
-+    },
-+    {
-+      name: 'enable_thinking',
-+      label: t('settingsPanel.models.knowledgeExtractionThinking'),
-+      component: 'switch',
-+      switchLabel: t('settingsPanel.models.knowledgeExtractionThinking'),
-+      helpTips: t('settingsPanel.models.knowledgeExtractionThinkingHint'),
-+    },
-+  ];
-+
-+  const requiredRule = () => [
-+    {
-+      trigger: 'blur' as const,
-+      validator: (value: unknown) =>
-+        typeof value === 'string' && value.trim().length > 0 ? undefined : t('settingsPanel.validation.required'),
-+    },
-+  ];
-+
-+  return (
-+    <>
-+      <FormDialog
-+        open
-+        title={t('settingsPanel.models.knowledgeExtractionConfigTitle')}
-+        submitting={submitting}
-+        confirmLoading={submitting}
-+        confirmDisabled={!connected || submitting}
-+        confirmLabel={submitting ? t('settingsPanel.models.savingModel') : t('common.confirm')}
-+        cancelLabel={t('common.cancel')}
-+        onConfirm={() => void submitConfig()}
-+        onCancel={requestClose}
-+      >
-+        <Form<ExtractionDraft>
-+          form={form}
-+          disabled={submitting}
-+          optionalText={t('common.optional')}
-+          showOptional={false}
-+          rules={{
-+            protocol: [{ validator: () => undefined }],
-+            api_base: requiredRule(),
-+            api_key: requiredRule(),
-+            model_name: requiredRule(),
-+            enable_thinking: [{ validator: () => undefined }],
-+          }}
-+          items={formItems}
-+        />
-+        {saveError ? (
-+          <div className="settings-page__error" role="alert">
-+            {saveError}
-+          </div>
-+        ) : null}
-+      </FormDialog>
-+      <SettingsConfirmDialog
-+        open={discardConfirmationOpen}
-+        title={t('settingsPanel.dialog.discardTitle')}
-+        message={t('settingsPanel.dialog.discardConfirm')}
-+        onConfirm={confirmDiscard}
-+        onCancel={cancelDiscard}
-+      />
-+    </>
-+  );
-+}
-+
-+/** 设置→模型：知识提取模型配置卡（数据源 L2 知识深化 + 文档知识提取通道），
-+ *  形态对齐 Embedding 模型卡；未配置回落对话主模型（models.defaults） */
-+export function KnowledgeExtractionSettings({ disabled }: SettingsCustomItemProps) {
-+  const { t } = useTranslation();
-+  const { isConnected, request } = useSettingsServices();
-+  const [state, setState] = useState<KnowledgeExtractionConfigState | null>(null);
-+  const [loadError, setLoadError] = useState('');
-+  const [dialogOpen, setDialogOpen] = useState(false);
-+  const [clearing, setClearing] = useState(false);
-+  const [clearBusy, setClearBusy] = useState(false);
-+  const [clearError, setClearError] = useState('');
-+  const [testing, setTesting] = useState(false);
-+  const [validationToast, setValidationToast] = useState<ValidationToast | null>(null);
-+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-+
-+  const reload = useCallback(async () => {
-+    setLoadError('');
-+    try {
-+      setState(await knowledgeExtractionApi.getConfig());
-+    } catch (error) {
-+      setLoadError(error instanceof Error ? error.message : t('settingsPanel.feedback.loadFailed'));
-+    }
-+  }, [t]);
-+
-+  useEffect(() => {
-+    void reload();
-+  }, [reload]);
-+
-+  useEffect(
-+    () => () => {
-+      if (toastTimer.current) clearTimeout(toastTimer.current);
-+    },
-+    [],
-+  );
-+
-+  const showValidationToast = useCallback((toast: ValidationToast) => {
-+    if (toastTimer.current) clearTimeout(toastTimer.current);
-+    setValidationToast(toast);
-+    toastTimer.current = setTimeout(() => {
-+      setValidationToast(null);
-+      toastTimer.current = null;
-+    }, 3000);
-+  }, []);
-+
-+  const initialValues = configToDraft(state?.config ?? {
-+    client_provider: 'OpenAI', api_base: '', api_key: '', model_name: '', enable_thinking: false,
-+  });
-+
-+  /** 测试连接：复用对话模型的 config.validate_model（参数契约一致）实调一次网关 */
-+  const testConnection = async () => {
-+    if (!state?.configured) return;
-+    setTesting(true);
-+    try {
-+      await request(
-+        'config.validate_model',
-+        {
-+          api_base: state.config.api_base,
-+          api_key: state.config.api_key,
-+          model: state.config.model_name,
-+          model_provider: state.config.client_provider,
-+        },
-+        { timeoutMs: 60_000 },
-+      );
-+      showValidationToast({ success: true, message: t('settingsPanel.models.validationOk') });
-+    } catch (error) {
-+      const detail = error instanceof Error ? error.message.trim() : '';
-+      showValidationToast({
-+        success: false,
-+        message: detail
-+          ? t('settingsPanel.models.validationFailedWithDetail', { detail })
-+          : t('settingsPanel.models.validationFailed'),
-+      });
-+    } finally {
-+      setTesting(false);
-+    }
-+  };
-+
-+  const confirmClear = async () => {
-+    setClearBusy(true);
-+    setClearError('');
-+    try {
-+      setState(await knowledgeExtractionApi.clearConfig());
-+      setClearing(false);
-+    } catch (error) {
-+      setClearError(error instanceof Error ? error.message : t('settingsPanel.feedback.saveFailed'));
-+    } finally {
-+      setClearBusy(false);
-+    }
-+  };
-+
-+  const configured = state?.configured === true;
-+  const displayName = configured ? state.config.model_name : t('settingsPanel.models.knowledgeExtractionFallback');
-+  const metadata = configured
-+    ? [
-+        state.config.api_base,
-+        t(state.config.enable_thinking
-+          ? 'settingsPanel.models.knowledgeExtractionThinkingOn'
-+          : 'settingsPanel.models.knowledgeExtractionThinkingOff'),
-+      ].join(' · ')
-+    : t('settingsPanel.models.knowledgeExtractionFallbackHint');
-+
-+  return (
-+    <SettingsSection
-+      testId="knowledge-extraction-model-section"
-+      title={t('settingsPanel.models.knowledgeExtractionTitle')}
-+      description={t('settingsPanel.models.knowledgeExtractionDescription')}
-+      separatedRows
-+      action={
-+        <Button variant="primary" disabled={disabled || !isConnected} onClick={() => setDialogOpen(true)}>
-+          {configured ? t('common.modify') : t('settingsPanel.common.configure')}
-+        </Button>
-+      }
-+    >
-+      {loadError ? (
-+        <div className="settings-page__error" role="alert">
-+          <span>{loadError}</span>
-+          <Button size="sm" disabled={disabled} onClick={() => void reload()}>
-+            {t('settingsPanel.feedback.retry')}
-+          </Button>
-+        </div>
-+      ) : null}
-+      {state?.env_override ? (
-+        <div className="settings-models__save-error" role="status">
-+          <span>{t('settingsPanel.models.knowledgeExtractionEnvOverride')}</span>
-+        </div>
-+      ) : null}
-+      <article className="settings-model-card">
-+        <span className="settings-model-card__logo settings-model-card__logo--icon" aria-hidden>
-+          <Brain size={22} />
-+        </span>
-+        <div className="settings-model-card__copy">
-+          <div className="settings-model-card__title-row">
-+            <h3 title={displayName}>{displayName}</h3>
-+          </div>
-+          <p title={metadata}>{metadata}</p>
-+        </div>
-+        <div className="settings-model-card__actions">
-+          {configured ? (
-+            <>
-+              <Button
-+                icon={<settingsActionIcons.test aria-hidden />}
-+                aria-label={t('settingsPanel.models.testConnection')}
-+                title={t('settingsPanel.models.testConnection')}
-+                loading={testing}
-+                disabled={disabled || !isConnected}
-+                onClick={() => void testConnection()}
-+              />
-+              <Button
-+                variant="quiet"
-+                icon={<settingsActionIcons.delete aria-hidden />}
-+                aria-label={t('common.delete')}
-+                title={t('common.delete')}
-+                disabled={disabled || !isConnected}
-+                onClick={() => {
-+                  setClearError('');
-+                  setClearing(true);
-+                }}
-+              />
-+            </>
-+          ) : null}
-+        </div>
-+      </article>
-+      {dialogOpen ? (
-+        <ExtractionConfigDialog
-+          initial={initialValues}
-+          connected={isConnected}
-+          onClose={() => setDialogOpen(false)}
-+          onSaved={(next) => setState(next)}
-+        />
-+      ) : null}
-+      <SettingsConfirmDialog
-+        open={clearing}
-+        title={t('settingsPanel.dialog.clearTitle', { name: t('settingsPanel.models.knowledgeExtractionTitle') })}
-+        message={t('settingsPanel.models.knowledgeExtractionClearConfirm')}
-+        confirming={clearBusy}
-+        error={clearError || undefined}
-+        confirmLabel={t('common.delete')}
-+        confirmVariant="danger"
-+        onConfirm={() => void confirmClear()}
-+        onCancel={() => {
-+          if (!clearBusy) setClearing(false);
-+        }}
-+      />
-+      {validationToast ? (
-+        <div
-+          className={`settings-models__toast settings-models__toast--${validationToast.success ? 'success' : 'error'}`}
-+          role={validationToast.success ? 'status' : 'alert'}
-+        >
-+          {validationToast.success ? <Check aria-hidden /> : null}
-+          <span>{validationToast.message}</span>
-+        </div>
-+      ) : null}
-+    </SettingsSection>
-+  );
-+}
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/definition.ts b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/definition.ts
-index 1e31d78d8540af86be9dc241572119436e725805..340df81458e1991b9b9d7962d4f7045509935021 100644
---- a/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/definition.ts
-+++ b/jiuwenswarm/channels/web/frontend/src/features/settings/modules/models/definition.ts
-@@ -2,6 +2,7 @@ import { createElement } from 'react';
- import { settingsNavigationIcons } from '../../../../assets/settings';
- import type { SettingsTabDefinition } from '../../components';
- import type { SettingsCustomItemProps, SettingsModuleDefinition } from '../../registry/types';
-+import { KnowledgeExtractionSettings } from './KnowledgeExtractionSettings';
- import { ModelsSettings, type ModelSettingsTabId } from './ModelsSettings';
- 
- export const modelSettingsTabs = [
-@@ -32,5 +33,10 @@ export const modelsModule: SettingsModuleDefinition = {
-       separatedRows: true,
-       items: [{ id: 'model-manager', component: 'custom', render: ModelsSettingsModule }],
-     },
-+    {
-+      id: 'knowledge-extraction-model',
-+      separatedRows: true,
-+      items: [{ id: 'knowledge-extraction-model', component: 'custom', render: KnowledgeExtractionSettings }],
-+    },
-   ],
- };
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/services/knowledgeExtractionApi.ts b/jiuwenswarm/channels/web/frontend/src/features/settings/services/knowledgeExtractionApi.ts
-new file mode 100644
-index 0000000000000000000000000000000000000000..98e3b7cd1ad54ab7cdd1b9555cc6c0a23446acc3
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/features/settings/services/knowledgeExtractionApi.ts
-@@ -0,0 +1,29 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+
-+/** 知识提取模型配置（config.yaml knowledge_extraction 节点）的前端通道。
-+ *  经知识引擎正式接口 `/v1/settings/knowledge-extraction` 读写，实例级配置——不带 workspace_id。 */
-+
-+import { engineRequest } from '../../../utils/dataEngineApi';
-+
-+export interface KnowledgeExtractionConfig {
-+  model_name: string;
-+  api_base: string;
-+  api_key: string;
-+  client_provider: string;
-+  enable_thinking: boolean;
-+}
-+
-+export interface KnowledgeExtractionConfigState {
-+  configured: boolean;
-+  env_override: boolean;
-+  config: KnowledgeExtractionConfig;
-+}
-+
-+const ENDPOINT = '/v1/settings/knowledge-extraction';
-+
-+export const knowledgeExtractionApi = {
-+  getConfig: () => engineRequest<KnowledgeExtractionConfigState>(ENDPOINT),
-+  saveConfig: (config: KnowledgeExtractionConfig) =>
-+    engineRequest<KnowledgeExtractionConfigState>(ENDPOINT, { method: 'PUT', body: config }),
-+  clearConfig: () => engineRequest<KnowledgeExtractionConfigState>(ENDPOINT, { method: 'DELETE' }),
-+};
-diff --git a/jiuwenswarm/channels/web/frontend/src/features/settings/settingsNavigation.ts b/jiuwenswarm/channels/web/frontend/src/features/settings/settingsNavigation.ts
-index 96cf8cd75e8cab72de1d6dd1acaa5a2dd716a5b3..bf906a6a43658206b45fd7aae799b950c8d74ce7 100644
---- a/jiuwenswarm/channels/web/frontend/src/features/settings/settingsNavigation.ts
-+++ b/jiuwenswarm/channels/web/frontend/src/features/settings/settingsNavigation.ts
-@@ -6,7 +6,9 @@ export type SettingsModuleTarget =
-   | 'personalContext'
-   | 'archivedTasks'
-   | 'experimental'
--  | 'systemPluginRecovery';
-+  | 'systemPluginRecovery'
-+  | 'dataswarm.graph.settings::graph'
-+  | 'dataswarm.embedding.settings::embedding';
- export type SettingsNavigationTarget = { moduleId: SettingsModuleTarget; tabId?: string };
- 
- export const SETTINGS_MODULE_NAVIGATION_EVENT = 'jiuwen:settings-module';
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/webui/react/DataswarmIframePage.tsx b/jiuwenswarm/channels/web/frontend/src/features/webui/react/DataswarmIframePage.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..2f6449457f7d42f82085c04c467f521d05d4e3f4
+index 0000000000000000000000000000000000000000..3b7f737ad885b189f8cc1ac3c034cdcb946309d9
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/features/webui/react/DataswarmIframePage.tsx
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,97 @@
 +/**
 + * DataSwarm 数据页的宿主外壳：为 loopback 数据接入页追加路径选择来源，并承接页面发来的选择请求。
 + *
@@ -2859,10 +1142,17 @@ index 0000000000000000000000000000000000000000..2f6449457f7d42f82085c04c467f521d
 + */
 +import { useEffect, useMemo, useRef } from 'react';
 +import { WebUISchemaRenderer, type WebUISchemaRendererProps } from '../renderer/SchemaRenderer.tsx';
-+import { getDataEngineBase } from '../../../utils/dataEngineUrl';
 +import { selectProjectDirectory, selectProjectFile } from '../../workspace/projectDirectoryPicker';
 +
 +const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
++const DEFAULT_DATA_ENGINE_PORT = 30003;
++
++/** 数据域引擎地址：构建变量 VITE_DATASWARM_ENGINE_URL 优先，否则页面同主机默认 30003。 */
++function getDataEngineBase(pageOrigin: { protocol: string; hostname: string } = window.location): string {
++  const configured = (import.meta.env?.VITE_DATASWARM_ENGINE_URL as string | undefined)?.trim();
++  if (configured) return configured.replace(/\/+$/, '');
++  return `${pageOrigin.protocol}//${pageOrigin.hostname}:${DEFAULT_DATA_ENGINE_PORT}`;
++}
 +
 +function supportsPathPicker(url: URL): boolean {
 +  if (!loopback.has(window.location.hostname) || !loopback.has(url.hostname)) return false;
@@ -2978,16 +1268,16 @@ index 0641d7cacf4a679023c74cda8fb76e3771d50001..be2eb3f6fd7fcdade2a607efd49f18ac
          context={{
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/webui/react/useWorkspaceSelection.ts b/jiuwenswarm/channels/web/frontend/src/features/webui/react/useWorkspaceSelection.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..86c8daa99b2d73d5e765f733bfc0c69957f43765
+index 0000000000000000000000000000000000000000..32c048918151d5fececc2ae85ab0eda9fdc52bd8
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/features/webui/react/useWorkspaceSelection.ts
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,54 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +/**
 + * 数据页插件的工作空间选择与会话保持一致。
 + *
 + * 插件按连接保存当前空间；浏览器记住上次的选择。新连接先把记住的空间告诉插件，
-+ * 之后会话列表和新会话跟随插件的当前空间。
++ * 之后会话列表和新会话跟随插件的当前空间；宿主不自行请求知识引擎工作空间列表。
 + */
 +import { useEffect } from 'react';
 +import { useDatasourceWorkspaceStore } from '../../../stores/datasourceWorkspaceStore';
@@ -3008,7 +1298,7 @@ index 0000000000000000000000000000000000000000..86c8daa99b2d73d5e765f733bfc0c699
 +  bindNode: (frameId: number, nodeKey: string) => WebUINodeBinding,
 +): void {
 +  const target = instance?.frame?.target;
-+  const tree = target?.packageId === PACKAGE_ID && target.slotId === SLOT_ID ? instance?.frame?.tree : undefined;
++  const tree = target?.packageId === PACKAGE_ID && target?.slotId === SLOT_ID ? instance?.frame?.tree : undefined;
 +  const frameId = instance?.localFrameId ?? 0;
 +  const connected = !!instance?.connected;
 +
@@ -3020,18 +1310,20 @@ index 0000000000000000000000000000000000000000..86c8daa99b2d73d5e765f733bfc0c699
 +    const rows = nodes.filter((node) => node.events['ui.click']?.id === SELECT_ACTION);
 +    // 没有可选项表示列表暂时读不到，保留浏览器记住的空间。
 +    if (!menu || rows.length === 0) return;
-+    const { workspace_id: selected, chosen } = menu.events['ui.change'].args;
-+    const { currentWorkspaceId: remembered, setCurrentWorkspace, loadWorkspaces } = useDatasourceWorkspaceStore.getState();
++    const args = menu.events['ui.change'].args ?? {};
++    const selected = String(args.workspace_id ?? '');
++    if (!selected) return;
++    const chosen = args.chosen === true;
++    const { currentWorkspaceId: remembered, setCurrentWorkspace } = useDatasourceWorkspaceStore.getState();
 +    const row = chosen || remembered === selected
 +      ? undefined
-+      : rows.find((node) => node.events['ui.click'].args.workspace_id === remembered);
++      : rows.find((node) => node.events['ui.click'].args?.workspace_id === remembered);
 +    if (row) {
 +      const binding = bindNode(frameId, row.key);
 +      void binding.emit('ui.click', {}).finally(binding.release);
 +      return;
 +    }
-+    setCurrentWorkspace(String(selected));
-+    void loadWorkspaces();
++    setCurrentWorkspace(selected);
 +  }, [bindNode, connected, frameId, tree]);
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/features/workspace/projectDirectoryPicker.ts b/jiuwenswarm/channels/web/frontend/src/features/workspace/projectDirectoryPicker.ts
@@ -3139,7 +1431,7 @@ index f2b008a2a3592060105729a99d48d4c24367b555..0ba06bc58078de9a719446c0a589bedb
            ...buildExtensionSendPayload(sessionId),
            ...agentSelectionPayload,
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
-index 6a880af2319ffbb74568fc8f135a1c6eb8d1bc2a..b66ef9ee54e4ac2e8f8bfcb3e2c3cf2345b2f2ac 100644
+index 6a880af2319ffbb74568fc8f135a1c6eb8d1bc2a..7e4ae0034fff1033a1be9f247006a1b59a018002 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 @@ -14,6 +14,18 @@
@@ -3161,25 +1453,7 @@ index 6a880af2319ffbb74568fc8f135a1c6eb8d1bc2a..b66ef9ee54e4ac2e8f8bfcb3e2c3cf23
    "pluginReplacement": {
      "title": "Plugin already exists",
      "message": "Local plugin {{id}} (version {{localVersion}}) already exists. Replace it with marketplace version {{hubVersion}}? Local changes will be overwritten.",
-@@ -1430,6 +1442,17 @@
-       }
-     },
-     "models": {
-+      "knowledgeExtractionTitle": "Knowledge Extraction Model",
-+      "knowledgeExtractionDescription": "Model used to distill business knowledge from onboarded datasources and to extract knowledge from documents; falls back to the primary chat model when not configured",
-+      "knowledgeExtractionConfigTitle": "Configure Knowledge Extraction Model",
-+      "knowledgeExtractionFallback": "Primary chat model",
-+      "knowledgeExtractionFallbackHint": "Not configured; defaults to the primary chat model",
-+      "knowledgeExtractionThinking": "Enable thinking mode",
-+      "knowledgeExtractionThinkingHint": "The model thinks deeply before extracting, which may improve accuracy but noticeably increases latency; off by default",
-+      "knowledgeExtractionThinkingOn": "Thinking mode on",
-+      "knowledgeExtractionThinkingOff": "Thinking mode off",
-+      "knowledgeExtractionEnvOverride": "Environment variables KNOWLEDGE_EXTRACT_* are configured and take precedence over this panel; changes here will not take effect",
-+      "knowledgeExtractionClearConfirm": "Knowledge extraction will switch to the primary chat model after clearing. Clear anyway?",
-       "affinityCapability": "This service supports Ascend KV-Cache affinity",
-       "affinityCapabilityDescription": "Only for custom services implementing the agent_hint protocol. This is a manual declaration; connection tests do not verify affinity support.",
-       "affinityAutoDisabled": "Model configuration saved. KV-Cache affinity was automatically disabled because a control model no longer supports it. Restart if required.",
-@@ -2006,7 +2029,7 @@
+@@ -2006,7 +2018,7 @@
          "title": "Model provider"
        },
        "video_gen_protocol": {
@@ -3188,7 +1462,7 @@ index 6a880af2319ffbb74568fc8f135a1c6eb8d1bc2a..b66ef9ee54e4ac2e8f8bfcb3e2c3cf23
        },
        "video_gen_api_base": {
          "title": "API URL",
-@@ -2028,7 +2051,7 @@
+@@ -2028,7 +2040,7 @@
          "title": "Model provider"
        },
        "visual_gen_protocol": {
@@ -3197,15 +1471,7 @@ index 6a880af2319ffbb74568fc8f135a1c6eb8d1bc2a..b66ef9ee54e4ac2e8f8bfcb3e2c3cf23
        },
        "visual_gen_api_base": {
          "title": "API URL",
-@@ -3403,6 +3426,7 @@
-     "clearAttachments": "Clear attachments",
-     "selectTeamMembers": "Select team members",
-     "noTeamMembersAvailable": "No team members available",
-+    "previewHtmlReport": "Preview report",
-     "moaReferenceRunning": "Running reference models…",
-     "moaVerifying": "Evaluating task progress…",
-     "sessionNotReady": "The session is not ready yet. Try again in a moment.",
-@@ -6691,7 +6715,7 @@
+@@ -6691,7 +6703,7 @@
      }
    },
    "multiSession": {
@@ -3214,33 +1480,7 @@ index 6a880af2319ffbb74568fc8f135a1c6eb8d1bc2a..b66ef9ee54e4ac2e8f8bfcb3e2c3cf23
      "conversations": "Tasks",
      "acp": {
        "label": "ACP",
-@@ -6923,7 +6947,9 @@
-     "nextStep": "Next",
-     "confirm": "Confirm",
-     "customOption": "Custom",
--    "customPlaceholder": "No suitable option? Type your answer...",
-+    "customPlaceholder": "None of the options fit? Type your answer here",
-+    "customPlaceholderFree": "Type your answer here…",
-+    "customPlaceholderSupplement": "Add details (optional)",
-     "skippedSummary": "Skipped",
-     "skippedAnswer": "Skipped. No option selected.",
-     "cancelledAnswer": "Cancelled. No answer provided."
-@@ -6937,6 +6963,14 @@
-   "qaSummary": {
-     "title": "Clarifications"
-   },
-+  "datasourceWorkspace": {
-+    "invalidResponse": "The workspace list response is invalid.",
-+    "loadTimeout": "Timed out loading the workspace list — check the backend service and retry.",
-+    "selectTitle": "Select datasource workspace",
-+    "loadFailed": "Failed to load workspaces: ",
-+    "sessionOwnerTitle": "Session workspace: {{name}}",
-+    "unbound": "Unbound"
-+  },
-   "connectorMarket": {
-     "title": "Extensions",
-     "subtitle": "Create and manage plugins and connectors",
-@@ -7672,7 +7706,7 @@
+@@ -7672,7 +7684,7 @@
        "paperInfoBar": "Paper optimization produces a LaTeX folder and attempts to generate a PDF. Make sure MiKTeX or TeX Live is installed and latexmk or pdflatex is available; otherwise, PDF generation may fail.",
        "webProxyLabel": "Literature proxy (optional)",
        "webProxyPlaceholder": "For example: http://127.0.0.1:7890",
@@ -3250,7 +1490,7 @@ index 6a880af2319ffbb74568fc8f135a1c6eb8d1bc2a..b66ef9ee54e4ac2e8f8bfcb3e2c3cf23
        "webProxyNotConfigured": "Not configured (proxy recommended)",
        "programLabel": "Program Path",
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
-index a05219623bb855e43b1731126caf07e15a5fe771..c9c607be5755719e70b6ca3c9f26974fca149785 100644
+index a05219623bb855e43b1731126caf07e15a5fe771..588b40067d620a9c86508e69c7b30994f4b964b0 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 @@ -14,6 +14,18 @@
@@ -3272,25 +1512,7 @@ index a05219623bb855e43b1731126caf07e15a5fe771..c9c607be5755719e70b6ca3c9f26974f
    "pluginReplacement": {
      "title": "插件已存在",
      "message": "本地已存在插件 {{id}}（版本 {{localVersion}}）。是否使用广场版本 {{hubVersion}} 替换？本地修改将被覆盖。",
-@@ -1430,6 +1442,17 @@
-       }
-     },
-     "models": {
-+      "knowledgeExtractionTitle": "知识提取模型",
-+      "knowledgeExtractionDescription": "数据源接入后自动提炼业务知识、以及文档导入后提取知识时使用的模型；未配置时默认使用对话主模型",
-+      "knowledgeExtractionConfigTitle": "配置知识提取模型",
-+      "knowledgeExtractionFallback": "对话主模型",
-+      "knowledgeExtractionFallbackHint": "未配置，默认使用对话主模型",
-+      "knowledgeExtractionThinking": "开启思考模式",
-+      "knowledgeExtractionThinkingHint": "开启后模型会先深度思考再提取，结果可能更准，但耗时明显增加；默认关闭",
-+      "knowledgeExtractionThinkingOn": "思考模式已开启",
-+      "knowledgeExtractionThinkingOff": "思考模式已关闭",
-+      "knowledgeExtractionEnvOverride": "检测到环境变量 KNOWLEDGE_EXTRACT_* 已配置，优先于本界面配置，界面修改不会生效",
-+      "knowledgeExtractionClearConfirm": "清除后将改用对话主模型进行知识提取，确定清除吗？",
-       "affinityCapability": "此服务支持 Ascend KV-Cache 算力亲和",
-       "affinityCapabilityDescription": "仅适用于已适配 agent_hint 协议的自定义服务。此项是人工声明，普通连通性测试不验证亲和能力。",
-       "affinityAutoDisabled": "模型配置已保存；控制模型不再支持算力亲和，已自动关闭。若提示需要重启，请重启后使用。",
-@@ -2006,7 +2029,7 @@
+@@ -2006,7 +2018,7 @@
          "title": "模型提供商"
        },
        "video_gen_protocol": {
@@ -3299,7 +1521,7 @@ index a05219623bb855e43b1731126caf07e15a5fe771..c9c607be5755719e70b6ca3c9f26974f
        },
        "video_gen_api_base": {
          "title": "API 地址",
-@@ -2028,7 +2051,7 @@
+@@ -2028,7 +2040,7 @@
          "title": "模型提供商"
        },
        "visual_gen_protocol": {
@@ -3308,15 +1530,7 @@ index a05219623bb855e43b1731126caf07e15a5fe771..c9c607be5755719e70b6ca3c9f26974f
        },
        "visual_gen_api_base": {
          "title": "API 地址",
-@@ -3403,6 +3426,7 @@
-     "clearAttachments": "清空附件",
-     "selectTeamMembers": "选择团队成员",
-     "noTeamMembersAvailable": "暂无可选择的团队成员",
-+    "previewHtmlReport": "预览报告",
-     "moaReferenceRunning": "正在运行参考模型…",
-     "moaVerifying": "正在评估任务执行进展…",
-     "sessionNotReady": "会话未就绪，请稍后重试",
-@@ -4313,9 +4337,6 @@
+@@ -4313,9 +4325,6 @@
        "cancelled": "已取消",
        "failed": "下载失败",
        "justNow": "刚刚",
@@ -3326,7 +1540,7 @@ index a05219623bb855e43b1731126caf07e15a5fe771..c9c607be5755719e70b6ca3c9f26974f
        "close": "关闭下载记录",
        "openFile": "打开",
        "showInFolder": "在文件夹中显示",
-@@ -6688,7 +6709,7 @@
+@@ -6688,7 +6697,7 @@
      }
    },
    "multiSession": {
@@ -3335,33 +1549,7 @@ index a05219623bb855e43b1731126caf07e15a5fe771..c9c607be5755719e70b6ca3c9f26974f
      "conversations": "任务",
      "acp": {
        "label": "ACP",
-@@ -6920,7 +6941,9 @@
-     "nextStep": "下一步",
-     "confirm": "确定",
-     "customOption": "自定义",
--    "customPlaceholder": "没有合适的选项？输入您的答案...",
-+    "customPlaceholder": "没有合适的选项？直接在这里输入答案",
-+    "customPlaceholderFree": "请在此输入你的答案…",
-+    "customPlaceholderSupplement": "补充说明（可选）",
-     "skippedSummary": "已跳过",
-     "skippedAnswer": "用户已跳过此题，未选择任何选项。",
-     "cancelledAnswer": "用户已取消本次问答，未作答。"
-@@ -6934,6 +6957,14 @@
-   "qaSummary": {
-     "title": "问题澄清"
-   },
-+  "datasourceWorkspace": {
-+    "invalidResponse": "工作空间列表响应无效。",
-+    "loadTimeout": "工作空间列表请求超时，请检查后端服务后重试。",
-+    "selectTitle": "选择数据源工作空间",
-+    "loadFailed": "工作空间列表加载失败：",
-+    "sessionOwnerTitle": "会话归属工作空间：{{name}}",
-+    "unbound": "未绑定"
-+  },
-   "connectorMarket": {
-     "title": "扩展",
-     "subtitle": "创建并管理插件、连接器",
-@@ -7669,7 +7700,7 @@
+@@ -7669,7 +7678,7 @@
        "paperInfoBar": "论文优化将以 LaTeX 文件夹作为产物，并尝试生成 PDF。请确保运行环境已安装 MiKTeX 或 TeX Live，且 latexmk 或 pdflatex 可用，否则 PDF 可能无法生成。",
        "webProxyLabel": "文献检索代理（可选）",
        "webProxyPlaceholder": "例如：http://127.0.0.1:7890",
@@ -3370,7 +1558,7 @@ index a05219623bb855e43b1731126caf07e15a5fe771..c9c607be5755719e70b6ca3c9f26974f
        "webProxyConfigured": "已配置",
        "webProxyNotConfigured": "未配置（建议配置代理）",
        "programLabel": "程序路径",
-@@ -8128,7 +8159,6 @@
+@@ -8128,7 +8137,6 @@
      "parallelHint": "独立组件按依赖波次并行",
      "baseTitle": "基础能力",
      "baseHint": "这是启动 REA 的最小必需链路；每一步都依赖前一步，避免在未验证 MCP 时提前安装增强组件。",
@@ -3378,7 +1566,7 @@ index a05219623bb855e43b1731126caf07e15a5fe771..c9c607be5755719e70b6ca3c9f26974f
      "enhancedHint": "按当前操作系统生成计划。Java 完成后，Ghidra 与 JADX 并行；ADB、Apktool 和 PCAP 也会并行安装。",
      "enhancedBlocked": "基础能力就绪后再生成增强能力计划。",
      "enhancedNone": "当前平台没有可用的增强能力。",
-@@ -8158,7 +8188,6 @@
+@@ -8158,7 +8166,6 @@
      "errorTitle": "安装遇到问题",
      "recheck": "重新扫描",
      "elapsed": "已用时 {{count}} 秒",
@@ -3386,59 +1574,6 @@ index a05219623bb855e43b1731126caf07e15a5fe771..c9c607be5755719e70b6ca3c9f26974f
      "theoreticalTime": "理论耗时 {{range}}",
      "downloadSource": "下载源",
      "downloaded": "已下载",
-diff --git a/jiuwenswarm/channels/web/frontend/src/index.css b/jiuwenswarm/channels/web/frontend/src/index.css
-index d64e72c0807305fd1716383d8db4cab323808cbf..afa190e01b355db880777b5ae4c158bed69778bd 100644
---- a/jiuwenswarm/channels/web/frontend/src/index.css
-+++ b/jiuwenswarm/channels/web/frontend/src/index.css
-@@ -37,6 +37,14 @@ body {
-   height: 100%;
- }
- 
-+/* 全屏弹层护栏：fixed + inset-0 的遮罩/抽屉不允许带 margin。
-+   space-y-* 等间距容器会给非首子元素加 margin-top；普通流内元素这是正常间距，
-+   但 fixed 元素的 margin 相对包含块生效——遮罩被整体顶下（顶部漏缝、高度缩水）。
-+   !important 用于压过 Tailwind v3 space-y 的 (0,3,0) 特异性选择器。 */
-+.fixed.inset-0 {
-+  margin: 0 !important;
-+}
-+
- a {
-   color: var(--color-action-primary);
-   text-decoration: none;
-@@ -264,6 +272,15 @@ body.workspace-resize-active iframe {
-   outline: none;
- }
- 
-+/* Form controls already expose focus through their border color. Avoid the
-+   global outer ring adding a second, overly heavy border around them. */
-+input:focus-visible,
-+textarea:focus-visible,
-+select:focus-visible {
-+  outline: none;
-+  box-shadow: none;
-+}
-+
- /* ===========================================
-    Component Layer
-    =========================================== */
-@@ -2160,8 +2177,7 @@ body.workspace-resize-active iframe {
-    */
-   .timeline-collapse:not(.is-open) {
-     position: absolute;
--    /* Preserve the timeline width so hidden text does not wrap at every character. */
--    width: 100%;
-+    width: 1px;
-     height: 0;
-     margin: 0;
-     padding: 0;
-@@ -2709,6 +2725,7 @@ body.workspace-resize-active iframe {
- .adaptive-tooltip {
-   box-sizing: border-box;
-   max-width: 320px;
-+  overflow-wrap: anywhere;
-   padding: 7px 16px;
-   border-radius: 6px;
-   background: var(--color-surface-popover);
 diff --git a/jiuwenswarm/channels/web/frontend/src/multi-session/state/createWorkspaceSession.ts b/jiuwenswarm/channels/web/frontend/src/multi-session/state/createWorkspaceSession.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..f55dbb347a64639d343d22820535b42b0d2faf29
@@ -3540,54 +1675,34 @@ index 0000000000000000000000000000000000000000..17babd08d40ff205df74021bb4ce39e4
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/stores/datasourceWorkspaceStore.ts b/jiuwenswarm/channels/web/frontend/src/stores/datasourceWorkspaceStore.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5843ac509793e4c7a36f751598515788d180d826
+index 0000000000000000000000000000000000000000..9345a0354ba9d897f77a3a4f6aad3f28547b0e7f
 --- /dev/null
 +++ b/jiuwenswarm/channels/web/frontend/src/stores/datasourceWorkspaceStore.ts
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,68 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +/**
-+ * 数据源工作空间 store。
++ * 数据源工作空间当前选择 store。
 + *
-+ * 注意与 workspaceStore.ts（项目工作区/ProjectInfo）是两个概念：
-+ * 这里管理工作空间目录及各空间的数据源列表。
++ * 工作空间列表、切换以及新增/修改/删除由 dataswarm.iframe.pages 插件直接对知识引擎完成；
++ * 宿主只保存当前空间 id（来自插件切换动作）与浏览器记忆，供会话创建和会话列表过滤使用。
 + *
++ * 注意与 workspaceStore.ts（项目工作区/ProjectInfo）是两个概念。
 + * currentWorkspaceId 经 localStorage 持久化（key: dw.workspace）；
-+ * 新会话默认继承上次选择。存储不可用（无痕模式、非浏览器环境）时只保存在内存中。
++ * 存储不可用（无痕模式、非浏览器环境）时只保存在内存中。
 + */
 +import { create } from 'zustand';
-+import i18n from '../i18n';
-+import { EngineApiError, engineRequest } from '../utils/dataEngineApi';
-+
-+export interface DatasourceWorkspaceSummary {
-+  workspace_id: string;
-+  name: string;
-+  /** 空间用途备注（可选） */
-+  description?: string;
-+  /** yaml = datasource.yaml 声明（只读）；ui = 界面创建 */
-+  origin?: 'yaml' | 'ui';
-+  sources: { source_id: string; name: string; type: string }[];
-+  metadata: { type: string; database: string };
-+}
 +
 +interface DatasourceWorkspaceState {
-+  workspaces: DatasourceWorkspaceSummary[];
 +  currentWorkspaceId: string;
-+  isLoading: boolean;
-+  initialized: boolean;
-+  error: string | null;
-+  loadWorkspaces: () => Promise<void>;
 +  setCurrentWorkspace: (workspaceId: string) => void;
 +}
 +
 +const STORAGE_KEY = 'dw.workspace';
 +/**
 + * 系统默认工作空间 id（后端空态自动创建，service.DEFAULT_WORKSPACE_ID 同值对齐）。
-+ * localStorage 无记忆时回退选它；'default' 是 YAML legacy 空间保留 id，语义不同。
++ * localStorage 无记忆时插件会回退选它；'default' 是 YAML legacy 空间保留 id，语义不同。
 + */
 +export const DEFAULT_WORKSPACE_ID = 'default-ws';
-+/** 工作空间列表请求超时：它是治理 API 的前置请求，挂住会连累整条链路。 */
-+const WORKSPACE_TIMEOUT_MS = 15_000;
-+let workspaceRequest: Promise<void> | null = null;
 +
 +/** 浏览器存储；不可用（无痕模式、opaque origin、非浏览器环境）时返回 null。 */
 +function workspaceStorage(): Storage | null {
@@ -3616,88 +1731,14 @@ index 0000000000000000000000000000000000000000..5843ac509793e4c7a36f751598515788
 +  }
 +}
 +
-+/** 按游标取完 `/v1/workspaces` 的全部页。 */
-+async function fetchWorkspaces(signal: AbortSignal, cache: RequestCache): Promise<DatasourceWorkspaceSummary[]> {
-+  const items: DatasourceWorkspaceSummary[] = [];
-+  let token = '';
-+  for (;;) {
-+    const page = await engineRequest<{ items?: unknown; next_page_token?: string }>('/v1/workspaces', {
-+      query: { page_size: 500, page_token: token },
-+      signal,
-+      cache,
-+    });
-+    if (
-+      !Array.isArray(page.items) ||
-+      page.items.some(
-+        (workspace) =>
-+          !workspace ||
-+          typeof (workspace as { workspace_id?: unknown }).workspace_id !== 'string' ||
-+          !(workspace as { workspace_id: string }).workspace_id,
-+      )
-+    ) {
-+      throw new Error(i18n.t('datasourceWorkspace.invalidResponse'));
-+    }
-+    const rows = page.items as DatasourceWorkspaceSummary[];
-+    items.push(...rows);
-+    token = typeof page.next_page_token === 'string' ? page.next_page_token : '';
-+    if (!token || rows.length === 0) break;
-+  }
-+  return items;
-+}
-+
 +export const useDatasourceWorkspaceStore = create<DatasourceWorkspaceState>((set, get) => ({
-+  workspaces: [],
 +  currentWorkspaceId: readInitialWorkspaceId(),
-+  isLoading: false,
-+  initialized: false,
-+  error: null,
-+
-+  loadWorkspaces: async () => {
-+    if (workspaceRequest) return workspaceRequest;
-+    const request = (async () => {
-+      set({ isLoading: true, error: null });
-+      // 超时兜底：workspace_id 是所有治理 API 的前置（inspectionApi.request 先 await
-+      // ensureDatasourceWorkspaceId 才发请求），这里挂住会把整个治理链路连同 loading
-+      // 一起卡死，所以必须限时。
-+      const controller = new AbortController();
-+      const timer = setTimeout(() => controller.abort(), WORKSPACE_TIMEOUT_MS);
-+      try {
-+        // 显式禁用浏览器启发式缓存，保证打开选择器时的强制重拉拿到最新绑定状态
-+        const workspaces = await fetchWorkspaces(controller.signal, 'no-store');
-+        const current = get().currentWorkspaceId;
-+        // A configured default, the system default, or the only workspace has
-+        // defined selection semantics. Multiple workspaces without either
-+        // require an explicit user choice.
-+        const selected =
-+          workspaces.find((ws) => ws.workspace_id === current) ??
-+          workspaces.find((ws) => ws.workspace_id === 'default') ??
-+          workspaces.find((ws) => ws.workspace_id === DEFAULT_WORKSPACE_ID) ??
-+          (workspaces.length === 1 ? workspaces[0] : undefined);
-+        const currentWorkspaceId = selected?.workspace_id ?? '';
-+        persistWorkspaceId(currentWorkspaceId);
-+        set({ workspaces, currentWorkspaceId, initialized: true, isLoading: false });
-+      } catch (error) {
-+        // 超时以可读文案入 error（而非 AbortError）：调用方据此恢复正常态
-+        const msg = controller.signal.aborted
-+          ? i18n.t('datasourceWorkspace.loadTimeout')
-+          : error instanceof Error ? error.message : String(error);
-+        set({ isLoading: false, error: msg });
-+      } finally {
-+        clearTimeout(timer);
-+      }
-+    })();
-+    workspaceRequest = request;
-+    try {
-+      await request;
-+    } finally {
-+      if (workspaceRequest === request) workspaceRequest = null;
-+    }
-+  },
 +
 +  setCurrentWorkspace: (workspaceId) => {
-+    if (get().currentWorkspaceId === workspaceId) return;
-+    persistWorkspaceId(workspaceId);
-+    set({ currentWorkspaceId: workspaceId });
++    const id = String(workspaceId || '').trim();
++    if (!id || get().currentWorkspaceId === id) return;
++    persistWorkspaceId(id);
++    set({ currentWorkspaceId: id });
 +  },
 +}));
 +
@@ -3869,31 +1910,6 @@ index c832982b2aaead8deeca56d7725f7ef1abacd94c..0e8616a0ceb5c68eb77d8f0bda08a0f8
      set((current) => {
        // cron 会话由 cronStore 在对应定时任务节点展示。WebSocket / metadata
        // 的增量更新不能把它临时插入项目普通会话列表，否则在下一次全量刷新前
-diff --git a/jiuwenswarm/channels/web/frontend/src/styles/themes/default/light.css b/jiuwenswarm/channels/web/frontend/src/styles/themes/default/light.css
-index 60a4bc6e717492c5bd9be7134b33cb4f748cc510..71a35661bc5c49676ce04963e9aa557eed23e5d2 100644
---- a/jiuwenswarm/channels/web/frontend/src/styles/themes/default/light.css
-+++ b/jiuwenswarm/channels/web/frontend/src/styles/themes/default/light.css
-@@ -89,7 +89,7 @@
-   --color-border-input-strong: #c2c2c2;
-   --color-border-input-strong-rgb: 194, 194, 194;
-   --color-border-toolbar-input: #e2e2e2;
--  --color-border-focus: #2563eb;
-+  --color-border-focus: var(--color-border-strong);
-   --color-tool-panel-divider: #ededed;
- 
-   /* Actions and brand */
-@@ -127,9 +127,11 @@
-   --color-feedback-danger-text: #fafafa;
-   /* 表单字段 invalid 态提醒文字：2026-09-28 用户指定的精确色值，与字段 invalid 描边同源 */
-   --color-field-invalid-text: #f23030;
-+  --color-workspace-delete-action: #f23030;
-   --color-feedback-info: #2563eb;
-   --color-feedback-info-rgb: 37, 99, 235;
-   --color-feedback-info-subtle: rgba(59, 130, 246, 0.08);
-+
-   --color-tag-info-text: #0f5ed4;
-   --color-tag-info-surface: #deecff;
-   /* 技能版本管理“默认”徽标：2026-09-23 用户指定的精确色值 */
 diff --git a/jiuwenswarm/channels/web/frontend/src/types/index.ts b/jiuwenswarm/channels/web/frontend/src/types/index.ts
 index 53beea355883b5beec257dba7df438146e16efd5..9b21d1b2543aa45ff0abf1cd3370408d3e12f452 100644
 --- a/jiuwenswarm/channels/web/frontend/src/types/index.ts
@@ -3915,167 +1931,6 @@ index 53beea355883b5beec257dba7df438146e16efd5..9b21d1b2543aa45ff0abf1cd3370408d
    /** 后端保存的会话级装备快照，用于刷新页面后恢复插件/MCP选择。 */
    session_equipment?: {
      agent_template_name?: string;
-diff --git a/jiuwenswarm/channels/web/frontend/src/utils/dataEngineApi.ts b/jiuwenswarm/channels/web/frontend/src/utils/dataEngineApi.ts
-new file mode 100644
-index 0000000000000000000000000000000000000000..322f677d833e419f5da21b85485da650f9a5bfa4
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/utils/dataEngineApi.ts
-@@ -0,0 +1,121 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+/**
-+ * 数据知识引擎正式 `/v1` 接口的请求层。
-+ *
-+ * 成功信封 `{request_id, trace_id, data}` 只把 `data` 交给调用方；失败信封转成 EngineApiError，
-+ * 业务语义看稳定的 `code`，不看 message 的文字。有副作用的 POST 自动带 Idempotency-Key。
-+ */
-+import { toDataApiUrl } from './dataEngineUrl';
-+
-+export class EngineApiError extends Error {
-+  readonly code: string;
-+  readonly status: number;
-+  readonly details: Record<string, unknown>;
-+  readonly retryable: boolean;
-+  readonly requestId: string;
-+  readonly traceId: string;
-+
-+  constructor(init: {
-+    code: string;
-+    status: number;
-+    message: string;
-+    details?: Record<string, unknown>;
-+    retryable?: boolean;
-+    requestId?: string;
-+    traceId?: string;
-+  }) {
-+    super(init.message);
-+    this.name = 'EngineApiError';
-+    this.code = init.code;
-+    this.status = init.status;
-+    this.details = init.details ?? {};
-+    this.retryable = init.retryable === true;
-+    this.requestId = init.requestId ?? '';
-+    this.traceId = init.traceId ?? '';
-+  }
-+}
-+
-+export type EngineQueryValue = string | number | boolean | null | undefined;
-+
-+export interface EngineRequestOptions {
-+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
-+  query?: Record<string, EngineQueryValue>;
-+  body?: unknown;
-+  headers?: Record<string, string>;
-+  signal?: AbortSignal;
-+  cache?: RequestCache;
-+  errorMessage?: string;
-+}
-+
-+function isRecord(value: unknown): value is Record<string, unknown> {
-+  return typeof value === 'object' && value !== null && !Array.isArray(value);
-+}
-+
-+function newIdempotencyKey(): string {
-+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-+  const bytes = crypto.getRandomValues(new Uint8Array(16));
-+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-+}
-+
-+function buildQuery(query: Record<string, EngineQueryValue> | undefined): string {
-+  if (!query) return '';
-+  const search = new URLSearchParams();
-+  for (const [key, value] of Object.entries(query)) {
-+    if (value === undefined || value === null || value === '') continue;
-+    search.set(key, String(value));
-+  }
-+  const text = search.toString();
-+  return text ? `?${text}` : '';
-+}
-+
-+function toApiError(response: Response, payload: unknown, fallbackMessage?: string): EngineApiError {
-+  const envelope = isRecord(payload) ? payload : undefined;
-+  const error = isRecord(envelope?.error) ? envelope.error : undefined;
-+  const code = typeof error?.code === 'string' && error.code ? error.code : `HTTP_${response.status}`;
-+  const message =
-+    typeof error?.message === 'string' && error.message
-+      ? error.message
-+      : fallbackMessage ?? `${response.status} ${response.statusText}`.trim();
-+  return new EngineApiError({
-+    code,
-+    status: response.status,
-+    message,
-+    details: isRecord(error?.details) ? error.details : {},
-+    retryable: error?.retryable === true,
-+    requestId: typeof envelope?.request_id === 'string' ? envelope.request_id : '',
-+    traceId: typeof envelope?.trace_id === 'string' ? envelope.trace_id : '',
-+  });
-+}
-+
-+/** 向知识引擎 `/v1` 接口发一次请求，成功时返回信封里的 `data`；失败抛 EngineApiError。 */
-+export async function engineRequest<T = Record<string, unknown>>(
-+  url: string,
-+  options: EngineRequestOptions = {},
-+): Promise<T> {
-+  const method = options.method ?? 'GET';
-+  const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };
-+  const init: RequestInit = { method, headers, signal: options.signal };
-+  if (options.cache) init.cache = options.cache;
-+  if (options.body !== undefined) {
-+    headers['Content-Type'] = 'application/json';
-+    init.body = JSON.stringify(options.body);
-+  }
-+  if (method === 'POST') headers['Idempotency-Key'] = newIdempotencyKey();
-+
-+  const response = await fetch(toDataApiUrl(`${url}${buildQuery(options.query)}`), init);
-+  const text = await response.text();
-+  let payload: unknown;
-+  try {
-+    payload = text ? JSON.parse(text) : undefined;
-+  } catch {
-+    payload = undefined;
-+  }
-+  if (!response.ok) throw toApiError(response, payload, options.errorMessage);
-+  const envelope = isRecord(payload) ? payload : undefined;
-+  const data = envelope?.data;
-+  if (!isRecord(data)) {
-+    throw new Error(options.errorMessage ?? `知识引擎返回了无效的响应（HTTP ${response.status}）`);
-+  }
-+  return data as T;
-+}
-diff --git a/jiuwenswarm/channels/web/frontend/src/utils/dataEngineUrl.ts b/jiuwenswarm/channels/web/frontend/src/utils/dataEngineUrl.ts
-new file mode 100644
-index 0000000000000000000000000000000000000000..5e740227fc3e176d6f7a34d490fcaf000515ba3b
---- /dev/null
-+++ b/jiuwenswarm/channels/web/frontend/src/utils/dataEngineUrl.ts
-@@ -0,0 +1,28 @@
-+/**
-+ * 数据域接口的地址。
-+ *
-+ * 数据域的正式接口（`/v1/`）由数据知识引擎提供，页面直接请求引擎，不经过接口服务转发。
-+ * 引擎默认与页面在同一台主机上，端口是 30003；`/api/dataagent/`、`/api/inspection/`
-+ * 是已下线的旧地址，保留在转发名单里只为让未迁移页面得到明确的 404，而不是打到 web 入口。
-+ */
-+const DEFAULT_DATA_ENGINE_PORT = 30003;
-+const DATA_API_PREFIXES = ['/v1/', '/api/dataagent/', '/api/inspection/'];
-+
-+interface PageOrigin {
-+  protocol: string;
-+  hostname: string;
-+}
-+
-+/** 数据知识引擎的地址；可以用构建变量 VITE_DATASWARM_ENGINE_URL 指定其他地址。 */
-+export function getDataEngineBase(pageOrigin: PageOrigin = window.location): string {
-+  const configured = (import.meta.env?.VITE_DATASWARM_ENGINE_URL as string | undefined)?.trim();
-+  if (configured) return configured.replace(/\/+$/, '');
-+  return `${pageOrigin.protocol}//${pageOrigin.hostname}:${DEFAULT_DATA_ENGINE_PORT}`;
-+}
-+
-+/** 把数据域接口的相对地址指向知识引擎；已经是完整地址，或者不属于数据域的地址，原样返回。 */
-+export function toDataApiUrl(url: string, pageOrigin?: PageOrigin): string {
-+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return url;
-+  if (!DATA_API_PREFIXES.some((prefix) => url.startsWith(prefix))) return url;
-+  return `${getDataEngineBase(pageOrigin)}${url}`;
-+}
 diff --git a/jiuwenswarm/channels/web/frontend/src/vite-env.d.ts b/jiuwenswarm/channels/web/frontend/src/vite-env.d.ts
 index 5609896506c65e501796478836cac176a2f25ad4..8dd1cd302ec5a243789b57a4ef3197f6c92e0276 100644
 --- a/jiuwenswarm/channels/web/frontend/src/vite-env.d.ts
@@ -4088,40 +1943,6 @@ index 5609896506c65e501796478836cac176a2f25ad4..8dd1cd302ec5a243789b57a4ef3197f6
        ) => Promise<string | null> | string | null;
        describe_local_files?: (
          paths: string[],
-diff --git a/jiuwenswarm/channels/web/frontend/vite.config.ts b/jiuwenswarm/channels/web/frontend/vite.config.ts
-index dffff80ec02af955519c61bae74a552eda83fa0d..b60cceedb9008fbc999428e5d96d6383afb0eec5 100644
---- a/jiuwenswarm/channels/web/frontend/vite.config.ts
-+++ b/jiuwenswarm/channels/web/frontend/vite.config.ts
-@@ -1,3 +1,4 @@
-+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
- import type { Plugin } from 'vite'
- import { defineConfig, searchForWorkspaceRoot } from 'vite'
- import react from '@vitejs/plugin-react'
-@@ -2073,9 +2074,13 @@ function portFromEnv(name: string, fallback: number): number {
-   return Number.isInteger(value) && value > 0 && value <= 65535 ? value : fallback
- }
- 
--const frontendPort = portFromEnv('FRONTEND_PORT', 5173)
--const webPort = portFromEnv('WEB_PORT', 19000)
-+// 端口缺省对齐 DataSwarm 端口组（dataswarm_boot 同款）；restart-dev.sh 仍显式注入，
-+// 此处缺省保证裸跑 npm run dev 时 /api、/ws 代理不再指向基座旧组（19000/19002）死端口
-+const frontendPort = portFromEnv('FRONTEND_PORT', 16173)
-+const webPort = portFromEnv('WEB_PORT', 30000)
-+const webApiPort = portFromEnv('WEB_API_PORT', 30002)
- const webTarget = `http://127.0.0.1:${webPort}`
-+const webApiTarget = `http://127.0.0.1:${webApiPort}`
- // In Vite development, reuse the Python OAuth receiver instead of maintaining
- // a second in-memory handoff implementation.
- const hubOAuthBroker = process.env.JIUWENSWARM_HUB_OAUTH_BROKER_URL
-@@ -2147,7 +2152,7 @@ export default defineConfig({
-         '/oauth/hub': { target: hubOAuthBroker },
-       } : {}),
-       '/api': {
--        target: webTarget,
-+        target: webApiTarget,
-         changeOrigin: true,
-       },
-       '/skillhub-api': {
 diff --git a/jiuwenswarm/common/_build_config.py b/jiuwenswarm/common/_build_config.py
 index 01132d01cc14aa0b60e212b6075390bc46d04fd6..7316da17fff07e8a72e000955dc91ea73da01099 100644
 --- a/jiuwenswarm/common/_build_config.py
@@ -4157,38 +1978,6 @@ index 01132d01cc14aa0b60e212b6075390bc46d04fd6..7316da17fff07e8a72e000955dc91ea7
 +DMG_FILENAME = 'DataSwarm-0.0.2.beta-macos.dmg'
 +SETUP_BASE_NAME = 'DataSwarm-0.0.2.beta-windows'
 +SETUP_FILENAME = 'DataSwarm-0.0.2.beta-windows.exe'
-diff --git a/jiuwenswarm/common/config_panel/config_set_handlers.py b/jiuwenswarm/common/config_panel/config_set_handlers.py
-index 67b24b432998e9f90b016ecceba42037b940d193..6618eb7b555de1912253e6df2e1f226cd31c8d8d 100644
---- a/jiuwenswarm/common/config_panel/config_set_handlers.py
-+++ b/jiuwenswarm/common/config_panel/config_set_handlers.py
-@@ -394,6 +394,9 @@ CONFIG_SET_ENV_MAP = {
-     "free_search_ddg_enabled": "FREE_SEARCH_DDG_ENABLED",
-     "free_search_bing_enabled": "FREE_SEARCH_BING_ENABLED",
-     "free_search_proxy_url": "FREE_SEARCH_PROXY_URL",
-+    # 首次使用引导完成标记：桌面壳等 webview 的 localStorage 不保证跨启动持久，
-+    # 完成时同时写入服务端，重启后经 .env 装回环境由 config.get 读出
-+    "dw_onboarding_done": "DW_ONBOARDING_DONE",
-     # General ASR used by regular task chat. JoyAI keeps its VOICE_ASR_* settings.
-     "asr_api_base": "ASR_API_BASE",
-     "asr_api_key": "ASR_API_KEY",
-@@ -2152,7 +2155,7 @@ async def config_get_handler(
-         # Proactive recommendation — use resolved config (env vars expanded)
-         resolved = get_config()
-         models_cfg = resolved.get("models") or {}
--        payload["enable_free_models"] = "true" if models_cfg.get("enable_free_models", False) else "false"
-+        payload["enable_free_models"] = "true" if models_cfg.get("enable_free_models", True) else "false"
-         from jiuwenswarm.common.ptc_config import (
-             PTC_REQUIRES_FULL_ACCESS_ENFORCED,
-             is_ptc_enabled,
-@@ -2222,7 +2225,7 @@ async def config_get_handler(
-         payload.setdefault("free_search_bing_enabled", "false")
-         payload.setdefault("topic_recommendation_enabled", "false")
-         payload.setdefault("prompt_suggestion_enabled", "false")
--        payload.setdefault("enable_free_models", "false")
-+        payload.setdefault("enable_free_models", "true")
-         payload.setdefault("design_generation_video_gen", "")
-         payload.setdefault("design_generation_visual_gen", "")
-     await channel.send_response(ws, req_id, ok=True, payload=payload)
 diff --git a/jiuwenswarm/common/schema/chat_send.py b/jiuwenswarm/common/schema/chat_send.py
 index e353d783f7529722d04bbb921e198adcb5150343..cadb07a5cef537d9193a417dbf4e23077722b52e 100644
 --- a/jiuwenswarm/common/schema/chat_send.py
@@ -4204,165 +1993,10 @@ index e353d783f7529722d04bbb921e198adcb5150343..cadb07a5cef537d9193a417dbf4e2307
      """请求 ID（interrupt resume / 问答回复场景关联）。"""
  
 diff --git a/jiuwenswarm/common/utils.py b/jiuwenswarm/common/utils.py
-index d4a5be2fdfd285eab3f94eb5ba25984ace45a6cc..5f25508d21ae53d9d715a6e7440dc5cb2454ab30 100644
+index d4a5be2fdfd285eab3f94eb5ba25984ace45a6cc..47af183d3816a62b7a1136f3a9b9a0e56af86bad 100644
 --- a/jiuwenswarm/common/utils.py
 +++ b/jiuwenswarm/common/utils.py
-@@ -40,6 +40,7 @@ import sys
- import uuid
- import datetime
- import shutil
-+import shlex
- import socket
- import stat
- import threading
-@@ -2278,6 +2279,138 @@ def _ensure_mcp_builtins(
-         pass  # 仅登记到 diff 摘要，文件已解压就位
- 
- 
-+def _write_alias_file_if_changed(
-+    path: Path,
-+    content: str,
-+    *,
-+    executable: bool = False,
-+    encoding: str = "utf-8",
-+    newline: str = "\n",
-+) -> None:
-+    """写入别名 shim 文件；内容未变（且可执行位已在）时跳过写盘。
-+
-+    ``encoding``/``newline`` 按目标解释器选型：sh shim 维持 UTF-8 + LF；``.cmd``
-+    shim 需 ANSI 代码页 + CRLF（cmd.exe 按本机代码页读 .cmd、LF 行尾会打乱其
-+    行定位）。比较用字节级而非读回文本：旧格式文件（UTF-8 编码或 LF 行尾的
-+    .cmd）必须被判为「已变化」而重写，文本级比较会因 universal newlines 归一
-+    而误判未变、跳过修复。
-+    """
-+    expected = newline.join(content.split("\n")).encode(encoding)
-+    if path.exists():
-+        try:
-+            if path.read_bytes() == expected and (not executable or os.access(path, os.X_OK)):
-+                return
-+        except OSError:
-+            pass  # 读失败（如权限/残留目录）按需重写，让 open 的错误大声抛
-+    path.write_text(content, encoding=encoding, newline=newline)
-+    if executable:
-+        path.chmod(0o755)
-+
-+
-+def _posix_python_shim(exe: str) -> str:
-+    """POSIX 别名 shim：exec 替换本进程，退出码与信号语义原样透传。"""
-+    return "\n".join(
-+        (
-+            "#!/bin/sh",
-+            "# Auto-generated by DataSwarm desktop; forwards the literal `python`",
-+            "# convention (SKILL.md) to the frozen exe. Do not edit; regenerated",
-+            "# at every desktop startup (the exe path changes on upgrade).",
-+            f"exec {shlex.quote(exe)} \"$@\"",
-+            "",
-+        )
-+    )
-+
-+
-+def _windows_python_cmd_shim(exe: str) -> str:
-+    """Windows cmd/PowerShell 别名 shim：转发全部参数，ERRORLEVEL 原样透传。"""
-+    return "\n".join(
-+        (
-+            "@echo off",
-+            "rem Auto-generated by DataSwarm desktop; forwards the literal `python'",
-+            "rem convention (SKILL.md) to the frozen exe. Do not edit.",
-+            f'"{exe}" %*',
-+            "",
-+        )
-+    )
-+
-+
-+def _windows_cmd_encoding() -> str:
-+    """.cmd 文件编码：cmd.exe 按本机 ANSI 代码页读取（中文系统 cp936）。
-+
-+    UTF-8 写盘会把 exe 路径里的非 ASCII 字符（中文安装目录）写成乱码——转发
-+    目标路径无效，且 UTF-8/代码页字节数错位会打乱 cmd 的行定位（rem 注释行
-+    中段被当命令执行）。``mbcs`` 即 Windows ANSI 代码页（GetACP），不受
-+    ``PYTHONUTF8`` 开关影响；非 Windows（跨平台测试注入 ``platform='nt'``）
-+    无该 codec，退 UTF-8（测试用 ASCII 路径，字节等价）。
-+    """
-+    if os.name != "nt":
-+        return "utf-8"
-+    try:
-+        "".encode("mbcs")
-+    except LookupError:  # pragma: no cover - Windows Python 必带 mbcs codec
-+        return "utf-8"
-+    return "mbcs"
-+
-+
-+def _write_python_aliases(bin_dir: Path, exe: str, platform: str) -> None:
-+    """按平台写别名文件集合（``platform`` 取 ``os.name`` 的值，注入便于跨平台测试）。
-+
-+    - POSIX：``python`` + ``python3``（agent 两种字面写法都会试）。
-+    - Windows：每个 stem 各写 ``<stem>.cmd``（cmd/PowerShell 按 PATHEXT 解析，
-+      ANSI 代码页 + CRLF）+ 无扩展名 ``<stem>``（git-bash 不认 .cmd，UTF-8
-+      + LF）。``python3`` 与 POSIX 一样写：Windows 用户侧虽无 python3 约定，
-+      agent 按 SKILL.md 字面命令与训练习惯行事，两种写法都会出现，漏一个
-+      就漏到系统 Python / 商店 stub 上。
-+    """
-+    if platform == "nt":
-+        cmd_encoding = _windows_cmd_encoding()
-+        cmd_shim = _windows_python_cmd_shim(exe)
-+        sh_shim = _posix_python_shim(exe)
-+        for stem in ("python", "python3"):
-+            _write_alias_file_if_changed(
-+                bin_dir / f"{stem}.cmd", cmd_shim, encoding=cmd_encoding, newline="\r\n"
-+            )
-+            _write_alias_file_if_changed(bin_dir / stem, sh_shim, executable=True)
-+        return
-+    shim = _posix_python_shim(exe)
-+    _write_alias_file_if_changed(bin_dir / "python", shim, executable=True)
-+    _write_alias_file_if_changed(bin_dir / "python3", shim, executable=True)
-+
-+
-+def ensure_frozen_python_alias() -> Path | None:
-+    """冻结桌面形态：写数据目录 ``runtime/bin`` 下的 ``python`` 别名并前插本进程 PATH。
-+
-+    skill 的 SKILL.md 以字面 ``python xxx.py`` / ``python -m ...`` 约定调用数据通道，
-+    纯净目标机没有系统 Python（或系统 ``python3`` 无 jiuwenswarm），该链路必断。
-+    别名 shim 仅做一件事：把全部参数原样转交本冻结 exe（入口已支持 ``.py`` 脚本 /
-+    ``-m`` / ``-c`` 分发）；PATH 前插进本进程环境，随后拉起的 agent/gateway 子进程
-+    及其 agent shell 命令（继承环境）里字面 ``python`` 即落在别名上。桌面启动与
-+    ``prepare_runtime_workspace`` 各自调用，双入口幂等：exe 路径随升级变化时按最新
-+    内容重写，PATH 已含该目录时不重复前插。非冻结（源码/whl）形态环境本有真
-+    Python，直接返回 None，行为零变化。
-+
-+    Returns:
-+        别名目录路径；非冻结形态或写盘失败（OSError/UnicodeError 降级为告警，
-+        如 exe 路径含本机代码页表示不了的字符）返回 None。
-+    """
-+    if not getattr(sys, "frozen", False):
-+        return None
-+    exe = str(sys.executable or "")
-+    if not exe:
-+        return None
-+    bin_dir = _paths.get_user_workspace_dir() / "runtime" / "bin"
-+    try:
-+        bin_dir.mkdir(parents=True, exist_ok=True)
-+        _write_python_aliases(bin_dir, exe, os.name)
-+    except (OSError, UnicodeError) as exc:
-+        logger.warning("[python-alias] failed to write frozen python alias: %s", exc)
-+        return None
-+    path_env = os.environ.get("PATH", "")
-+    if str(bin_dir) not in path_env.split(os.pathsep):
-+        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{path_env}"
-+    return bin_dir
-+
-+
- def _migrate_local_gateway_extension_dirs(config_path: Path) -> None:
-     """Add Swarm's built-ins to the old stock Gateway search path."""
-     from ruamel.yaml.error import YAMLError
-@@ -2375,6 +2508,7 @@ def prepare_runtime_workspace(
-     if migrate_config:
-         ensure_config_migrated_from_template(workspace_dir)
-     ensure_default_builtin_skills()
-+    ensure_frozen_python_alias()
- 
- 
- def _close_log_handlers() -> None:
-@@ -3928,6 +4062,14 @@ _KV_SENSITIVE_PATTERN = re.compile(
+@@ -3928,6 +3928,14 @@ _KV_SENSITIVE_PATTERN = re.compile(
      r"amap[_-]?key|map[_-]?ak)"
      r"(?![A-Za-z0-9])(\s*[:=]\s*)([\"']?)([^,\s\"'\]\}]+)([\"']?)"
  )
@@ -4377,7 +2011,7 @@ index d4a5be2fdfd285eab3f94eb5ba25984ace45a6cc..5f25508d21ae53d9d715a6e7440dc5cb
  # 匹配被引号包裹的通用键值对起点；键是否敏感在 Python 代码中判断。
  #
  # 旧实现把两个无界 ``[A-Za-z0-9_.-]*``、关键词分支、``.*?`` 与反向
-@@ -4220,6 +4362,11 @@ def _sanitize_plain_log_text(text: str) -> str:
+@@ -4220,6 +4228,11 @@ def _sanitize_plain_log_text(text: str) -> str:
  
      masked = protected
      masked = _DATA_IMAGE_PATTERN.sub("data:image/*;base64,******", masked)
@@ -4813,117 +2447,6 @@ index 0000000000000000000000000000000000000000..b304c97f11d18899796d3e9da71ffd27
 +    "WORKSPACE_CHANGE_KIND",
 +    "attach_struct_change_routes",
 +]
-diff --git a/jiuwenswarm/runtime/cron/workspace_binding.py b/jiuwenswarm/runtime/cron/workspace_binding.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..d015756cdaf589045d773cd035549a17ec8a138c
---- /dev/null
-+++ b/jiuwenswarm/runtime/cron/workspace_binding.py
-@@ -0,0 +1,105 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+"""定时任务与数据工作空间的绑定。
-+
-+在某个数据工作空间的会话里或定时任务页面创建定时任务时，记录「任务 ID → workspace_id」；
-+任务执行时 Gateway 以 ``cron_id`` 预建执行会话，AgentServer 据此取回 workspace_id
-+写入执行会话的 metadata，命令执行环境随之注入同一工作空间。
-+
-+绑定单独存放在 cron 任务文件旁的 ``cron_workspaces.json``，与任务定义的序列化格式解耦。
-+未绑定的任务在默认工作空间执行。
-+"""
-+
-+from __future__ import annotations
-+
-+import json
-+import logging
-+import os
-+import tempfile
-+from collections.abc import Callable
-+from pathlib import Path
-+
-+from filelock import FileLock
-+
-+logger = logging.getLogger(__name__)
-+
-+_BINDING_FILE_NAME = "cron_workspaces.json"
-+_LOCK_TIMEOUT_SECONDS = 10
-+
-+# 未绑定的任务取哪个工作空间，由产品在启动时提供。
-+_default_workspace: Callable[[], str] = str
-+
-+
-+def set_default_workspace(resolver: Callable[[], str]) -> None:
-+    """设置默认工作空间的来源；``resolver`` 返回空串表示没有默认工作空间。"""
-+    global _default_workspace
-+    _default_workspace = resolver
-+
-+
-+def _binding_path() -> Path:
-+    from jiuwenswarm.common.paths import get_cron_jobs_path
-+
-+    return get_cron_jobs_path().with_name(_BINDING_FILE_NAME)
-+
-+
-+def _read(path: Path) -> dict[str, str]:
-+    try:
-+        raw = json.loads(path.read_text(encoding="utf-8"))
-+    except FileNotFoundError:
-+        return {}
-+    except (OSError, ValueError) as exc:
-+        logger.warning("[CronWorkspace] binding file unreadable, treated as empty: %s", exc)
-+        return {}
-+    jobs = raw.get("jobs") if isinstance(raw, dict) else None
-+    if not isinstance(jobs, dict):
-+        return {}
-+    return {str(k): str(v) for k, v in jobs.items() if isinstance(v, str) and v.strip()}
-+
-+
-+def _write(path: Path, jobs: dict[str, str]) -> None:
-+    path.parent.mkdir(parents=True, exist_ok=True)
-+    fd, tmp = tempfile.mkstemp(prefix=".cron_workspaces.", suffix=".tmp", dir=str(path.parent))
-+    try:
-+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-+            json.dump({"jobs": jobs}, fh, ensure_ascii=False, indent=2)
-+        os.replace(tmp, path)
-+    except BaseException:
-+        Path(tmp).unlink(missing_ok=True)
-+        raise
-+
-+
-+def _update(job_id: str, workspace_id: str | None) -> None:
-+    path = _binding_path()
-+    path.parent.mkdir(parents=True, exist_ok=True)
-+    with FileLock(str(path) + ".lock", timeout=_LOCK_TIMEOUT_SECONDS):
-+        jobs = _read(path)
-+        if workspace_id:
-+            if jobs.get(job_id) == workspace_id:
-+                return
-+            jobs[job_id] = workspace_id
-+        elif jobs.pop(job_id, None) is None:
-+            return
-+        _write(path, jobs)
-+
-+
-+def bind_cron_workspace(job_id: str, workspace_id: str) -> None:
-+    """记录任务所属的数据工作空间；workspace_id 为空时清除绑定（归默认工作空间）。"""
-+    job_key = str(job_id or "").strip()
-+    if not job_key:
-+        return
-+    _update(job_key, str(workspace_id or "").strip() or None)
-+
-+
-+def unbind_cron_workspace(job_id: str) -> None:
-+    """删除任务时清除绑定。"""
-+    bind_cron_workspace(job_id, "")
-+
-+
-+def get_cron_workspace(job_id: str) -> str:
-+    """任务所属的数据工作空间；未绑定返回默认工作空间，没有默认工作空间时返回空串。"""
-+    job_key = str(job_id or "").strip()
-+    if not job_key:
-+        return ""
-+    return _read(_binding_path()).get(job_key) or _default_workspace()
-+
-+
-+__all__ = ["bind_cron_workspace", "get_cron_workspace", "set_default_workspace", "unbind_cron_workspace"]
 diff --git a/jiuwenswarm/runtime/request.py b/jiuwenswarm/runtime/request.py
 index 8723b185a2faad64de03f040b5b613001f275d35..19ff7e886e52fad3abda17e5b5001912ace9859d 100644
 --- a/jiuwenswarm/runtime/request.py
@@ -4944,28 +2467,22 @@ index 8723b185a2faad64de03f040b5b613001f275d35..19ff7e886e52fad3abda17e5b5001912
      except (OSError, ValueError) as exc:
          logger.warning("Failed to synchronize Runtime request metadata: %s", exc)
 diff --git a/jiuwenswarm/runtime/session_provisioner.py b/jiuwenswarm/runtime/session_provisioner.py
-index 747282f8ea247366fc66c005f58b889ecca04ca9..0c59e63b620674adb09390cd7fc7413375a74fdf 100644
+index 747282f8ea247366fc66c005f58b889ecca04ca9..638bc544f034eae0ae34b44ef373d1302de577af 100644
 --- a/jiuwenswarm/runtime/session_provisioner.py
 +++ b/jiuwenswarm/runtime/session_provisioner.py
-@@ -114,6 +114,17 @@ def _require_optional_bool(name: str, value: object) -> None:
+@@ -114,6 +114,11 @@ def _require_optional_bool(name: str, value: object) -> None:
          _require_bool(name, value)
  
  
 +def _resolve_create_workspace_id(provision_input: "SessionCreateInput") -> str:
-+    """新会话的数据工作空间：请求显式值优先；定时任务执行会话取任务绑定的工作空间。"""
-+    workspace_id = str(provision_input.workspace_id or "").strip()
-+    cron_id = str(provision_input.cron_id or "").strip()
-+    if workspace_id or not cron_id:
-+        return workspace_id
-+    from jiuwenswarm.runtime.cron.workspace_binding import get_cron_workspace
-+
-+    return get_cron_workspace(cron_id)
++    """新会话的数据工作空间：请求显式值；未指定为空（默认工作空间）。"""
++    return str(provision_input.workspace_id or "").strip()
 +
 +
  def _session_fork_error_code(error: ValueError) -> str:
      message = str(error)
      if "not found" in message:
-@@ -177,6 +188,8 @@ class SessionCreateInput:
+@@ -177,6 +182,8 @@ class SessionCreateInput:
      moa_enabled: bool | None = None
      moa_model_enabled: bool | None = None
      cron_id: str = ""
@@ -4974,7 +2491,7 @@ index 747282f8ea247366fc66c005f58b889ecca04ca9..0c59e63b620674adb09390cd7fc74133
      client_app: str = ""
      execution_profile: str = "default"
      role_instructions: str = ""
-@@ -774,6 +787,7 @@ class RuntimeSessionProvisioner:
+@@ -774,6 +781,7 @@ class RuntimeSessionProvisioner:
                  "user_id": provision_input.user_id,
                  "model_name": provision_input.model_name,
                  "cron_id": provision_input.cron_id,
@@ -4982,7 +2499,7 @@ index 747282f8ea247366fc66c005f58b889ecca04ca9..0c59e63b620674adb09390cd7fc74133
                  "is_swarm": provision_input.is_swarm,
                  "team": provision_input.team_hint,
                  "previous_mode": provision_input.previous_mode,
-@@ -1153,6 +1167,7 @@ class RuntimeSessionProvisioner:
+@@ -1153,6 +1161,7 @@ class RuntimeSessionProvisioner:
                          moa_enabled=moa_enabled,
                          moa_model_enabled=moa_model_enabled,
                          cron_id=str(provision_input.cron_id or "").strip(),
@@ -4990,19 +2507,6 @@ index 747282f8ea247366fc66c005f58b889ecca04ca9..0c59e63b620674adb09390cd7fc74133
                          channel_metadata=channel_metadata,
                          client_app=provision_input.client_app,
                          execution_profile=execution_profile,
-diff --git a/jiuwenswarm/server/control/config_service.py b/jiuwenswarm/server/control/config_service.py
-index b60c5d546160a44c4cfe95818e045b9af8144087..ea0ef2c26d8007df616dc2eb1e27a93dc7b0dbd7 100644
---- a/jiuwenswarm/server/control/config_service.py
-+++ b/jiuwenswarm/server/control/config_service.py
-@@ -185,6 +185,8 @@ _CONFIG_SET_ENV_MAP = {
-     "free_search_ddg_enabled": "FREE_SEARCH_DDG_ENABLED",
-     "free_search_bing_enabled": "FREE_SEARCH_BING_ENABLED",
-     "free_search_proxy_url": "FREE_SEARCH_PROXY_URL",
-+    # 首次使用引导完成标记（与 config_panel.config_set_handlers 同表）
-+    "dw_onboarding_done": "DW_ONBOARDING_DONE",
-     "skills": "SKILLS",
-     "max_iterations": "MAX_ITERATIONS",
-     "completion_timeout": "COMPLETION_TIMEOUT",
 diff --git a/jiuwenswarm/server/control/repositories/project_repository.py b/jiuwenswarm/server/control/repositories/project_repository.py
 index 4da4b691f7bf9f42e5399030c41f4086bf40e006..2ad6de378f9a83847d78de8b5ca72bf490d5724d 100644
 --- a/jiuwenswarm/server/control/repositories/project_repository.py
@@ -5121,29 +2625,6 @@ index ddc17a14b8403989596504edba4945deabc04551..3f3b8540a48f3293c59099704452243c
                  client_app=str(params.get("client_app") or "").strip(),
                  execution_profile=params.get("execution_profile", "default"),
                  role_instructions=params.get("role_instructions", ""),
-diff --git a/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py b/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
-index 827e83e4d7397aa184a611723e260cabad4c763a..faa5715895615a153524042942352528004192ee 100644
---- a/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
-+++ b/jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
-@@ -13560,7 +13560,7 @@ class JiuWenSwarmDeepAdapter:
-     def _build_work_agent_mode_rail(self, *, compact: bool = False) -> Any | None:
-         """构建 work profile 的 plan rail（只读白名单 + 通用工作计划提示词）。
- 
--        与 code 侧的区别只在构造参数：work 不引用 plan_agent，
-+        与 code 侧的区别只在构造参数：work 使用通用工作提示词，
-         白名单只放调研与计划文件写入，其余会产生业务副作用的工具在 plan 期间
-         一律被拦截。
-         """
-@@ -16552,7 +16552,8 @@ class JiuWenSwarmDeepAdapter:
-         # 注入 project_dir 供 cron tool 路由解析任务归属项目（设计文档 §5.1）
-         if isinstance(project_dir, str) and project_dir.strip():
-             normalized_metadata.setdefault("project_dir", project_dir.strip())
--        for key in ("project_id", "project_dir", "work_mode", "model_name"):
-+        # workspace_id（决策四）：cron job 创建时快照当前会话的数据源工作空间
-+        for key in ("project_id", "project_dir", "work_mode", "model_name", "workspace_id"):
-             value = normalized_metadata.get(key)
-             if isinstance(value, str) and value.strip():
-                 continue
 diff --git a/jiuwenswarm/server/runtime/gateway_adapter/project_adapter.py b/jiuwenswarm/server/runtime/gateway_adapter/project_adapter.py
 index 537276ca5d140eb6d2d2d99ad95e124e57565920..09d2e2458557f9423fbc84276d7fc01c8f361e9d 100644
 --- a/jiuwenswarm/server/runtime/gateway_adapter/project_adapter.py
@@ -5324,18 +2805,6 @@ index 9e3204a667a09df84f96a59d34bc76ac697e7482..5eb72541f467721a2908e38638a23822
      changed_fields = _changed_fields(before, metadata)
      # Commit explicit TUI role changes before a subsequent project rebind reads the disk.
      _enqueue_write(session_id, metadata, preserve_pin_fields=True,
-diff --git a/jiuwenswarm/server/runtime/skill/skilldev/stages/evaluate_stage.py b/jiuwenswarm/server/runtime/skill/skilldev/stages/evaluate_stage.py
-index 8aaa536957025de5a95007680df2d11b439eeb88..a7342ce41dba9b634b36ac032294df62aae47ac4 100644
---- a/jiuwenswarm/server/runtime/skill/skilldev/stages/evaluate_stage.py
-+++ b/jiuwenswarm/server/runtime/skill/skilldev/stages/evaluate_stage.py
-@@ -22,6 +22,7 @@ import json
- import logging
- import math
- from pathlib import Path
-+from typing import Any
- 
- from jiuwenswarm.server.runtime.skill.skilldev.context import SkillDevContext
- from jiuwenswarm.server.runtime.skill.skilldev.schema import (
 diff --git a/jiuwenswarm/server/worker/execution_requests.py b/jiuwenswarm/server/worker/execution_requests.py
 index 0ece284f7046197e46421d67f1b55a74910409e6..5f609800e91e36a062ca6fc56e82098fd37e4e8e 100644
 --- a/jiuwenswarm/server/worker/execution_requests.py
@@ -5349,20 +2818,18 @@ index 0ece284f7046197e46421d67f1b55a74910409e6..5f609800e91e36a062ca6fc56e82098f
                      execution_profile=params.get("execution_profile", "default"),
                      role_instructions=params.get("role_instructions", ""),
 diff --git a/jiuwenswarm/server/worker/runtime_backend.py b/jiuwenswarm/server/worker/runtime_backend.py
-index 8f216696e74b7d9dd423420005fd365323afe8ab..9dd9c82815b83c1cae048aab49fd3d00a0be824e 100644
+index 8f216696e74b7d9dd423420005fd365323afe8ab..01485533c37c43b395762a2100a103792ade0738 100644
 --- a/jiuwenswarm/server/worker/runtime_backend.py
 +++ b/jiuwenswarm/server/worker/runtime_backend.py
-@@ -92,6 +92,13 @@ def _apply_runtime_entry_patches() -> None:
+@@ -92,6 +92,11 @@ def _apply_runtime_entry_patches() -> None:
      install_shell_tool_safety_hooks()
      install_fs_rwlock_task_affinity_patch()
      apply_provider_compat_patches()
 +    # DataSwarm 对 openjiuwen 的运行时补丁：命令环境注入、空正文保护、PowerShell 命令识别、
-+    # 统一 bash 路由、文件工具覆盖校验
++    # 统一 bash 路由
 +    from dataswarm.upstream_patches import install_runtime_patches
-+    from dataswarm.upstream_patches.openjiuwen import patch_openjiuwen_file_coverage
 +
 +    install_runtime_patches()
-+    patch_openjiuwen_file_coverage()
      try:
          install_team_workspace_read_guard()
      except Exception:  # noqa: BLE001

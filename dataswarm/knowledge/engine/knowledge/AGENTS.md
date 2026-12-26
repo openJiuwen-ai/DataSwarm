@@ -6,7 +6,7 @@
 
 | 关注点 | 入口 |
 |---|---|
-| 接口 | HTTP 路由在 `../../service/v1/domains/knowledge.py`：候选的列出与评审、文档入库与抽取、已退役条目清理、派生任务；抽取模型设置是实例级的 `PUT /v1/settings/knowledge-extraction`（在 `../../service/v1/domains/settings.py`） |
+| 接口 | HTTP 路由在 `../../service/v1/domains/knowledge.py`：候选的列出与评审、文档入库与抽取、已退役条目清理、派生任务；抽取模型设置是实例级的 `GET`/`PUT`/`DELETE /v1/settings/knowledge-extraction` 及连接测试 `POST /v1/settings/knowledge-extraction:test`（在 `../../service/v1/domains/settings.py`，连接测试由 `extraction_llm.test_extraction_connection` 发起一次最小模型调用） |
 | 评审列表投影 | `review_projection.py`：冲突、待决策标记、语义对齐建议、适用范围失效和分组的纯计算，不读请求、不写响应；`/v1` 知识接口和测试调用 |
 | 候选的保存与审核 | `store.py`：候选的增删改查、状态流转、审计事件。表是 `dw_business_knowledge` 和 `dw_knowledge_events`。`payload.py` 规定规则和映射的内容结构，`names.py` 统一候选的检索名称 |
 | 已退役知识的清理 | `retention.py`：按保留天数清理已退役的候选，默认保留 90 天 |

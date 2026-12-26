@@ -40,7 +40,7 @@
 | 改动范围 | 优先核验 |
 |---|---|
 | 启动引导与默认环境 | `tests/unit_tests/test_dataswarm_boot.py`、`tests/unit_tests/test_dataswarm_boot_config.py` |
-| 依赖补丁 | `tests/unit_tests/common/test_upstream_patches.py`、`test_shell_env_patch.py`、`test_file_coverage_patch.py`；命令路由另看 `tests/unit_tests/agents/test_powershell_routing.py`、`test_preferred_shell_routing.py`、`test_shared_shell_discovery.py` |
+| 依赖补丁 | `tests/unit_tests/common/test_upstream_patches.py`、`test_shell_env_patch.py`；命令路由另看 `tests/unit_tests/agents/test_powershell_routing.py`、`test_preferred_shell_routing.py`、`test_shared_shell_discovery.py` |
 | 目录或依赖边界 | `tests/unit_tests/knowledge_engine/test_guard_layout.py` |
 | 引擎业务、服务或客户端 | 对应子目录 `AGENTS.md` 所列的相关测试与运行验证 |
 
