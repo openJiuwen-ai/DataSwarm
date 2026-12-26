@@ -11,16 +11,18 @@ const { buildSync } = require('esbuild');
 const React = require('react');
 const { act, createElement } = React;
 
-function bundle(source, root = host) {
+function bundle(source, root = host, webRequest) {
   const { outputFiles } = buildSync({
     stdin: { contents: source, resolveDir: fileURLToPath(root), loader: 'tsx' },
     bundle: true, platform: 'node', format: 'cjs', write: false,
     jsx: 'automatic',
-    external: ['react', 'react-dom', 'react-dom/*', 'react/*', '*.svg?react'],
+    external: ['react', 'react-dom', 'react-dom/*', 'react/*', '*.svg?react', ...(webRequest ? ['../../services/webClient'] : [])],
+    supported: webRequest ? { 'dynamic-import': false } : {},
     loader: { '.css': 'empty', '.svg': 'empty' }, define: { 'import.meta.env': '{}' },
   });
   const module = { exports: {} };
-  const load = (id) => id.endsWith('.svg?react') ? () => null : require(id);
+  const load = (id) => id === '../../services/webClient' ? { webRequest }
+    : id.endsWith('.svg?react') ? () => null : require(id);
   new Function('require', 'module', 'exports', outputFiles[0].text)(load, module, module.exports);
   return module.exports;
 }
@@ -151,6 +153,107 @@ test('first data request uses URL workspace and actual knowledge service origin'
   const result = await api.list(store.getState().currentWorkspaceId);
   assert.equal(requested, 'https://engine.example:31003/v1/workspaces/sales/data-sources?page_size=1000');
   assert.deepEqual(result, { ok: true, datasources: [], yaml_workspace: false });
+  window.close();
+});
+
+test('data source buttons use the owning frame and keep the path on cancel', async (t) => {
+  const parent = setup('http://127.0.0.1:30002/');
+  const { createRoot } = require('react-dom/client');
+  const requests = [];
+  const results = ['D:/data/book.xlsx', null, 'D:/data', 'D:/data/table.csv'];
+  const { DataswarmIframePage, WebUIIframe } = bundle(`
+    export { DataswarmIframePage } from './src/features/webui/react/DataswarmIframePage';
+    export { WebUIIframe } from './src/features/webui/renderer/adapters/webuiIframe/WebUIIframe';
+  `, host, async (method, params) => {
+    requests.push({ method, params });
+    const path = results.shift();
+    return { path, cancelled: !path };
+  });
+  const root = createRoot(document.querySelector('#root'));
+  const src = 'http://127.0.0.1:30003/embed?page=data-source&embed=1';
+  await act(async () => root.render(createElement(DataswarmIframePage, {
+    tree: {
+      key: '0', component: 'Iframe',
+      props: { src: { zh: src, en: src }, title: { zh: '数据接入', en: 'Data Source' } },
+      children: [], events: {},
+    },
+    context: { packageId: 'dataswarm.iframe.pages', connected: true },
+    registry: { get: () => WebUIIframe }, renderGeneration: 1,
+  })));
+  const frame = document.querySelector('iframe');
+  const child = frame.contentWindow;
+  assert.equal(new URL(frame.src).searchParams.get('picker_origin'), parent.location.origin);
+  child.document.write('<body></body>');
+  const childRoot = createRoot(child.document.body.appendChild(child.document.createElement('div')));
+  t.after(async () => {
+    await act(async () => childRoot.unmount());
+    globalThis.window = parent;
+    await act(async () => root.unmount());
+    parent.close();
+  });
+  globalThis.window = child;
+  const { DirectoryPathInput } = bundle(`
+    export { DirectoryPathInput } from './src/features/datasource/components/DirectoryPathInput';
+  `, new URL('../../../dataswarm/frontend/', import.meta.url));
+  const changes = [];
+  function Field() {
+    const [value, setValue] = React.useState('D:/old.xlsx');
+    return createElement(DirectoryPathInput, {
+      id: 'path', sourceType: 'excel', value, onChange: (path) => { changes.push(path); setValue(path); },
+    });
+  }
+  parent.postMessage = (data, target, ports) => {
+    assert.equal(target, parent.location.origin);
+    const send = (source, origin, message = data) => parent.dispatchEvent(
+      new parent.MessageEvent('message', { source, origin, data: message, ports }),
+    );
+    const invalid = { ...data, initialPath: 'D:/rejected' };
+    send(parent, child.location.origin, invalid);
+    send(child, 'https://other.example', invalid);
+    send(child, child.location.origin, { ...invalid, kind: 'other' });
+    send(child, child.location.origin);
+  };
+  await act(async () => childRoot.render(createElement(Field)));
+  async function click(index, error) {
+    const button = child.document.querySelectorAll('button')[index];
+    await act(async () => button.click());
+    const deadline = Date.now() + 2000;
+    while (button.disabled && Date.now() < deadline) {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+    }
+    assert.equal(button.disabled, false);
+    assert.equal(child.document.querySelector('[role="alert"]')?.textContent, error);
+  }
+  await click(0);
+  assert.equal(child.document.querySelector('input').value, 'D:/data/book.xlsx');
+  assert.equal(requests[0].method, 'path.select_file');
+  assert.deepEqual(requests[0].params.extensions, ['.xlsx', '.xlsm', '.xls']);
+  assert.equal(requests[0].params.initial_path, 'D:/old.xlsx');
+  await click(0);
+  assert.equal(child.document.querySelector('input').value, 'D:/data/book.xlsx');
+  await click(1);
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].method, 'path.select_directory');
+  assert.equal(requests[2].params.initial_dir, 'D:/data/book.xlsx');
+  await click(0, 'dataSource.form.unsupportedFileFormat');
+  assert.deepEqual(changes, ['D:/data/book.xlsx', 'D:/data']);
+});
+
+test('standalone path picker keeps manual fallback and desktop file filters', async () => {
+  const window = setup('http://127.0.0.1:30003/data-source');
+  const picker = bundle(`export * from './src/features/workspace/projectDirectoryPicker';`,
+    new URL('../../../dataswarm/frontend/', import.meta.url));
+  assert.equal((await picker.selectProjectFile()).reason, 'unsupported');
+  assert.equal((await picker.selectProjectDirectory()).reason, 'unsupported');
+  window.pywebview = { api: {
+    select_local_file_path: (initial, title, extensions) => {
+      assert.deepEqual(extensions, ['.csv']);
+      return 'D:/data/table.csv';
+    },
+    select_project_directory: () => null,
+  } };
+  assert.equal((await picker.selectProjectFile({ extensions: ['.csv'] })).path, 'D:/data/table.csv');
+  assert.equal((await picker.selectProjectDirectory()).reason, 'cancelled');
   window.close();
 });
 

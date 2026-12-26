@@ -15,7 +15,7 @@
 
 - 系统插件按常规目录放到 `dataswarm/extension/iframe_pages/`，只包含 `manifest.json`、`entry.py` 与 `workspaces.py`，不携带前端构建产物、服务脚本或宿主注入脚本。
 - `manifest.json` 只使用宿主已有槽位与组件：
-  - `application.menu`：贡献每页一个 `MenuItem` 菜单实例，实例键 `ds.page.<page_id>`，`order` 取 110–160，由宿主侧栏与内置入口统一排序、渲染；
+  - `application.menu`：贡献每页一个 `MenuItem` 菜单实例，实例键 `ds.page.<page_id>`，`order` 从 110 起按 10 递增，`icon` 取宿主图标白名单；`menuPolicy` 开启“更多”，常驻对话（“任务”）、业务页、技能和设置，其余原生入口进入溢出菜单，由宿主侧栏与内置入口统一排序、渲染；
   - `application.menu.main`：复用宿主上报的实例键渲染宿主受管 `Iframe`；
   - `application.sidebar.footer`：工作空间切换器，见 [F17](F_17_workspace-plugins.md)。
 - 6 个业务 SPA（数据资产、数据接入、指标语义、业务术语、业务知识、本体工作台）的前端源码作为产品正常源码放在 `dataswarm/frontend/`，不再放在基座 patch 中；由知识引擎 runtime（`dataswarm/knowledge/service/frontend_pages.py`）同源托管构建产物：
@@ -60,13 +60,13 @@ dataswarm/knowledge/service/frontend_pages.py
 2. 删除数据目录（默认 `~/.dataswarm`，由 `JIUWENSWARM_DATA_DIR` 指定）下的 `extension_pkgs/dataswarm.iframe.pages/` 和 `.dataswarm-iframe-pages-installed`。配置了 `extensions.install_dir` 或 `EXTENSION_INSTALL_DIR` 时，插件目录在对应的安装目录下。
 3. 启动实例，插件按产品包里的版本重新安装。
 
-1.0.0 的菜单不是 `MenuItem`，`application.menu` 不显示它。实例里装的是 1.0.0 时，左侧栏没有 6 个业务页入口，按上述步骤升级后恢复。实例里装的是 1.1.0 时，左下角是只能切换的下拉框，数据页切换空间后会话列表仍留在原空间，按同样的步骤升级到 1.2.0。新实例首次启动直接安装产品包里的版本。
+1.0.0 的菜单不是 `MenuItem`，`application.menu` 不显示它。实例里装的是 1.0.0 时，左侧栏没有 6 个业务页入口，按上述步骤升级到 1.1.0 后恢复。实例里装的是 1.1.0 时，左下角是只能切换的下拉框，数据页切换空间后会话列表仍留在原空间，按同样的步骤升级到 1.2.0。1.2.0 同时为业务页菜单增加图标与侧栏 `menuPolicy`（常驻对话（“任务”）、业务页、技能和设置，其余原生入口进入“更多”）；开发模式每次 `restart-dev.sh` 重启由脚本刷新已安装副本，不依赖修改版本号，发布实例升级仍按上述流程重装。新实例首次启动直接安装产品包里的版本。
 
 ## 验证
 
 - `tests/unit_tests/dataagent/test_iframe_pages_extension.py`：manifest 三槽位加载、ZIP 真实 V2 包安装、菜单/Iframe/footer 渲染、工作空间切换重渲染、引擎 URL 默认值/环境变量校验。
 - `tests/unit_tests/knowledge_engine/test_frontend_pages.py`：`/embed` 返回 SPA shell、SPA 路由 fallback、静态资产 MIME、路径穿越与缺失文件拒绝、dist 缺失 503、不遮蔽 `/api` 与 `/healthz`。
-- `node --test tests/unit_tests/dataagent/iframe_workspace.test.mjs`：新连接恢复浏览器记住的空间、会话跟随插件的选择、列表不可用时保留选择、iframe 首次数据请求，以及页面按地址里的 `lang` 选择语言。
+- `node --test tests/unit_tests/dataagent/iframe_workspace.test.mjs`：新连接恢复浏览器记住的空间、会话跟随插件的选择、列表不可用时保留选择、iframe 首次数据请求、页面按地址里的 `lang` 选择语言，以及数据接入页经宿主选择本机文件和目录。
 - `node --test tests/unit_tests/dataagent/workspace_sessions.test.mjs`：新建会话写入所选空间，切换空间时刷新会话列表、离开或保留前台会话，没有归属的会话列在默认空间。
 - `tests/unit_tests/dataagent/test_frontend_boundary.py`：产品前端无宿主前端 import、包含 6 个页面与 embed 路由、基座 patch 不包含 6 页前端文件且只触及基座源码。
 - `tests/unit_tests/dataagent/test_analysis_worker_extension.py`：内置插件首次部署集合包含 `dataswarm.iframe.pages`。

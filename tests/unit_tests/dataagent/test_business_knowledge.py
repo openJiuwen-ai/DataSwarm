@@ -595,6 +595,31 @@ def test_distilled_rule_gets_scope_suggestions(monkeypatch, tmp_path):
     assert hints and hints[0]["kind"] == "metric" and hints[0]["key"] == "net_sales"
 
 
+def test_distilled_quote_with_typographic_quotes_matches_ascii_source(monkeypatch, tmp_path):
+    """模型把原文 ASCII 引号改写成中文弯引号时仍应命中，并锚回原文切片。"""
+    _prepare(monkeypatch, tmp_path)
+    from dataswarm.knowledge.engine.knowledge import documents as docs
+
+    text = '这家厂的"合格数"数的是终检合格，返修后复检通过的也算了进去。'
+
+    class _Result:
+        def model_dump(self):
+            return {"assets": [{"asset_type": "rule", "title": "良品率只认首次检验",
+                                "content": "开会时说的良品率只认首次检验。", "scope": {},
+                                "evidence_index": 0,
+                                "evidence_quote": "这家厂的“合格数”数的是终检合格，返修后复检通过的也算了进去。",
+                                "evidence_start": 0, "evidence_end": 5, "confidence": 0.8}]}
+
+    batch = [{"evidence_id": "ev-test", "start": 10, "end": 10 + len(text), "text": text, "section": ""}]
+    candidates, invalid = docs._save_candidates(
+        _Result(), batch, docs.get_document("dv-test"), {}, "dv-test",
+        catalog={"metric_names": [], "term_names": []})
+    assert not invalid and len(candidates) == 1
+    source = candidates[0]["source"]
+    assert source["evidence_quote"] == text
+    assert source["evidence_span"] == {"start": 10, "end": 10 + len(text)}
+
+
 def test_rule_with_bound_scope_gets_no_suggestions(monkeypatch, tmp_path):
     _prepare(monkeypatch, tmp_path)
     from dataswarm.knowledge.engine.knowledge import documents as docs

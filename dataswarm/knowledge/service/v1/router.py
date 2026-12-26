@@ -49,7 +49,7 @@ from .errors import (
     ApiError,
     lookup,
 )
-from .request import V1Request, V1Response, trace_id_from_headers
+from .request import EventStream, V1Request, V1Response, trace_id_from_headers
 from .schema import Field, Int, Issue, Obj, OneOf, Str, validate
 
 logger = logging.getLogger(__name__)
@@ -118,6 +118,7 @@ class Operation:
     max_body_bytes: int | None = None
     description: str = ""
     security: str = "local"
+    streaming: bool = False
 
     @property
     def path_params(self) -> list[str]:
@@ -169,6 +170,8 @@ class Router:
             raise ValueError(f"write route without a body declaration: {operation.method} {operation.path}")
         if operation.security not in {"local", "instance"}:
             raise ValueError(f"unknown security mode {operation.security!r}: {operation.method} {operation.path}")
+        if operation.streaming and operation.method != "GET":
+            raise ValueError(f"only GET routes may stream: {operation.method} {operation.path}")
         for status in operation.also_returns:
             if not isinstance(status, int) or isinstance(status, bool) or not 200 <= status < 300:
                 raise ValueError(f"also_returns must list 2xx statuses, got {status!r}: {operation.method} {operation.path}")
@@ -344,6 +347,11 @@ def _dispatch(request: V1Request) -> V1Response:
         request.body = _validate_body(operation, request)
         if operation.method == "POST" and operation.side_effects:
             return _idempotent(request, operation)
+        if operation.streaming:
+            stream = operation.handler(request)
+            if not isinstance(stream, EventStream):
+                raise TypeError(f"{operation.operation_id} must return EventStream, got {type(stream).__name__}")
+            return V1Response(200, {}, headers={"X-Request-Id": request.request_id}, stream=stream)
         return _success(request, operation, operation.handler(request))
     finally:
         if token is not None:

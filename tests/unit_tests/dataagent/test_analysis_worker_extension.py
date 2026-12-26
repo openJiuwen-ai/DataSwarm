@@ -40,6 +40,7 @@ async def test_new_workspace_discovers_worker_and_respects_uninstall(tmp_path, m
                                     domain="agentserver")
     reports = await registry.load_installed()
     assert {r.package_id for r in reports} == {"dataswarm.analysis.worker", "dataswarm.analysis.runtime",
+                                                        "dataswarm.analysis.panel",
                                                         "dataswarm.graph.settings", "dataswarm.embedding.settings",
                                                         "dataswarm.iframe.pages", "dataswarm.workspace.prompt"}
     for report in reports:
@@ -48,9 +49,10 @@ async def test_new_workspace_discovers_worker_and_respects_uninstall(tmp_path, m
     await registry.begin_shutdown()
     await registry.close()
     ensure_product_extensions(tmp_path)
-    # The gateway loads its own package; the ones uninstalled above are not deployed again.
-    installed = {path.parents[1].name for path in (tmp_path / "extension_pkgs").glob("*/*/manifest.json")}
-    assert installed == {"dataswarm.cron.workspace"}
+    # WebUI 外观包属于 webui domain，定时任务插件属于 gateway domain，不由 agentserver Registry 卸载；
+    # 已卸载的 agentserver 插件因安装标记仍在，不会被重新部署。
+    remaining = sorted(p.parts[-3] for p in (tmp_path / "extension_pkgs").glob("*/*/manifest.json"))
+    assert remaining == ["dataswarm.branding", "dataswarm.cron.workspace"]
 
 
 def test_explicit_runtime_disable_prevents_install(tmp_path):

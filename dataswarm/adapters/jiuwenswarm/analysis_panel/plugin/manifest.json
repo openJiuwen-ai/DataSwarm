@@ -1,0 +1,50 @@
+{
+  "package_type": "extension",
+  "schemaVersion": 1,
+  "package": {
+    "id": "dataswarm.analysis.panel",
+    "version": "0.1.0",
+    "domain": "agentserver",
+    "displayName": "DataSwarm 分析依据面板",
+    "description": "在对话标题栏展示分析进度，在回复下方提供入口，点击打开插件的分析依据面板。"
+  },
+  "extensions": [
+    {
+      "id": "analysis-panel",
+      "runtime": "backend",
+      "module": "entry.py"
+    }
+  ],
+  "ui": {
+    "apiVersion": 1,
+    "items": [
+      {
+        "id": "dataswarm.analysis.panel.right",
+        "type": "web.slot.contribution",
+        "slot": "conversation.panel.right",
+        "order": 20,
+        "renderer": {
+          "kind": "webui-tree"
+        }
+      },
+      {
+        "id": "dataswarm.analysis.panel.summary",
+        "type": "web.slot.contribution",
+        "slot": "conversation.header.actions",
+        "order": 20,
+        "renderer": {
+          "kind": "webui-tree"
+        }
+      },
+      {
+        "id": "dataswarm.analysis.panel.card",
+        "type": "web.slot.contribution",
+        "slot": "conversation.session.content.after",
+        "order": 20,
+        "renderer": {
+          "kind": "webui-tree"
+        }
+      }
+    ]
+  }
+}

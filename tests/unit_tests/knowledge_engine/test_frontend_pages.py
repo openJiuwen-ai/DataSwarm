@@ -67,6 +67,11 @@ def test_spa_routes_fall_back_to_index(engine_url, frontend_dist):
         assert "DataSwarm" in body
 
 
+def test_analysis_trace_is_not_a_standalone_page(engine_url, frontend_dist):
+    status, _, _ = _request(f"{engine_url}/dataagent/analysis-trace")
+    assert status == 404
+
+
 def test_embed_rejects_traversal_and_missing_assets(engine_url, frontend_dist):
     status, _, _ = _request(f"{engine_url}/assets/../index.html")
     assert status == 404

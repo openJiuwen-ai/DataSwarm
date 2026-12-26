@@ -1,5 +1,6 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """Exercise the standard extension V2 iframe-pages package declaration, rendering and engine URL config."""
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -113,9 +114,24 @@ async def test_menu_main_footer_render_and_workspace_change(monkeypatch):
     ]
     assert {request.root.component for request in renders} == {"MenuItem"}
     assert all(validate_request(request).ok for request in renders)
-    assert [request.root.props["title"]["zh"] for request in renders] == [page[1] for page in entry.PAGES]
+    assert [request.root.props["title"]["zh"] for request in renders] == [
+        "数据资产", "数据接入", "指标语义", "业务术语", "业务知识", "本体工作台",
+    ]
     orders = [request.root.props["order"] for request in renders]
     assert orders == sorted(set(orders)) and 100 < orders[0] and orders[-1] < 200
+    assert [request.root.props["icon"] for request in renders] == [page[3] for page in entry.PAGES]
+    whitelist = json.loads(
+        (ROOT / "jiuwenswarm/channels/web/frontend/src/features/webui/icons/whitelist.json").read_text(encoding="utf-8")
+    )
+    assert {page[3] for page in entry.PAGES} <= set(whitelist["icons"]) | set(whitelist["aliases"])
+    policy = entry.MENU_POLICY
+    assert all(request.root.props["menuPolicy"] == policy for request in renders)
+    assert policy["enableOverflow"] is True
+    assert policy["maxVisible"] == len(entry.PAGES) + 3
+    overrides = {item["builtin"]: item["order"] for item in policy["orderOverrides"]}
+    assert set(overrides) == {"skills", "settings", "chat"}
+    assert overrides["chat"] < orders[0]
+    assert orders[-1] < overrides["skills"] < overrides["settings"] < 200
 
     ops, renders = _ops()
     main_event = _event(entry.SLOT_MENU_MAIN, instance_key="ds.page.glossary")

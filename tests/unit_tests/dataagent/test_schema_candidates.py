@@ -50,35 +50,34 @@ def test_schema_derivation_rules(monkeypatch, tmp_path):
     _prepare(monkeypatch, tmp_path)
     _fake_db_connector(monkeypatch)
     result = derive_candidates("mysql://biz", source_id="src-1")
-    assert result["ok"] and result["created_count"] == 2
+    assert result["ok"] and result["created_count"] == 1
     by_column = {c["source"]["schema"]["column"]: c for c in result["created"]}
-    # 文本列（非主键/技术列）→ 业务维度术语
-    assert by_column["order_status"]["asset_type"] == "term"
-    assert by_column["order_status"]["source"]["schema"]["rule"] == "dimension"
-    assert by_column["order_status"]["title"] == "src-1.orders.order_status"
+    # 普通文本列不再生成 L1 术语占位：是否建候选由 L2 模型判断（见 schema_enrichment）
+    assert "order_status" not in by_column
     # 指标候选派生已关闭（2026-11-02）：数值列（比率/数量词）不再产出候选，
     # 指标建模统一走指标系统
     assert "customer_count" not in by_column and "refund_rate" not in by_column
     # 时间词列 → 时间维度术语
     assert by_column["order_dt"]["asset_type"] == "term"
     assert by_column["order_dt"]["source"]["schema"]["rule"] == "time"
+    assert by_column["order_dt"]["title"] == "src-1.orders.order_dt"
     # 主键/技术列/无指标词的数值列（freight_value）一律不派生
     assert "order_id" not in by_column and "product_id" not in by_column
     assert "freight_value" not in by_column
     # 溯源字段齐备且 db_ref 已脱敏：保留库名，绝不泄露 host/凭据
-    assert by_column["order_status"]["source"]["origin"] == "schema_auto"
-    assert by_column["order_status"]["source"]["extractor_version"] == "schema-deriver-v2"
-    sanitized = by_column["order_status"]["source"]["schema"]["db_ref"]
+    assert by_column["order_dt"]["source"]["origin"] == "schema_auto"
+    assert by_column["order_dt"]["source"]["extractor_version"] == "schema-deriver-v2"
+    sanitized = by_column["order_dt"]["source"]["schema"]["db_ref"]
     assert sanitized == "mysql:biz" and "secret-host" not in sanitized
-    assert by_column["order_status"]["scope"]["source_ids"] == ["src-1"]
-    assert by_column["order_status"]["scope"]["table_ids"] == ["orders"]
+    assert by_column["order_dt"]["scope"]["source_ids"] == ["src-1"]
+    assert by_column["order_dt"]["scope"]["table_ids"] == ["orders"]
 
 
 def test_l1_titles_qualify_same_named_columns(monkeypatch, tmp_path):
     _prepare(monkeypatch, tmp_path)
     tables = {
-        "customers": [{"name": "name", "type": "VARCHAR(64)", "pk": False}],
-        "sellers": [{"name": "name", "type": "VARCHAR(64)", "pk": False}],
+        "customers": [{"name": "stat_date", "type": "VARCHAR(16)", "pk": False}],
+        "sellers": [{"name": "stat_date", "type": "VARCHAR(16)", "pk": False}],
     }
     fake = SimpleNamespace(
         tables=lambda _ref: {"tables": list(tables)},
@@ -90,7 +89,7 @@ def test_l1_titles_qualify_same_named_columns(monkeypatch, tmp_path):
     result = derive_candidates("mysql://biz", source_id="src-1")
 
     assert {asset["title"] for asset in result["created"]} == {
-        "src-1.customers.name", "src-1.sellers.name",
+        "src-1.customers.stat_date", "src-1.sellers.stat_date",
     }
     assert all(asset["conflicts"] == [] for asset in result["created"])
 
@@ -102,7 +101,7 @@ def test_l1_title_falls_back_to_table_column_without_source_id(monkeypatch, tmp_
     result = derive_candidates("mysql://biz")
 
     assert {asset["title"] for asset in result["created"]} == {
-        "orders.order_status", "orders.order_dt",
+        "orders.order_dt",
     }
 
 
@@ -111,8 +110,8 @@ def test_derivation_is_idempotent(monkeypatch, tmp_path):
     _fake_db_connector(monkeypatch)
     first = derive_candidates("mysql://biz")
     second = derive_candidates("mysql://biz")
-    assert first["created_count"] == 2 and second["created_count"] == 0
-    assert second["skipped_existing"] == 2
+    assert first["created_count"] == 1 and second["created_count"] == 0
+    assert second["skipped_existing"] == 1
 
 
 def test_schema_auto_publication_bypasses_document_evidence(monkeypatch, tmp_path):

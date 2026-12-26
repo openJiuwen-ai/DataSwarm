@@ -69,7 +69,12 @@ def isolated(monkeypatch, tmp_path):
         "db_ref": f"sqlite:///{sid}.db", "config": {}})
     connector = SimpleNamespace(
         tables=lambda _ref: {"tables": ["orders"]},
-        schema=lambda _ref, _table: {"columns": [{"name": "status", "type": "TEXT", "pk": False}]},
+        schema=lambda _ref, _table: {
+            "columns": [
+                {"name": "status", "type": "TEXT", "pk": False},
+                {"name": "stat_date", "type": "TEXT", "pk": False},
+            ]
+        },
         sample_rows=lambda *_args, **_kwargs: {
             "columns": ["status"],
             "rows": [["paid"]],

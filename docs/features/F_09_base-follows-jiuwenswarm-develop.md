@@ -22,8 +22,8 @@
 - 产品在 Gateway 上的能力集中在 DataSwarm Gateway 扩展里注册，上游的 Web 处理器保持原样：
   - `path.select_file`：按数据源类型过滤文件，Windows 上按后缀过滤；
   - `config.validate_embedding`：校验向量模型配置；
-  - `/internal/analysis/notify`、`/internal/struct-change/notify`：知识服务推送「分析有更新」「结构变更」「工作空间变更」，
-    两个入口共用每实例内部令牌校验（`gateway/channel_manager/web/internal_http.py`）。
+  - `/internal/struct-change/notify`：知识服务推送工作空间变更。分析更新自 [F18](F_18_analysis-panel-adaptation.md) 起由知识引擎通过 SSE 分发，
+    保留的工作空间通知入口使用每实例内部令牌校验（`gateway/channel_manager/web/internal_http.py`）。
 - 创建或切换工作空间的请求带 `session_id` 时，引擎在后台经 Gateway 向该会话的连接推送 `workspace.changed`，
   事件名为 `chat.struct_change`（见 S_08）。页面目前还不处理这个事件。
 - 巡检批次记三项会话信息：发起会话、治理助手会话、发起会话被删除的时间。修复在治理助手会话里进行；发起会话被删除后，

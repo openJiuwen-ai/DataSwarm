@@ -59,6 +59,44 @@ def build_request(handler: Any, method: str, raw_body: bytes = b"") -> V1Request
     )
 
 
+def sse_frame(event: str, payload: dict[str, Any]) -> str:
+    """Serialize one Server-Sent Event frame.
+
+    Args:
+        event: Event name the browser listens for.
+        payload: JSON-serializable event data.
+    """
+    data = json.dumps(payload, ensure_ascii=False, default=json_safe, separators=(",", ":"))
+    return f"event: {event}\ndata: {data}\n\n"
+
+
+def write_event_stream(handler: Any, response: V1Response) -> None:
+    """Write an SSE response until the stream ends or the client disconnects.
+
+    Args:
+        handler: The request handler.
+        response: The response carrying ``stream``.
+    """
+    handler.send_response(response.status)
+    handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+    handler.send_header("Cache-Control", "no-cache")
+    handler.send_header("Connection", "keep-alive")
+    handler.send_header("X-Accel-Buffering", "no")
+    for key, value in response.headers.items():
+        handler.send_header(key, value)
+    handler.end_headers()
+    try:
+        for frame in response.stream.frames:
+            chunk = ": ping\n\n" if frame is None else sse_frame(frame[0], frame[1])
+            handler.wfile.write(chunk.encode("utf-8"))
+            handler.wfile.flush()
+    except _DISCONNECTED:
+        pass
+    finally:
+        response.stream.close()
+        handler.close_connection = True
+
+
 def write_response(handler: Any, response: V1Response) -> None:
     """Write ``response`` back on the connection.
 
@@ -66,6 +104,9 @@ def write_response(handler: Any, response: V1Response) -> None:
         handler: The request handler.
         response: The response to write.
     """
+    if response.stream is not None:
+        write_event_stream(handler, response)
+        return
     data = json.dumps(response.body, ensure_ascii=False, default=json_safe).encode("utf-8")
     handler.send_response(response.status)
     handler.send_header("Content-Type", "application/json; charset=utf-8")

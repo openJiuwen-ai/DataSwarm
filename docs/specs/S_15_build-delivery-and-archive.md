@@ -18,6 +18,8 @@
 产品本体及 OSSIE 文件位于 `dataswarm/resources/`。构建时将 `deploy/schema/` 注入 `dataswarm/resources/deploy-schema/`，wheel 校验四个插件所需资产、双方言 DDL 和独立 dwcli。DuckDB excel 扩展按 `pyproject.toml` 精确锁定的 duckdb 版本与支持的平台从官方扩展仓库下载，注入 `dataswarm/resources/duckdb-extensions/v<版本>/<平台>/` 随 wheel 分发；运行时优先加载包内匹配扩展，缺失或失败再回退环境已装扩展与 pandas。基座包不接收产品资源。
 产品启动先确定实例，再准备模型默认值、结果保护、技能及首次插件部署。初始化取消、失败或只查询状态时不部署。显式的上下文窗口、温度和开关值优先，宿主动态新增模型仍有原有运行时回退。
 
+插件部署从 `dataswarm/extension/*/` 与 `dataswarm/adapters/jiuwenswarm/*/plugin/` 发现清单。wheel 随包分发适配插件的清单、入口和 `assets/` 下已构建的页面资源。开发重启脚本显式刷新内置插件副本，正式实例沿用首次安装策略。见 [F18](../features/F_18_analysis-panel-adaptation.md) 与 [F19](../features/F_19_branding-appearance-extension.md)。
+
 ## 不变量
 
 1. MR 目标、贡献分支及 remote 别名由本次任务和本地配置明确选择，不固定团队分支或个人拓扑。引擎、技能、CLI、文档、配置、测试和脚本全部直接通过普通 MR 合入。开源源码及文档可以领先内部仓，不能用内部快照覆盖。

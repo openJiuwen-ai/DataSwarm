@@ -147,7 +147,7 @@ def _fake_db_connector(monkeypatch, tables: dict[str, list[dict[str, Any]]]) -> 
 def test_r2_schema_fingerprint_idempotency_and_source_swap_do_not_interfere(monkeypatch, tmp_path):
     """同源重派生按指纹跳过；换源只伪删除可见性，重绑回后指纹去重口径不变。"""
     prepare_metadata_db(monkeypatch, tmp_path)
-    _fake_db_connector(monkeypatch, {"orders": [{"name": "order_status", "type": "VARCHAR(32)", "pk": False}]})
+    _fake_db_connector(monkeypatch, {"orders": [{"name": "order_date", "type": "VARCHAR(32)", "pk": False}]})
 
     first = schema_candidates.derive_candidates(_REF_A, source_id="A")
     assert first["created_count"] == 1

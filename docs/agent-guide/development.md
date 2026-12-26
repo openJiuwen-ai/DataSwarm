@@ -24,7 +24,7 @@
 - **首轮综合门禁** `analysis/planning_stage.py`与review-core动作区分核心回答和补充探索。验证必要任务已返回、有效引用和具体缺口，current_answer不能代替回执；探索规划/可选派发都检查回执。fills_gap只补回执中的必要缺口，补齐须重新综合；closing仍禁止继续规划。
 - **Schema 真相源** `deploy/schema/ddl/`：每张表两份 DDL（`.ddl.sqlite.sql` + `.ddl.mysql.sql`），启动经 `ensure_system_schema` 幂等建表
 - **巡检/修复**：巡检同步执行（禁止 background）；结果落库服务端层 `dataswarm/knowledge/engine/governance/inspection_service.py` → findings/runs/fixes 落 `dw_inspection_*` 表
-- **前端**：`frontend/src/` 下 `features/`（chatTimeline 会话、governance 治理、analysisTrace 分析追踪、datasource/metricsV2/semanticBrowser 数据资产）、`components/`（ArtifactsPanel/CronPanel/ConfigPanel）、`stores/`（chatStore/toolResultLifecycle）、`services/`（streamDeltaBatcher）
+- **前端**：`frontend/src/` 下 `features/`（chatTimeline 会话、governance 治理、datasource/metricsV2/semanticBrowser 数据资产）、`components/`（ArtifactsPanel/CronPanel/ConfigPanel）、`stores/`（chatStore/toolResultLifecycle）、`services/`（streamDeltaBatcher）。会话分析依据面板见 `dataswarm/adapters/jiuwenswarm/analysis_panel/`。
 - **元数据库**：MySQL（目标态）+ SQLite（本地/单测），`metadata_db_ref` 连接串从 config 读不写死；Doris 仅作业务库连接器（元库 doris 方言已退役）。演示数据源 Olist
 
 引擎启动顺序（`dataswarm/knowledge/service/bootstrap.py`）：读取引擎配置 → 校验工作空间配置 → 逐个工作空间建表并清理已退役的表 → 启动后台定时循环（`dataswarm/knowledge/engine/jobs.py`）。

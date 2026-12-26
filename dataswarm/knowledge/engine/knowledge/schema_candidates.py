@@ -8,6 +8,10 @@
 指标候选派生于 2026-11-02 关闭（指标建模统一走指标系统，抽取链只产术语/
 规则/映射/示例），数值列不再生成候选。
 
+普通文本列不再生成 L1 术语占位（2026-12-21）：这类列是否有业务含义由 L2
+模型基于表结构、注释和样例判断，模型给出定义时才创建候选；L1 只保留可
+静态识别的时间维度占位。
+
 表级实体候选（2026-12-14）：不是每张表都派生。一张表是否代表业务对象由
 ``_is_table_entity`` 判断——有标识列、除标识和技术列之外至少一列有业务含义、
 表名不像临时/备份/日志表；满足才为这张表派生一条绑定到整张表的术语候选
@@ -57,9 +61,9 @@ _TABLE_SKIP_RE = re.compile(r"(^|_)(tmp|temp|bak|backup|log|logs|audit|archive|s
 # 标识列：主键之外的名称信号，部分数据源不上报主键
 _IDENTITY_RE = re.compile(r"(^id$|_id$|_key$|_no$|_code$)", re.IGNORECASE)
 
-# L1 正则派生的候选文案模板前缀（与 _classify 的两处生成点保持单一真相源）：
-# 深化被 LLM 跳过的列保留该原文案，发布判断（自动发布消费面 / 孤儿补判定）
-# 据此把它们排除在机器发布之外。
+# L1 正则派生的候选文案模板前缀：深化被 LLM 跳过的列保留该原文案，发布判断
+# （自动发布消费面 / 孤儿补判定）据此把它们排除在机器发布之外。
+# 维度前缀保留用于识别历史版本留下的维度占位候选（L1 已不再生成）。
 _TIME_TEMPLATE_PREFIX = "疑似时间维度（schema 推断）："
 _DIMENSION_TEMPLATE_PREFIX = "疑似业务维度（schema 推断）："
 _ENTITY_TEMPLATE_PREFIX = "疑似业务实体（schema 推断）："
@@ -95,45 +99,76 @@ def _metadata_dialects(db_ref: str) -> tuple[str, ...]:
     return ("postgres", "mysql", "tsql", "duckdb", "sqlite", "doris")
 
 
-def _classify(table: str, column: dict, db_type: str | tuple[str, ...]) -> dict | None:
-    """对单列应用派生规则；返回候选描述或 None（不派生）。
+def column_kind(column: dict, db_type: str | tuple[str, ...]) -> str | None:
+    """判定列属于哪类术语候选：``time`` / ``dimension`` / None（不派生）。
 
-    类型判定走 ``dialect_registry.logical_type``（0-B1）：规则结构与阈值不变，
-    只把「物理类型名是否在某个集合里」换成「逻辑类型是什么」，这样同一套规则
-    对 PG / SQL Server 的类型名同样成立。``column_type`` 仍上报物理
-    类型名，供人工评审时看原始形态。
+    类型判定走 ``dialect_registry.logical_type``（0-B1）：同一套规则对 PG /
+    SQL Server 的类型名同样成立。主键、技术列、数值列返回 None。
+
+    ``dimension`` 只用于 L2 深化时告诉模型这是文本业务列；L1 不再为它们
+    生成占位候选，是否创建候选由模型判断决定。
     """
     from dataswarm.knowledge.engine.access import dialect_registry as _dr
 
     name = str(column.get("name") or "").strip()
     if not name or _is_pk(column) or _TECH_RE.search(name):
         return None
-    base = _base_type(str(column.get("type") or ""))
     dialects = (db_type,) if isinstance(db_type, str) else db_type
     recognized = {_dr.logical_type(dialect, str(column.get("type") or "")) for dialect in dialects} - {_dr.OTHER}
     logical = recognized.pop() if len(recognized) == 1 else _dr.OTHER
-    lower = name.lower()
-
     if logical == _dr.NUMERIC:
         # 指标候选派生已关闭（2026-11-02）：指标建模统一走指标系统，
         # 抽取链不再从数值列推断指标——疑似指标的列由人工在指标系统建模。
         return None
-    if _TIME_RE.search(name) and "timestamp" not in lower:
-        return {
-            "asset_type": "term",
-            "rule": "time",
-            "column_type": base,
-            "content": f"{_TIME_TEMPLATE_PREFIX}{name}（{base}，表 {table}）。时间粒度需人工确认。",
-        }
+    if _TIME_RE.search(name) and "timestamp" not in name.lower():
+        return "time"
     if logical == _dr.TEXT:
-        return {
-            "asset_type": "term",
-            "rule": "dimension",
-            "column_type": base,
-            "content": f"{_DIMENSION_TEMPLATE_PREFIX}{name} 为 {base} 列，来自表 {table}，"
-            "非主键/技术列。业务含义与取值需人工确认。",
-        }
+        return "dimension"
     return None
+
+
+def candidate_columns(db_ref: str, columns: list[dict]) -> list[dict]:
+    """从表结构中筛出可参与术语深化的列（时间列与文本业务列）。
+
+    Args:
+        db_ref: 业务库 db-ref，用于解析物理类型方言。
+        columns: 表列定义，每列含 ``name`` / ``type``，可含 ``pk``。
+
+    Returns:
+        ``[{column, column_type, rule}]``，保持表原始列序。
+    """
+    db_type = _metadata_dialects(db_ref)
+    result: list[dict] = []
+    for column in columns:
+        kind = column_kind(column, db_type)
+        if kind is None:
+            continue
+        result.append(
+            {
+                "column": str(column.get("name") or "").strip(),
+                "column_type": _base_type(str(column.get("type") or "")),
+                "rule": kind,
+            }
+        )
+    return result
+
+
+def _classify(table: str, column: dict, db_type: str | tuple[str, ...]) -> dict | None:
+    """对单列应用 L1 派生规则；返回候选描述或 None（不派生）。
+
+    L1 只派生时间维度占位候选；普通文本列不再生成「疑似业务维度」占位，
+    由 L2 模型判断是否有业务含义（``candidate_columns`` 提供候选列清单）。
+    """
+    if column_kind(column, db_type) != "time":
+        return None
+    name = str(column.get("name") or "").strip()
+    base = _base_type(str(column.get("type") or ""))
+    return {
+        "asset_type": "term",
+        "rule": "time",
+        "column_type": base,
+        "content": f"{_TIME_TEMPLATE_PREFIX}{name}（{base}，表 {table}）。时间粒度需人工确认。",
+    }
 
 
 def is_l1_template(content: str) -> bool:
@@ -207,8 +242,54 @@ def _table_entity_candidate(
     return candidate
 
 
-def _fingerprint(table: str, column: str) -> str:
+def fingerprint(table: str, column: str) -> str:
+    """候选幂等指纹：同 (表, 列) 派生不重复创建。"""
     return hashlib.sha256(json.dumps(["schema_auto", table, column], ensure_ascii=False).encode()).hexdigest()[:20]
+
+
+def column_candidate_data(
+    table: str,
+    column: str,
+    column_type: str,
+    rule: str,
+    *,
+    source_id: str,
+    identity: str,
+    db_ref: str,
+    content: str,
+    title: str | None = None,
+) -> dict:
+    """构造列级术语候选的创建数据（L1 时间占位与 L2 模型新定义共用）。"""
+    from dataswarm.knowledge.engine.common.workspace_context import sanitize_ref
+
+    scope: dict[str, list[str]] = {
+        "table_ids": [table],
+        "column_ids": [f"{table}.{column}"],
+    }
+    if source_id:
+        scope["source_ids"] = [source_id]
+    physical_title = ".".join(part for part in (source_id, table, column) if part)
+    return {
+        "asset_type": "term",
+        "title": title or physical_title,
+        "content": content,
+        "scope": scope,
+        "source": {
+            "origin": "schema_auto",
+            "schema": {
+                "table": table,
+                "column": column,
+                "column_type": column_type,
+                "rule": rule,
+                "db_ref": sanitize_ref(db_ref),
+                "source_key": identity,
+            },
+            "schema_fingerprint": fingerprint(table, column),
+            "confidence": 0.4,
+            "extractor_version": "schema-deriver-v2",
+        },
+        "owner": "schema-deriver",
+    }
 
 
 def derive_candidates(
@@ -217,6 +298,7 @@ def derive_candidates(
     tables: list[str] | None = None,
     source_id: str = "",
     table_entities: bool = False,
+    schema_cache: dict[str, list[dict]] | None = None,
 ) -> dict[str, Any]:
     """扫描 ``db_ref`` 的表/列结构，零 LLM 生成术语候选。
 
@@ -225,6 +307,8 @@ def derive_candidates(
         tables: 限定表清单；缺省扫描全表。
         source_id: 可选数据源 id，写入 scope.source_ids 供评审过滤。
         table_entities: 是否为像业务对象的表派生表级实体候选，判断见 ``_is_table_entity``。
+        schema_cache: 可选任务内反射缓存（表名 → 原始列定义）；提供时把成功反射的
+            列清单写入，供同一任务的 L2 发现与深化复用，避免重复反射。
 
     Returns:
         {ok, db_ref, tables_scanned, created, skipped_existing, cap_reached,
@@ -232,7 +316,6 @@ def derive_candidates(
         ``failed_tables`` 不中断整体。``entity_skipped_tables`` 列出没有派生实体的表。
     """
     from ..common import db as _da_db
-    from dataswarm.knowledge.engine.common.workspace_context import sanitize_ref
     from . import lifecycle
 
     source_id = str(source_id or "").strip()
@@ -267,8 +350,10 @@ def derive_candidates(
         except Exception:  # noqa: BLE001 — 单表失败隔离（同 schema_snapshot）
             failed.append(name)
             continue
+        if schema_cache is not None:
+            schema_cache[name] = list(columns)
         if table_entities and len(created) < total_cap:
-            table_fingerprint = _fingerprint(name, _TABLE_ENTITY_MARK)
+            table_fingerprint = fingerprint(name, _TABLE_ENTITY_MARK)
             if table_fingerprint in existing:
                 skipped += 1
             elif not _is_table_entity(name, columns):
@@ -285,44 +370,24 @@ def derive_candidates(
                 cap_reached = True
                 continue
             col = str(column.get("name") or "")
-            fp = _fingerprint(name, col)
+            fp = fingerprint(name, col)
             if fp in existing:
                 skipped += 1
                 continue
             if len(created) >= total_cap:
                 cap_reached = True
                 break
-            scope: dict[str, list[str]] = {
-                "table_ids": [name],
-                "column_ids": [f"{name}.{col}"],
-            }
-            if source_id:
-                scope["source_ids"] = [source_id]
-            source = {
-                "origin": "schema_auto",
-                "schema": {
-                    "table": name,
-                    "column": col,
-                    "column_type": hit["column_type"],
-                    "rule": hit["rule"],
-                    "db_ref": sanitize_ref(db_ref),
-                    "source_key": identity,
-                },
-                "schema_fingerprint": fp,
-                "confidence": 0.4,
-                "extractor_version": "schema-deriver-v2",
-            }
-            physical_title = ".".join(part for part in (source_id, name, col) if part)
-            candidate = store.create_candidate(
-                {
-                    "asset_type": hit["asset_type"],
-                    "title": physical_title,
-                    "content": hit["content"],
-                    "scope": scope,
-                    "source": source,
-                    "owner": "schema-deriver",
-                }
+            candidate_data = column_candidate_data(
+                name,
+                col,
+                hit["column_type"],
+                hit["rule"],
+                source_id=source_id,
+                identity=identity,
+                db_ref=db_ref,
+                content=hit["content"],
             )
+            candidate = store.create_candidate(candidate_data)
             candidate["conflicts"] = store.conflicts(candidate)
             created.append(candidate)
             existing.add(fp)

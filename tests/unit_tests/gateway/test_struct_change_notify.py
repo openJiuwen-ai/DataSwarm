@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 from unittest.mock import AsyncMock, Mock
@@ -113,11 +114,12 @@ def test_real_gateway_delivers_workspace_change_to_the_owning_session_only(token
 
     channel.register_method("test.ping", ping)
     app = web_channel_app.build_web_channel_app(channel)
-    with (
-        TestClient(app, client=("127.0.0.1", 12345)) as client,
-        client.websocket_connect("/events?user_id=u1&session_id=owner") as owner,
-        client.websocket_connect("/events?user_id=u1&session_id=other") as other,
-    ):
+    with TestClient(app, client=("127.0.0.1", 12345)) as client, ExitStack() as stack:
+        # The WebSocket handshake starts extensions that hold the install report lock on Windows.
+        stack.callback(client.portal.call, channel.stop)
+        owner = stack.enter_context(client.websocket_connect("/events?user_id=u1&session_id=owner"))
+        other = stack.enter_context(client.websocket_connect("/events?user_id=u1&session_id=other"))
+        assert client.post("/internal/analysis/notify", json={}, headers=HEADERS).status_code == 404
         for socket in (owner, other):
             socket.send_json({"type": "req", "id": "ping", "method": "test.ping", "params": {}})
             assert _response(socket, "ping")["ok"]

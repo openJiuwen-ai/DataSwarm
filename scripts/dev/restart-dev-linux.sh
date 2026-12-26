@@ -180,6 +180,14 @@ start_services() {
     return 1
   fi
 
+  # 开发模式：不依赖 manifest 版本号变化，每次重启都把内置插件副本覆盖为仓库当前源码
+  # （dataswarm/extension 与 adapters 插件；保留宿主已记录的启用状态）。
+  log "刷新开发插件副本（dataswarm/extension）..."
+  if ! uv run --no-sync python -c 'import os; from pathlib import Path; from dataswarm.extension_runtime import ensure_product_extensions; ensure_product_extensions(Path(os.environ["JIUWENSWARM_DATA_DIR"]), refresh=True)'; then
+    err "开发插件副本刷新失败"
+    return 1
+  fi
+
   # 1) 后端：网关 + AgentServer（等它就绪再起 API——API 的 proxy-target 指向网关）
   log "后台启动后端 dataswarm-start app ..."
   WEB_API_PORT=$API_PORT nohup uv run --no-sync dataswarm-start app > "$be_logfile" 2>&1 &

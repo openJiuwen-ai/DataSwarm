@@ -57,7 +57,7 @@ start → context（公共召回）
 | SQL 只读 AST/连接器 | `test_readonly_query_ast.py`、`tests/unit/channel/test_duckdb_warehouse.py` |
 | 召回与知识/字段资料 | `tests/unit_tests/web/test_analysis_recall.py`、`test_analysis_shortcut.py`、`test_analysis_knowledge_flow.py` |
 | 报告与交付 | `tests/unit_tests/agentserver/test_dw_report_skill.py`、`tests/unit_tests/dataagent/test_report_contract.py` |
-| 只读追踪 | 前端 `npm run test:analysis-trace`、`npm run lint`、`npm run build`；Python 追踪脱敏/不改状态测试 |
+| 只读追踪 | 分析面板插件见 [适配指南](../../../adapters/jiuwenswarm/analysis_panel/AGENTS.md)，事件流见 `tests/unit_tests/dataagent/test_analysis_notify.py`；保留追踪脱敏和只读测试 |
 
 验证使用隔离元库/业务 fixture，默认不调真实模型或 embedding；真实模型验收需实际环境、run ID 与证据。不要把历史"通过多少项"当作当前源码已验证。
 

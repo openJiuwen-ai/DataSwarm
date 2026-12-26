@@ -26,12 +26,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from ....engine.analysis import runtime_api, task_store, trace_view
+from ....engine.analysis import notify, runtime_api, task_store, trace_view
 from ....engine.analysis.tool_schema import payload_schema
 from ...analysis_session import handle as session_handle
 from ..errors import BAD_REQUEST, VALIDATION_FAILED, ApiError, define
 from ..mapping import translated
-from ..request import V1Request
+from ..request import EventStream, V1Request
 from ..router import route
 from ..schema import Any_, Arr, Bool, Field, Int, Obj, OneOf, Str
 
@@ -41,6 +41,10 @@ CAP_READ = "analysis:read"
 CAP_HOST = "analysis:host"
 #: 请求体上限 16 MiB，与旧的宿主内部接口一致（旧的任务协议接口没有设上限，默认的 1 MiB 会拦下大的计划）
 MAX_BODY_BYTES = 16 * 1024 * 1024
+#: SSE 心跳间隔（秒）：没有事件时发注释行保持连接
+SSE_HEARTBEAT_SECONDS = 15.0
+#: 事件流订阅的会话编号上限
+_MAX_SESSION_ID_LENGTH = 256
 _ANALYSES = "/v1/workspaces/{workspace_id}/analyses"
 _ANALYSIS = f"{_ANALYSES}/{{analysis_id}}"
 _SESSION = "/v1/workspaces/{workspace_id}/analysis-sessions/{session_id}"
@@ -289,6 +293,53 @@ def get_analysis(req: V1Request) -> dict:
     with _ledger_errors(missing_is_404=True):
         state = task_store.get(req.path_params["analysis_id"])
     return trace_view.detail(state)
+
+
+@route(
+    "GET", f"{_ANALYSES}:events", operation_id="streamAnalysisEvents",
+    summary="订阅一个会话的分析进度失效事件（SSE 流）",
+    tags=(TAG,), capability=CAP_READ, scope="workspace", streaming=True,
+    query={"session_id": Str(required=True, min_length=1, max_length=_MAX_SESSION_ID_LENGTH,
+                            description="产品会话编号")},
+    response=Obj({"workspace_id": Str(), "session_id": Str()}, additional=True),
+    description="连接后先收到 sync 事件（当前会话的分析编号与 revision），"
+                "之后每次提交收到 invalidate 事件（analysis_id、revision），15 秒无事件时发心跳注释行；"
+                "客户端断开即释放订阅。成功时直接返回 text/event-stream，不使用 JSON 信封。",
+)
+def stream_analysis_events(req: V1Request) -> EventStream:
+    session_id = str(req.params["session_id"]).strip()
+    workspace_id = req.workspace_id
+    # 先订阅再读取当前 revision，读取期间发生的提交不会漏掉
+    subscription = notify.subscribe(workspace_id, session_id)
+    try:
+        states = task_store.list_states(limit=20, owner_session_id=session_id)
+    except Exception:
+        notify.unsubscribe(subscription)
+        raise
+    sync = {
+        "session_id": session_id,
+        "workspace_id": workspace_id,
+        "analyses": [
+            {"analysis_id": str(state.get("analysis_id") or ""), "revision": int(state.get("revision", 0))}
+            for state in states
+        ],
+    }
+
+    def frames() -> Iterator[tuple[str, dict[str, Any]] | None]:
+        try:
+            yield ("sync", sync)
+            while True:
+                payload = subscription.wait(SSE_HEARTBEAT_SECONDS)
+                if payload is None:
+                    if subscription.closed:
+                        break
+                    yield None
+                else:
+                    yield ("invalidate", payload)
+        finally:
+            notify.unsubscribe(subscription)
+
+    return EventStream(frames())
 
 
 @route(

@@ -139,22 +139,28 @@ def _operation_object(operation: Operation, schemas: dict[str, Any]) -> dict[str
             "required": True,
             "content": {"application/json": {"schema": _reference(operation, operation.body, "Request", schemas)}},
         }
-    success_schema = _reference(operation, operation.response, "Data", schemas)
-    envelope = {
-        "type": "object",
-        "required": ["request_id", "trace_id", "data"],
-        "properties": {
-            "request_id": {"type": "string", "description": "这次请求的编号，排查问题时提供给维护者"},
-            "trace_id": {"type": "string", "description": "链路编号"},
-            "data": success_schema,
-        },
-    }
-    object_["responses"][str(operation.success_status)] = {"description": "成功", "content": {"application/json": {"schema": envelope}}}
-    for status in operation.also_returns:
-        object_["responses"][str(status)] = {
-            "description": "成功：处理函数在这一次响应里改用的状态码（见接口说明）",
-            "content": {"application/json": {"schema": envelope}},
+    if operation.streaming:
+        object_["responses"][str(operation.success_status)] = {
+            "description": "Server-Sent Events 流：event 为事件名，data 为 JSON 对象；`data` 的公共字段见接口说明",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
         }
+    else:
+        success_schema = _reference(operation, operation.response, "Data", schemas)
+        envelope = {
+            "type": "object",
+            "required": ["request_id", "trace_id", "data"],
+            "properties": {
+                "request_id": {"type": "string", "description": "这次请求的编号，排查问题时提供给维护者"},
+                "trace_id": {"type": "string", "description": "链路编号"},
+                "data": success_schema,
+            },
+        }
+        object_["responses"][str(operation.success_status)] = {"description": "成功", "content": {"application/json": {"schema": envelope}}}
+        for status in operation.also_returns:
+            object_["responses"][str(status)] = {
+                "description": "成功：处理函数在这一次响应里改用的状态码（见接口说明）",
+                "content": {"application/json": {"schema": envelope}},
+            }
     for status, names in _error_codes(operation).items():
         object_["responses"][str(status)] = {
             "description": "、".join(names),

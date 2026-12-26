@@ -1,26 +1,88 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""Coalesced, best-effort analysis invalidation after state commits."""
+"""Coalesced, best-effort analysis invalidation for in-process SSE subscribers."""
 
 from __future__ import annotations
 
-import http.client
-import json
 import logging
-import os
-from threading import Condition, Thread
+from collections import deque
+from threading import Condition, Lock, Thread
 from time import monotonic
 from typing import Any
-from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
-NOTIFY_PATH = "/internal/analysis/notify"
 _condition = Condition()
 _pending: dict[tuple[str, str, str], dict[str, Any]] = {}
 _started = False
 
+_subscribers_lock = Lock()
+_subscribers: dict[int, AnalysisSubscription] = {}
+_next_subscriber_id = 0
+
+
+class AnalysisSubscription:
+    """One bounded event queue for a workspace/session subscriber."""
+
+    def __init__(self, workspace_id: str, session_id: str, *, max_events: int = 32) -> None:
+        self.workspace_id = workspace_id
+        self.session_id = session_id
+        self._max_events = max(1, int(max_events))
+        self._condition = Condition()
+        self._events: deque[dict[str, Any]] = deque()
+        self._closed = False
+
+    @property
+    def closed(self) -> bool:
+        with self._condition:
+            return self._closed
+
+    def offer(self, payload: dict[str, Any]) -> None:
+        """Queue one event, dropping the oldest when the consumer falls behind."""
+        with self._condition:
+            if self._closed:
+                return
+            while len(self._events) >= self._max_events:
+                self._events.popleft()
+            self._events.append(dict(payload))
+            self._condition.notify()
+
+    def wait(self, timeout: float) -> dict[str, Any] | None:
+        """Return the next event, or None when the timeout elapsed or the queue closed."""
+        with self._condition:
+            if not self._events and not self._closed:
+                self._condition.wait(timeout=timeout)
+            if self._events:
+                return self._events.popleft()
+            return None
+
+    def close(self) -> None:
+        with self._condition:
+            self._closed = True
+            self._condition.notify_all()
+
+
+def subscribe(workspace_id: str, session_id: str, *, max_events: int = 32) -> AnalysisSubscription:
+    """Register a bounded invalidation queue for one workspace/session pair."""
+    global _next_subscriber_id
+    subscription = AnalysisSubscription(workspace_id, session_id, max_events=max_events)
+    with _subscribers_lock:
+        _next_subscriber_id += 1
+        _subscribers[_next_subscriber_id] = subscription
+    return subscription
+
+
+def unsubscribe(subscription: AnalysisSubscription | None) -> None:
+    """Remove and close a subscription; safe to call more than once."""
+    if subscription is None:
+        return
+    with _subscribers_lock:
+        for key, current in list(_subscribers.items()):
+            if current is subscription:
+                _subscribers.pop(key, None)
+    subscription.close()
+
 
 def publish(state: dict[str, Any], owner_session_id: str = "") -> None:
-    """Enqueue identifiers only; never hold a database lock while doing network IO."""
+    """Enqueue identifiers only; never hold a database lock while doing IO."""
     global _started
     session_id = owner_session_id or str(state.get("session_id") or "")
     workspace_id = str(state.get("workspace_id") or "")
@@ -46,6 +108,20 @@ def publish(state: dict[str, Any], owner_session_id: str = "") -> None:
         _condition.notify()
 
 
+def _dispatch_batch(batch: list[dict[str, Any]]) -> None:
+    """Send one coalesced batch to matching subscribers without blocking the publisher."""
+    with _subscribers_lock:
+        targets = list(_subscribers.values())
+    for payload in batch:
+        for subscription in targets:
+            if subscription.workspace_id != payload["workspace_id"] or subscription.session_id != payload["session_id"]:
+                continue
+            try:
+                subscription.offer(payload)
+            except Exception:
+                logger.debug("analysis subscriber delivery failed", exc_info=True)
+
+
 def _deliver() -> None:
     while True:
         with _condition:
@@ -56,47 +132,4 @@ def _deliver() -> None:
                 _condition.wait(timeout=remaining)
             batch = list(_pending.values())
             _pending.clear()
-        for payload in batch:
-            try:
-                send(payload)
-            except Exception:
-                logger.debug("analysis notification unavailable; saved state retained", exc_info=True)
-
-
-def send(payload: dict[str, Any]) -> bool:
-    """Relay a bounded invalidation to the authenticated Gateway loopback endpoint."""
-    from dataswarm.knowledge.service.internal_auth import get_struct_change_token
-
-    parsed = urlparse(resolve_notify_url())
-    if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
-        return False
-    connection = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=0.5)
-    try:
-        connection.request(
-            "POST",
-            parsed.path or NOTIFY_PATH,
-            body=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "X-Jiuwen-Struct-Change-Token": get_struct_change_token()},
-        )
-        response = connection.getresponse()
-        response.read()
-        return 200 <= response.status < 300
-    finally:
-        connection.close()
-
-
-def resolve_notify_url() -> str:
-    """Address of the gateway endpoint that relays analysis updates to the session UI.
-
-    The gateway address comes from the environment only: ``ANALYSIS_NOTIFY_URL`` for the full
-    URL, ``GATEWAY_URL`` for the gateway base, or the gateway port in ``WEB_PORT`` /
-    ``JIUWENSWARM_WEB_PORT``. None of them set means no notification is sent.
-    """
-    explicit = os.environ.get("ANALYSIS_NOTIFY_URL", "").strip()
-    if explicit:
-        return explicit
-    gateway = os.environ.get("GATEWAY_URL", "").strip()
-    if not gateway:
-        port = (os.environ.get("WEB_PORT") or os.environ.get("JIUWENSWARM_WEB_PORT") or "").strip()
-        gateway = f"http://127.0.0.1:{port}" if port else ""
-    return gateway.rstrip("/") + NOTIFY_PATH if gateway else ""
+        _dispatch_batch(batch)

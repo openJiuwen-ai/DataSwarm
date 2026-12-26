@@ -4,6 +4,9 @@
 绑定业务库即触发；数据源列表经 ``derivation_status`` 展示进度（派生中
 x/y、N 条候选 / 已深化 M、失败或超时可重试）。
 
+普通文本列不建 L1 占位：L2 从实时表结构筛出候选列交给模型，模型给出定义
+才创建候选；提示词超字符预算时按列拆成多批调用，不丢弃列。
+
 治理不变量：深化只改写「未被人工碰过」的候选（status=candidate 且
 revision==1 且未深化过）。已评审 / 已编辑 / 已发布的候选绝不被覆盖。
 
@@ -77,6 +80,10 @@ _LOCK = threading.Lock()
 # 串行化落盘：快照在这把锁内取，最后一次写入的总是最新状态
 _PERSIST_LOCK = threading.Lock()
 _ACTIVE_SOURCE: contextvars.ContextVar[str] = contextvars.ContextVar("knowledge_source_id", default="")
+# 任务内表结构反射缓存（表名 → 原始列定义）；L1 派生、L2 发现与深化共用，避免重复反射
+_SCHEMA_CACHE: contextvars.ContextVar[dict[str, list[dict]] | None] = contextvars.ContextVar(
+    "knowledge_schema_columns_cache", default=None
+)
 
 
 def _job_key(workspace_id: str, source_id: str) -> str:
@@ -228,7 +235,7 @@ def table_timeout_seconds() -> float:
 
 
 def table_max_calls() -> int:
-    """单表 LLM 调用总次数上限（RH2 重试预算预留）；非法值回退 4。"""
+    """单批 LLM 调用额度上限（瞬时重试与格式反馈重试共享）；多批表按批调用，总耗时受单表预算约束。非法值回退 4。"""
     try:
         return max(1, int(os.environ.get("KNOWLEDGE_SCHEMA_TABLE_MAX_CALLS", "4")))
     except (TypeError, ValueError):
@@ -637,6 +644,21 @@ def _enrich_claimed(
 
 
 def _run_inner(workspace_id: str, db_ref: str, source_id: str) -> None:
+    """任务入口：建立任务内表结构反射缓存，并在执行结束后恢复上下文。"""
+    schema_cache: dict[str, list[dict]] = {}
+    token = _SCHEMA_CACHE.set(schema_cache)
+    try:
+        _run_job(workspace_id, db_ref, source_id, schema_cache)
+    finally:
+        _SCHEMA_CACHE.reset(token)
+
+
+def _run_job(
+    workspace_id: str,
+    db_ref: str,
+    source_id: str,
+    schema_cache: dict[str, list[dict]],
+) -> None:
     ref = db_ref
     lifecycle.check()
     _update(
@@ -654,7 +676,12 @@ def _run_inner(workspace_id: str, db_ref: str, source_id: str) -> None:
     from .schema_candidates import derive_candidates
 
     flags = _source_flags(workspace_id, ref, source_id)
-    derive_candidates(ref, source_id=source_id, table_entities=flags.get("derive_entities", True))
+    derive_candidates(
+        ref,
+        source_id=source_id,
+        table_entities=flags.get("derive_entities", True),
+        schema_cache=schema_cache,
+    )
     lifecycle.check()
     # L2：LLM 深化（蒸馏通道；只碰未被人工动过的候选）
     from .extraction_llm import build_default_provider
@@ -662,10 +689,20 @@ def _run_inner(workspace_id: str, db_ref: str, source_id: str) -> None:
     provider = build_default_provider()
 
     # 深化开关关：只保留 L1 正则派生，候选保留「疑似…」原文案留人工评审（不调 LLM）
-    groups = _pending_tables(lifecycle.source_key(ref)) if flags["auto_enrich"] else {}
     auto_publish = flags["auto_publish"]
-    _update(workspace_id, phase="enrich", tables_total=len(groups), tables_done=0)
     deadline = time.monotonic() + timeout_seconds()
+    groups = (
+        _pending_tables(
+            lifecycle.source_key(ref),
+            ref,
+            deadline=deadline,
+            stop=lambda: _cancel_requested(workspace_id),
+            schema_cache=schema_cache,
+        )
+        if flags["auto_enrich"]
+        else {}
+    )
+    _update(workspace_id, phase="enrich", tables_total=len(groups), tables_done=0)
     table_budget = table_timeout_seconds()
     breaker_limit = breaker_threshold()
     workers = min(enrich_parallelism(), max(1, len(groups)))
@@ -676,6 +713,10 @@ def _run_inner(workspace_id: str, db_ref: str, source_id: str) -> None:
     claimed: set[str] = set()
     claim_lock = threading.Lock()
     stopped = ""
+    if _cancel_requested(workspace_id):
+        stopped = "cancelled"
+    elif remaining_budget(deadline) <= 0:
+        stopped = "timeout"
     processed = 0
     pending = iter(groups.items())
     in_flight: dict[Any, tuple[str, list[dict]]] = {}
@@ -826,20 +867,121 @@ def _run_inner(workspace_id: str, db_ref: str, source_id: str) -> None:
         )
 
 
-def _pending_tables(source_key: str = "") -> dict[str, list[dict]]:
-    """按表分组待深化候选：schema_auto、未深化、candidate 状态且 revision==1（未被人工碰过）。"""
+def _reflect_raw_columns(
+    db_ref: str,
+    table: str,
+    *,
+    cache: dict[str, list[dict]] | None = None,
+) -> list[dict] | None:
+    """反射表列定义；命中任务内缓存时直接返回，失败返回 None 且不写缓存。"""
+    if cache is not None and table in cache:
+        return cache[table]
+    from ..common import db as _da_db
+
+    try:
+        raw = _da_db.db_connector.schema(db_ref, table)
+        columns = list((raw or {}).get("columns") or [])
+    except Exception:  # noqa: BLE001 — 反射失败不写缓存，调用方决定是否跳过
+        return None
+    if cache is not None:
+        cache[table] = columns
+    return columns
+
+
+def _discover_schema_tables(
+    db_ref: str,
+    known_tables: set[str],
+    groups: dict[str, list[dict]],
+    *,
+    deadline: float | None = None,
+    stop=None,
+    schema_cache: dict[str, list[dict]] | None = None,
+) -> None:
+    """发现还没有任何 schema_auto 候选、但有可深化列的表，加入深化清单。
+
+    普通文本列不再由 L1 生成占位候选后，这类表只能从实时表结构被发现；
+    已有候选（含已深化）的表不在此新增，避免重复送模型。逐表检查生命周期、
+    取消与任务预算，避免发现阶段脱离超时预算阻塞。
+    """
+    from ..common import db as _da_db
+    from . import schema_candidates
+
+    raw = _da_db.db_connector.tables(db_ref)
+    entries = raw.get("tables", []) if isinstance(raw, dict) else list(raw or [])
+    names = [
+        entry if isinstance(entry, str) else str(entry.get("table_name") or entry.get("name") or "")
+        for entry in entries
+    ]
+    for name in names:
+        lifecycle.check()
+        if stop is not None and stop():
+            break
+        if deadline is not None and remaining_budget(deadline) <= 0:
+            break
+        if not name or name in known_tables:
+            continue
+        columns = _reflect_raw_columns(db_ref, name, cache=schema_cache)
+        if columns is None:
+            continue
+        try:
+            eligible = schema_candidates.candidate_columns(db_ref, columns)
+        except Exception:  # noqa: BLE001 — 单表发现失败不阻断其他表
+            continue
+        if eligible:
+            groups[name] = []
+
+
+def _pending_tables(
+    source_key: str = "",
+    db_ref: str = "",
+    *,
+    deadline: float | None = None,
+    stop=None,
+    schema_cache: dict[str, list[dict]] | None = None,
+) -> dict[str, list[dict]]:
+    """待深化清单：未深化候选按表分组，另发现仅有表结构的待深化表。
+
+    Args:
+        source_key: 物理源身份；非空时只取该源的候选与表发现。
+        db_ref: 业务库指针；提供时对尚无候选的表做一次表结构发现。
+        deadline: 任务级 deadline；发现阶段逐表检查剩余预算。
+        stop: 可选取消检查回调；返回 True 时停止发现。
+        schema_cache: 可选任务内列定义缓存，命中时不重复反射。
+
+    Returns:
+        表名 → 待深化候选列表（没有既有候选的新表为空列表），按表名排序。
+    """
     groups: dict[str, list[dict]] = {}
+    known_tables: set[str] = set()
     for asset in store.list_assets():
         if source_key and asset.get("source_ref") != source_key:
             continue
         source = asset.get("source") or {}
-        if source.get("origin") != "schema_auto" or source.get("enriched"):
+        if source.get("origin") != "schema_auto":
+            continue
+        table = str((source.get("schema") or {}).get("table") or "")
+        if not table:
+            continue
+        known_tables.add(table)
+        if source.get("enriched"):
             continue
         if asset["status"] != "candidate" or int(asset.get("revision") or 1) != 1:
             continue
-        table = str((source.get("schema") or {}).get("table") or "")
-        if table:
-            groups.setdefault(table, []).append(asset)
+        groups.setdefault(table, []).append(asset)
+    if db_ref:
+        try:
+            _discover_schema_tables(
+                db_ref,
+                known_tables | set(groups),
+                groups,
+                deadline=deadline,
+                stop=stop,
+                schema_cache=schema_cache,
+            )
+        except lifecycle.Superseded:
+            raise
+        except Exception:  # noqa: BLE001 — 表枚举不可用时保留既有候选清单
+            pass
     # list_assets 按秒级 updated_at + 随机 asset_id 排序，同秒批量派生时表序随机；
     # 按表名排序使深化/超时续跑顺序确定
     return dict(sorted(groups.items()))
@@ -914,22 +1056,8 @@ def _prompt_lines(
     return lines
 
 
-def _build_prompt(table: str, columns: list[dict], samples: dict[str, list[str]]) -> str:
-    """拼装单表深化提示词，超 ``KNOWLEDGE_SCHEMA_PROMPT_MAX_CHARS`` 时逐级降级。
-
-    降级顺序（R4）：减少每列样本 → 去掉样本 → 截断列名/类型 → 从尾部丢弃
-    低优先级列；任一降级发生后输出文本含大小写不敏感的 ``truncated`` 标记，
-    便于日志/审计识别（NFR-S3 同时断言长度上限与标记）。
-
-    Args:
-        table: 物理表名。
-        columns: ``[{column, column_type}]`` 列定义。
-        samples: 列名 → 样例值列表。
-
-    Returns:
-        不超过字符预算的提示词文本。
-    """
-    budget = prompt_max_chars()
+def _render_prompt_header(table: str, has_table_entity: bool) -> str:
+    """深化提示词的固定头部（列清单之前）。"""
     header = (
         "Enrich schema-derived business knowledge candidates for ONE table. "
         "For each column decide FIRST whether it carries a real business concept. "
@@ -948,7 +1076,7 @@ def _build_prompt(table: str, columns: list[dict], samples: dict[str, list[str]]
         "metric_hint: only for numeric columns that plausibly aggregate, "
         "e.g. 'SUM(order_count)，按天聚合，过滤条件与口径需人工确认'; empty otherwise. "
     )
-    if any(column.get("table_entity") for column in columns):
+    if has_table_entity:
         header += (
             "A line marked [TABLE] stands for the table itself, not for a column. "
             "Decide whether the rows of this table are business objects worth naming, such as a customer, "
@@ -956,126 +1084,306 @@ def _build_prompt(table: str, columns: list[dict], samples: dict[str, list[str]]
             "row represents; if the table is only plumbing (a staging copy, a pure link table, a log), "
             "omit that line from the output. "
         )
-    header += "Output ONLY JSON.\n" f"Table: {table}\nColumns:\n"
-    footer = "\nJSON schema:\n" + json.dumps(EnrichmentResult.model_json_schema(), ensure_ascii=False)
+    return header + f"Output ONLY JSON.\nTable: {table}\nColumns:\n"
 
-    def assemble(lines: list[str], *, truncated: bool) -> str:
-        note = f"\n{_PROMPT_TRUNCATED_MARKER}\n" if truncated else ""
-        return header + "\n".join(lines) + note + footer
 
-    prompt = assemble(_prompt_lines(columns, samples), truncated=False)
+def _render_prompt_footer() -> str:
+    return "\nJSON schema:\n" + json.dumps(EnrichmentResult.model_json_schema(), ensure_ascii=False)
+
+
+def _assemble_prompt(
+    table: str,
+    columns: list[dict],
+    samples: dict[str, list[str]],
+    *,
+    name_limit: int | None = None,
+    type_limit: int | None = None,
+    sample_limit: int | None = None,
+    truncated: bool = False,
+) -> str:
+    header = _render_prompt_header(table, any(column.get("table_entity") for column in columns))
+    lines = _prompt_lines(
+        columns,
+        samples,
+        name_limit=name_limit,
+        type_limit=type_limit,
+        sample_limit=sample_limit,
+    )
+    note = f"\n{_PROMPT_TRUNCATED_MARKER}\n" if truncated else ""
+    return header + "\n".join(lines) + note + _render_prompt_footer()
+
+
+def _prompt_batches(table: str, columns: list[dict], samples: dict[str, list[str]]) -> list[list[dict]]:
+    """把列拆成若干批，使每批（完整样例时）不超过字符预算；不丢弃任何列。
+
+    以完整渲染的列清单行长度做贪心装箱；单列行本身超过预算时仍单独成批，
+    由 ``_build_prompt`` 在批内降级样例/截断列名类型，而不是把列从提示词里
+    悄悄丢掉。
+
+    Args:
+        table: 物理表名。
+        columns: 待深化列定义（表级实体候选可排在最前）。
+        samples: 列名 → 样例值列表。
+
+    Returns:
+        按原列序切分的批次列表；无列时返回 ``[[]]``。
+    """
+    if not columns:
+        return [[]]
+    budget = prompt_max_chars()
+    footer_len = len(_render_prompt_footer())
+    header_len_plain = len(_render_prompt_header(table, False))
+    header_len_entity = len(_render_prompt_header(table, True))
+    lines = _prompt_lines(columns, samples)
+    batches: list[list[dict]] = []
+    current: list[dict] = []
+    current_len = 0
+    current_has_entity = False
+    for column, line in zip(columns, lines):
+        is_entity = bool(column.get("table_entity"))
+        header_len = header_len_entity if (current_has_entity or is_entity) else header_len_plain
+        addition = len(line) + (1 if current else 0)
+        if current and header_len + footer_len + current_len + addition > budget:
+            batches.append(current)
+            current = []
+            current_len = 0
+            current_has_entity = False
+            header_len = header_len_entity if is_entity else header_len_plain
+            addition = len(line)
+        current.append(column)
+        current_len += addition
+        current_has_entity = current_has_entity or is_entity
+    if current:
+        batches.append(current)
+    return batches
+
+
+def _build_prompt(table: str, columns: list[dict], samples: dict[str, list[str]]) -> str:
+    """拼装单批深化提示词，超 ``KNOWLEDGE_SCHEMA_PROMPT_MAX_CHARS`` 时批内降级。
+
+    降级顺序（R4）：减少每列样本 → 去掉样本 → 截断列名/类型 → 压缩过长行锚点；
+    不丢弃列（列超预算由 ``_prompt_batches`` 拆成多批）。任一降级发生后输出
+    文本含大小写不敏感的 ``truncated`` 标记，便于日志/审计识别。
+
+    Args:
+        table: 物理表名。
+        columns: 本批 ``[{column, column_type}]`` 列定义。
+        samples: 列名 → 样例值列表。
+
+    Returns:
+        不超过字符预算的提示词文本。
+    """
+    budget = prompt_max_chars()
+    prompt = _assemble_prompt(table, columns, samples)
     if len(prompt) <= budget:
         return prompt
-    # 1) 每列样本降到 2 → 2) 去掉样本 → 3) 截断列名/类型
     for name_limit, type_limit, sample_limit in (
         (None, None, 2),
         (None, None, 0),
         (_MAX_PROMPT_NAME_CHARS, _MAX_PROMPT_TYPE_CHARS, 0),
     ):
-        prompt = assemble(
-            _prompt_lines(
-                columns,
-                samples,
-                name_limit=name_limit,
-                type_limit=type_limit,
-                sample_limit=sample_limit,
-            ),
+        prompt = _assemble_prompt(
+            table,
+            columns,
+            samples,
+            name_limit=name_limit,
+            type_limit=type_limit,
+            sample_limit=sample_limit,
             truncated=True,
         )
         if len(prompt) <= budget:
             return prompt
-    # 4) 从尾部丢弃低优先级列（保持列序，后出现者优先级低）
-    kept = list(columns)
-    while kept:
-        kept = kept[:-1]
-        prompt = assemble(
-            _prompt_lines(
-                kept,
-                samples,
-                name_limit=_MAX_PROMPT_NAME_CHARS,
-                type_limit=_MAX_PROMPT_TYPE_CHARS,
-                sample_limit=0,
-            ),
-            truncated=True,
-        )
-        if len(prompt) <= budget:
-            return prompt
-    # 5) 兜底：固定头部+JSON schema 本身就超预算 → 硬截断并保留标记
-    clipped = _PROMPT_TRUNCATED_MARKER + "\n" + assemble([], truncated=True)
-    return clipped[:budget]
+    # 兜底：批内单列锚点（超长注释/画像等）或预算极小仍超限——压缩行尾锚点，
+    # 保留每列的开头（列名/类型），不丢列。
+    header = _render_prompt_header(table, any(column.get("table_entity") for column in columns))
+    footer = _render_prompt_footer()
+    note = f"\n{_PROMPT_TRUNCATED_MARKER}\n"
+    available = budget - len(header) - len(footer) - len(note)
+    if available <= 0:
+        return (header + note + footer)[:budget]
+    lines = _prompt_lines(
+        columns,
+        samples,
+        name_limit=_MAX_PROMPT_NAME_CHARS,
+        type_limit=_MAX_PROMPT_TYPE_CHARS,
+        sample_limit=0,
+    )
+    joined = "\n".join(lines)
+    if len(joined) > available:
+        excess = len(joined) - available
+        per_line_cut = (excess + len(lines) - 1) // max(1, len(lines))
+        lines = [line[: max(32, len(line) - per_line_cut)] for line in lines]
+        joined = "\n".join(lines)
+        if len(joined) > available:
+            joined = joined[:available]
+    return header + joined + note + footer
+
+
+def _live_schema_columns(db_ref: str, table: str) -> list[dict]:
+    """反射表结构并筛出可深化的候选列；命中任务内缓存时不重复反射。
+
+    失败时调用方回退到候选资产自带的列清单，不让一次反射异常拖垮深化。
+    """
+    from . import schema_candidates
+
+    columns = _reflect_raw_columns(db_ref, table, cache=_SCHEMA_CACHE.get())
+    if columns is None:
+        return []
+    try:
+        return schema_candidates.candidate_columns(db_ref, columns)
+    except Exception:  # noqa: BLE001 — 方言解析失败沿用候选自带列清单
+        return []
 
 
 def _enrich_table(provider, db_ref: str, table: str, assets: list[dict]) -> list[str]:
-    """一表一次 LLM 调用：样例值锚定的定义 + 实体消歧中文名 + 口径提示。
+    """一表一次深化（列多时按预算拆成多批 LLM 调用）：样例值锚定的定义 + 实体消歧中文名 + 口径提示。
 
-    LLM 判定无业务概念的列（纯技术列）会从输出省略——按已处理标记深化
-    （幂等），保留 L1 原始描述且不再重试，不硬编定义。
+    普通文本列不再由 L1 生成占位候选：深化时从实时表结构筛出候选列送给模型，
+    模型给出定义时才创建候选（模型负责业务选择）；已经深化或人工处理过的列
+    不再送模型、不被覆盖。LLM 判定无业务概念的列会从输出省略——已存在的
+    占位候选按已处理标记深化（幂等），保留 L1 原始描述且不再重试，不硬编定义。
 
     Returns:
         深化实际应用了定义的候选 asset_id 列表（自动发布的消费面）；
-        被 LLM 跳过、保留 L1「疑似…需人工确认」模板文案的不在其中。
+        被 LLM 跳过且保留 L1 模板文案的已有候选不包含在内。
     """
-    columns: list[dict[str, Any]] = []
+    from . import schema_candidates
+    from ..semantic import repository as semantic_repository
+
+    source_id = _ACTIVE_SOURCE.get()
+    identity = lifecycle.source_key(db_ref)
+    pending_ids = {asset["asset_id"] for asset in assets}
+    existing_by_column: dict[str, dict] = {}
     for asset in assets:
         schema = asset["source"].get("schema") or {}
-        entry: dict[str, Any] = {
-            "column": str(schema.get("column") or asset["title"]),
-            "column_type": str(schema.get("column_type") or ""),
-        }
-        if schema.get("column"):
-            columns.append(entry)
-        else:
-            # 表级实体候选代表整张表而不是一列；排在最前，提示词超长时不会被截掉
-            entry["table_entity"] = True
-            columns.insert(0, entry)
+        column = str(schema.get("column") or "")
+        if column:
+            existing_by_column[column] = asset
+    try:
+        all_assets = store.list_assets()
+    except Exception:  # noqa: BLE001 — 无法预读既有候选时仍应完成本次深化
+        all_assets = []
+    for asset in all_assets:
+        source = asset.get("source") or {}
+        if source.get("origin") != "schema_auto":
+            continue
+        schema = source.get("schema") or {}
+        if str(schema.get("table") or "") != table:
+            continue
+        key = str(schema.get("source_key") or asset.get("source_ref") or "")
+        if key != identity:
+            continue
+        column = str(schema.get("column") or "")
+        if column and column not in existing_by_column:
+            existing_by_column[column] = asset
+
+    columns: list[dict[str, Any]] = []
+    specs_by_column: dict[str, dict] = {}
+    seen: set[str] = set()
+    entity_asset = next(
+        (
+            asset
+            for asset in assets
+            if not ((asset["source"].get("schema") or {}).get("column"))
+        ),
+        None,
+    )
+    if entity_asset is not None:
+        schema = entity_asset["source"].get("schema") or {}
+        columns.append(
+            {
+                "column": str(entity_asset["title"]),
+                "column_type": str(schema.get("column_type") or ""),
+                "table_entity": True,
+            }
+        )
+    # 实时表结构中的候选列：无既有候选的列交给模型判断是否值得建术语；
+    # 已有候选只继续深化本次领取的未深化条目（已深化/人工触碰过的列不重送）。
+    for spec in _live_schema_columns(db_ref, table):
+        column = spec["column"]
+        if column in seen:
+            continue
+        existing = existing_by_column.get(column)
+        if existing is not None and existing["asset_id"] not in pending_ids:
+            continue
+        columns.append({"column": column, "column_type": spec["column_type"]})
+        specs_by_column[column] = spec
+        seen.add(column)
+    # 候选自带但不在实时结构中的列（历史占位 / 反射不可用时的回退）
+    for asset in assets:
+        schema = asset["source"].get("schema") or {}
+        column = str(schema.get("column") or "")
+        if not column or column in seen:
+            continue
+        columns.append({"column": column, "column_type": str(schema.get("column_type") or "")})
+        specs_by_column.setdefault(
+            column,
+            {
+                "column": column,
+                "column_type": str(schema.get("column_type") or ""),
+                "rule": str(schema.get("rule") or "dimension"),
+            },
+        )
+        seen.add(column)
+
     # Prefer the existing sampled snapshot; it already applies sensitive-column exclusions.
     samples: dict[str, list[str]] = {}
     source_ids = {sid for asset in assets for sid in asset.get("scope", {}).get("source_ids", [])}
-    from ..semantic import repository as semantic_repository
-
-    for source_id in source_ids:
-        snapshot = semantic_repository.latest_published_snapshot(source_id)
+    if source_id:
+        source_ids.add(source_id)
+    for sid in source_ids:
+        snapshot = semantic_repository.latest_published_snapshot(sid)
         if snapshot is None:
             continue
         physical = next((t for t in snapshot.tables if t.name == table), None)
         if physical is None:
             continue
+        joins = [j.node_id for j in snapshot.joins if physical.node_id in {j.left_table_id, j.right_table_id}][:8]
         for item in columns:
             if item.get("table_entity"):
                 # 表级候选没有对应的列，把表注释和表间关系作为它的依据
                 item["comment"] = physical.comment
-                item["table_context"] = {
-                    "relationships": [j.node_id for j in snapshot.joins if physical.node_id in {j.left_table_id, j.right_table_id}][:8]
-                }
+                item["table_context"] = {"relationships": joins}
+                continue
             column = next((c for c in physical.columns if c.name == item["column"]), None)
             if column is None:
                 continue
             item["comment"] = column.comment
-            item["table_context"] = {"comment": physical.comment,
-                "relationships": [j.node_id for j in snapshot.joins if physical.node_id in {j.left_table_id, j.right_table_id}][:8]}
+            item["table_context"] = {"comment": physical.comment, "relationships": joins}
             item["constraints"] = {"nullable": column.nullable, "key": column.column_key,
                                     "indexed": column.is_indexed}
             item["profile"] = {"null_ratio": column.null_ratio, "sample_distinct": column.distinct_count,
                                "snapshot_id": snapshot.snapshot_id}
             if not column.is_sensitive:
                 samples[column.name] = [str(v.get("value"))[:40] for v in column.top_k[:5]]
-    prompt = _build_prompt(table, columns, samples)
-    prompt_truncated = "truncated" in prompt.lower()
+
     # 格式反馈重试额度：由重试循环按“瞬时 × 格式共享 table_max_calls”分配
     allowance = getattr(_CALL_ALLOWANCE, "value", 0) or _DEFAULT_CALL_ALLOWANCE
-    result = provider.generate_typed(
-        prompt,
-        EnrichmentResult,
-        temperature=0,
-        max_retries=max(1, int(allowance)),
-    )
-    # 列按模型回写的名称对应。表级候选按位置对应：每张表最多只有一行代表整张表，
-    # 不属于任何已知列的结果就是它。模型回写这一行的名称并不稳定（可能带 [TABLE]
-    # 标记、只写标记或只写表名），不能靠名称来识别。
-    column_keys = {str(entry["column"]) for entry in columns if not entry.get("table_entity")}
-    has_table_entity = any(entry.get("table_entity") for entry in columns)
-    by_column = {item.column: item for item in result.columns if item.column in column_keys}
-    table_results = [item for item in result.columns if item.column not in column_keys] if has_table_entity else []
+    by_column: dict[str, EnrichedColumn] = {}
+    table_results: list[EnrichedColumn] = []
+    truncated_keys: set[str] = set()
+    for batch in _prompt_batches(table, columns, samples):
+        prompt = _build_prompt(table, batch, samples)
+        if "truncated" in prompt.lower():
+            for entry in batch:
+                truncated_keys.add("<table>" if entry.get("table_entity") else str(entry["column"]))
+        result = provider.generate_typed(
+            prompt,
+            EnrichmentResult,
+            temperature=0,
+            max_retries=max(1, int(allowance)),
+        )
+        batch_columns = {str(entry["column"]) for entry in batch if not entry.get("table_entity")}
+        has_entity_batch = any(entry.get("table_entity") for entry in batch)
+        for item in result.columns:
+            if item.column in batch_columns:
+                by_column[item.column] = item
+            elif has_entity_batch and not table_results:
+                # 表级候选按位置对应：不属于本批任何已知列的结果就是它。
+                # 模型回写这一行的名称并不稳定（可能带 [TABLE] 标记、只写标记或只写表名）。
+                table_results.append(item)
+
+    # 列按模型回写的名称对应。表级候选按位置对应。
     applied: list[str] = []
     for asset in assets:
         schema = asset["source"].get("schema") or {}
@@ -1089,7 +1397,8 @@ def _enrich_table(provider, db_ref: str, table: str, assets: list[dict]) -> list
             source["samples"] = {column: column_samples}
         content = asset["content"]
         title = asset["title"]
-        if prompt_truncated:
+        key = str(schema.get("column") or "<table>")
+        if key in truncated_keys:
             source["truncated"] = True
         if enriched is not None:
             business_title = enriched.zh_name.strip()
@@ -1105,6 +1414,8 @@ def _enrich_table(provider, db_ref: str, table: str, assets: list[dict]) -> list
             "model": getattr(provider, "model", ""),
             "at": _now_iso(),
             "version": "schema-enricher-v2",
+            # 深化写回后的 revision（更新候选 +1；L2 新建候选保持 1），孤儿补判定据此区分人工后续编辑
+            "applied_revision": int(asset["revision"]) + 1,
         }
         payload = {"source": source}
         if title != asset["title"]:
@@ -1115,6 +1426,53 @@ def _enrich_table(provider, db_ref: str, table: str, assets: list[dict]) -> list
         # 更新成功（无并发人工编辑）且 LLM 真给出了定义 → 进入自动发布消费面
         if updated is not None and enriched is not None and enriched.definition:
             applied.append(asset["asset_id"])
+
+    # 模型为没有既有候选的文本列给出定义时创建候选（模型负责业务选择）
+    for entry in columns:
+        if entry.get("table_entity"):
+            continue
+        column = str(entry["column"])
+        if column in existing_by_column:
+            continue
+        enriched = by_column.get(column)
+        definition = str(enriched.definition or "").strip() if enriched is not None else ""
+        if not definition:
+            continue
+        spec = specs_by_column.get(column) or {
+            "column": column,
+            "column_type": str(entry.get("column_type") or ""),
+            "rule": "dimension",
+        }
+        business_title = enriched.zh_name.strip()
+        content = definition
+        if enriched.metric_hint:
+            content = f"{content}\n口径建议：{enriched.metric_hint}"
+        data = schema_candidates.column_candidate_data(
+            table,
+            column,
+            str(spec.get("column_type") or entry.get("column_type") or ""),
+            str(spec.get("rule") or "dimension"),
+            source_id=source_id,
+            identity=identity,
+            db_ref=db_ref,
+            content=content,
+            title=business_title if 0 < len(business_title) <= 512 else None,
+        )
+        source = data["source"]
+        column_samples = samples.get(column) or []
+        if column_samples:
+            source["samples"] = {column: column_samples}
+        if column in truncated_keys:
+            source["truncated"] = True
+        source["enriched"] = {
+            "model": getattr(provider, "model", ""),
+            "at": _now_iso(),
+            "version": "schema-enricher-v2",
+            "applied_revision": 1,
+        }
+        candidate = store.create_candidate(data)
+        candidate["conflicts"] = store.conflicts(candidate)
+        applied.append(candidate["asset_id"])
     return applied
 
 
@@ -1235,8 +1593,9 @@ def _orphan_candidates() -> list[str]:
     判据全部为机器写入痕迹，人工触碰即排除：
 
     - ``origin=schema_auto`` + ``source.enriched`` 置位：深化已写入；
-    - ``revision == 2``：深化只处理 revision==1 的候选且成功后恰好 +1，
-      人工再编辑会 ≥3（治理不变量：不碰人工碰过的候选）；
+    - ``revision == 深化写回时的 revision``（``source.enriched.applied_revision``；
+      旧记录缺该字段时按 2 兼容）：L1 占位经深化更新为 2、L2 新建候选为 1，
+      人工再编辑会再 +1（治理不变量：不碰人工碰过的候选）；
     - ``conflict_verdicts`` 键缺失：判定结果先于发布动作落库，缺失即判定
       循环未完成（空列表是合法的「已判定无命中」，不算孤儿）；
     - 内容非 L1 模板原文：LLM 判定跳过的列保留模板文案留人工，不属于
@@ -1252,7 +1611,9 @@ def _orphan_candidates() -> list[str]:
         source = asset.get("source") or {}
         if source.get("origin") != "schema_auto" or not source.get("enriched"):
             continue
-        if int(asset.get("revision") or 1) != 2 or "conflict_verdicts" in source:
+        enriched = source.get("enriched") if isinstance(source.get("enriched"), dict) else {}
+        expected_revision = int(enriched.get("applied_revision") or 2)
+        if int(asset.get("revision") or 1) != expected_revision or "conflict_verdicts" in source:
             continue
         if is_l1_template(asset["content"]):
             continue

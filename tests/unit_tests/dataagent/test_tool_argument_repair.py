@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jiuwenswarm.common.tool_display import repair_json_arguments
+from dataswarm.knowledge.engine.common.json_arguments import repair_json_arguments
 
 # 评测 da-ads-01 实测形态：report_spec 提前闭合，报告字段落到 payload 顶层，末尾多一个 }
 _EARLY_CLOSED = ('{"action": "finish", "payload": {"analysis_id": "a1", "summary": "s", '

@@ -43,13 +43,27 @@ PAGES: tuple[tuple[str, str, str, str], ...] = (
     ("data-management", "数据资产", "Data Assets", "database"),
     ("data-source", "数据接入", "Data Source", "server"),
     ("metrics-v2", "指标语义", "Metrics Semantics", "chart-column"),
-    ("glossary", "业务术语", "Business Terms", "list"),
-    ("business-knowledge", "业务知识", "Business Knowledge", "file-text"),
-    ("semantic-browser", "本体工作台", "Ontology Workbench", "workflow"),
+    ("glossary", "业务术语", "Business Terms", "file-text"),
+    ("business-knowledge", "业务知识", "Business Knowledge", "folder-open"),
+    ("semantic-browser", "本体工作台", "Ontology Workbench", "share-2"),
 )
 # Built-in entries sit at multiples of 100; these values place the pages between "Tasks" (100) and "Agents" (200).
 MENU_ORDER_START = 110
 MENU_ORDER_STEP = 10
+# 侧栏常驻对话、业务页、技能和设置，其余原生入口由宿主“更多”菜单收纳。
+CHAT_ORDER = MENU_ORDER_START - MENU_ORDER_STEP
+SKILLS_ORDER = MENU_ORDER_START + len(PAGES) * MENU_ORDER_STEP
+SETTINGS_ORDER = SKILLS_ORDER + MENU_ORDER_STEP
+MENU_POLICY: dict[str, Any] = {
+    "enableOverflow": True,
+    "maxVisible": min(20, len(PAGES) + 3),
+    "orderOverrides": [
+        {"builtin": "chat", "order": CHAT_ORDER},
+        {"builtin": "skills", "order": SKILLS_ORDER},
+        {"builtin": "settings", "order": SETTINGS_ORDER},
+    ],
+    "priority": 10,
+}
 PAGE_LABELS = {page_id: (zh, en) for page_id, zh, en, _icon in PAGES}
 PAGE_IDS = frozenset(PAGE_LABELS)
 DEFAULT_PAGE = PAGES[0][0]
@@ -165,6 +179,7 @@ class DataSwarmIframePages:
                         "title": {"zh": label_zh, "en": label_en},
                         "icon": icon,
                         "order": MENU_ORDER_START + index * MENU_ORDER_STEP,
+                        "menuPolicy": MENU_POLICY,
                     })
                     if await self._render(ops, target, root):
                         delivered += 1

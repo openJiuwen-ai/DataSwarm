@@ -233,6 +233,8 @@ namespaces = false
 [tool.setuptools.package-data]
 "*" = ["LICENSE"]
 dataswarm = ["skills/**/*", "skills/*", "knowledge/engine/analysis/references/*.md", "baseline.json",
+             "adapters/jiuwenswarm/*/plugin/manifest.json", "adapters/jiuwenswarm/*/plugin/entry.py",
+             "adapters/jiuwenswarm/*/plugin/assets/**/*",
              "extension/**/*", "resources/**/*", "frontend/dist/**/*", "frontend/dist/*"]
 jiuwenswarm = [
     "channels/process_cli/protocol/schema.json",
