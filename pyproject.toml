@@ -66,6 +66,7 @@ dependencies = [
     # data-insight skill 算子依赖（skill 自带 requirements.txt 同源下限）
     "pandas>=2.2",
     "scipy>=1.11",
+    "scikit-learn>=1.4.0,<2",
     "pymysql>=1.1.0",
     "sqlalchemy>=2.0,<3",
     "duckdb>=1.0,<2",
@@ -74,6 +75,8 @@ dependencies = [
     "xlrd>=2.0",
     # 语义层数据面（dataagent/semantic：GraphBuilder + Neo4jStore；graph-neo4j extra 自带 neo4j 驱动）
     "semantica[graph-neo4j]>=0.7.0,<0.8",
+    # dataagent/ml 数据集落盘（transform write_dataset parquet 引擎）
+    "pyarrow>=15.0",
 ]
 
 [project.optional-dependencies]
@@ -133,6 +136,14 @@ ds-all = [
 ]
 
 a2a = ["a2a-sdk[http-server]==1.0.0"]
+# dataagent/ml 本地训练后端（表格 LightGBM + torch_framework 的 torch/onnx）。
+# 本地/开发机：uv sync --extra ml-train；不跑训练可不装。
+ml-train = [
+    "lightgbm>=4.0",
+    "torch==2.14.0",  # 与本机已完成验证的版本对齐，避免为追新版重新下载整包
+    "onnx>=1.16",
+    "paramiko>=3.4",  # remote torch ssh 后端（jobs/backends.py）
+]
 ssh = ["asyncssh>=2.24.0,<2.25"]
 desktop = ["pywebview>=5.4,<7"]
 dev = ["pyinstaller>=6.0.0", "pywebview>=5.4,<7"]
@@ -190,6 +201,8 @@ namespaces = false
 jiuwenswarm = [
     "channels/web/frontend/dist/**/*",
     "channels/web/frontend/dist/*",
+    "channels/web/dataagent/ml/*.json",
+    "channels/web/dataagent/ml/coldstart/**/*",
     "agents/harness/common/rsi/harness_config.yaml",
     # config / env 模板放在 resources 目录
     "resources/**/*",

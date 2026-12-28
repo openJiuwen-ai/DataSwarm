@@ -35,6 +35,7 @@ DataSwarm 自研主要落在 `jiuwenswarm/channels/web/dataagent/`（分析/语�
 | 路径 | 职责 | 关联 spec |
 |---|---|---|
 | `jiuwenswarm/channels/web/dataagent/analysis/` | 分析运行时、规划、预算、证据、报告、追踪 | S02 / S03 / S04 / S09 / S13 |
+| `jiuwenswarm/channels/web/dataagent/ml/` | 数据科学：特征与数据集管理、模型训练与离线评估、自主探索（E-Graph）及探索报告 | S16 |
 | `jiuwenswarm/channels/web/dataagent/{semantic,metrics,glossary}/` | 语义层、指标定义/发布、术语 | S05 |
 | `jiuwenswarm/channels/web/dataagent/knowledge/` | 知识库与文档入库 | S06 |
 | `jiuwenswarm/channels/web/dataagent/{workspace,datasource,connectors,sql}/` | 工作空间、数据源、连接器、SQL | S03 / S08 |
@@ -55,6 +56,7 @@ DataSwarm 自研主要落在 `jiuwenswarm/channels/web/dataagent/`（分析/语�
 | 修改代码、运行或测试 | `build/docs/agent-guide/development.md`、`build/.claude/rules/code-standards.md`、`build/.claude/rules/ai-coding-principles.md` |
 | 修改前端 | 上一行，加目标目录就近的`AGENTS.md`；改后lint和构建，测试按模块选择 |
 | 修改schema、连接器或产品skill | `build/docs/agent-guide/development.md`、`build/.claude/rules/dw-engineering.md`；schema以实际SQLite/MySQL为准，skill改后同步实际运行目录 |
+| 数据科学（ml 后端、数据科学工作台、ds-* 技能、探索报告） | `build/docs/specs/S_16_data-science-module.md`、`build/jiuwenswarm/channels/web/dataagent/ml/AGENTS.md` |
 | commit、push、MR、归档或发布 | `build/docs/agent-guide/repository-and-delivery.md`、`build/.claude/rules/branch-model.md`；提交前先提示策略摘要、选择性暂存并验证 |
 | 修改设计、写文档或归档特性/缺陷 | [设计规约](docs/specs/)、相关 `docs/specs/S_*` 与 `docs/features/F_*`；改设计前先读 spec/feature 校准方案 |
 | 仅讨论方案或写文档 | 只读相关实现导航和专题资料，不加载构建/发布操作清单 |

@@ -31,12 +31,14 @@
 
 ## Core Capabilities
 
-The first release focuses on two main tracks: **Data Onboarding** and **Data Analysis**.
+DataSwarm supports **Data Onboarding**, **Data Analysis**, and **Data Science**.
 
 It connects the full chain from data onboarding to data analysis: data teams onboard
 data sources and explore metadata in natural language, while the Agent executes
 analysis grounded in real metadata and metric definitions, delivering auditable
-analytical outputs, with every step traced and replayable.
+analytical outputs, with every step traced and replayable. Data science further
+provides data preparation, model training, offline evaluation, autonomous
+exploration, and exploration report generation.
 
 ### Data Onboarding
 
@@ -61,6 +63,17 @@ From natural language straight to trustworthy analytical conclusions, audited en
 | **Glossary & semantic recall** | Business-term resolution (glossary) disambiguates metric definitions; semantic vector recall (semantic) locates relevant tables and knowledge |
 | **Metadata exploration & data access** | Database/table catalog / schema / row-count overview / data preview; read-only queries via `dwcli sql` |
 | **Analysis-trace visualization** | The analysis-trace page treats the manifest as its single audit source and reconstructs the analysis step by step |
+
+### Data Science
+
+The data science workbench covers data preparation, model training and offline evaluation, and autonomous exploration — with versioned assets and a trial ledger that keep every experiment traceable and replayable.
+
+| Capability | Description |
+| --- | --- |
+| **Data preparation** | Sample inspection → feature-set definition and versioning → assembly / transform / feature sync → dataset versions; supports uploading custom datasets; training reuses an existing dataset without redoing upstream steps |
+| **Model training** | Training jobs, instances, and runs tracked separately, with algorithm packages and model artifacts |
+| **Autonomous exploration** | Create exploration sessions and advance by rounds and trials, with E-Graph recording experiment evolution; the Agent proposes directions and interprets results, while the service validates, executes, adjudicates, and updates the best result. Supports single-agent iteration and multi-agent collaboration |
+| **Exploration reports** | Fact pack + attribution, output as Markdown or offline-readable HTML |
 
 ## Architecture Overview
 
@@ -190,7 +203,19 @@ cd build
 .venv/Scripts/dwcli databases tables --db <db> --workspace-id <ws>
 .venv/Scripts/dwcli glossary resolve --workspace-id <ws> --q <term>
 .venv/Scripts/dwcli metric-v2 query --workspace-id <ws> --json-file query.json
+.venv/Scripts/dwcli ml explore-report --id <study>            # exploration report (Markdown / HTML)
 ```
+
+### 5. Try Out Data Science
+
+The data science workbench lives in the management console under the left-nav "Data Science" entry, with three pages: Data preparation / Model training / Model exploration.
+
+1. On "Data preparation", prepare a feature set and dataset — or reuse an existing dataset
+2. Run a training job on "Model training" and evaluate the resulting model offline
+3. On "Model exploration" or "Tasks", create an exploration session; advancement defaults to the `ds-auto-explore` skill, and multi-agent collaboration mode uses the `ds-explore-round` skill, orchestrating planner / critic / coder
+4. When the session finishes, generate the exploration report (Markdown or HTML)
+
+> scikit-learn tabular training works out of the box; LightGBM, local torch, or SSH remote training requires `uv sync --extra ml-train` — data science dependencies are not installed by default.
 
 ## CLI Overview (dwcli)
 
@@ -200,6 +225,7 @@ cd build
 | `metric-v2` / `glossary` / `semantic` | Data analysis: deterministic metric queries, term resolution, semantic recall |
 | `analysis` | Data analysis: session / context / planning / compilation / execution / result verification |
 | `sql` | Data analysis: read-only SQL data access |
+| `ml` | Data science: data preparation, training, offline evaluation, exploration, and reports |
 
 ## Testing
 
