@@ -527,7 +527,7 @@ def test_codec_map_columns_emits_pk(scheme):
 
 
 def test_primary_key_column_is_excluded_from_knowledge_candidates():
-    """主键标记经 codec 映射后仍排除知识候选，普通文本列继续派生。"""
+    """主键标记经 codec 映射后仍排除知识候选，普通文本列作为维度列交给模型判断。"""
     from dataswarm.knowledge.engine.knowledge import schema_candidates as sc
     from dataswarm.knowledge.engine.access import ref_codec as rc
 
@@ -536,8 +536,8 @@ def test_primary_key_column_is_excluded_from_knowledge_candidates():
         ("channel_name", "varchar(16)", "YES", "", None, ""),
     ]
     columns = {c["name"]: c for c in rc.codec_for("mysql").map_columns(rows)}
-    assert sc._classify("t", columns["user_email"], "mysql") is None, "主键列不该派生候选"
-    assert sc._classify("t", columns["channel_name"], "mysql") is not None
+    assert sc.column_kind(columns["user_email"], "mysql") is None, "主键列不该参与候选"
+    assert sc.column_kind(columns["channel_name"], "mysql") == "dimension"
 
 
 # ==========================================================================

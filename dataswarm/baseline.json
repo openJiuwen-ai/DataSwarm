@@ -1,8 +1,8 @@
 {
   "format_version": 6,
   "repo": "https://gitcode.com/openJiuwen/jiuwenswarm.git",
-  "ref": "develop-c5ad95c60",
-  "commit": "c5ad95c603e908d0f6f34cb9867b75a5be73ca78",
+  "ref": "develop-7afd54261",
+  "commit": "7afd542616615f37baef9b15ecaa017a9c51ae89",
   "source_paths": [
     "jiuwenswarm/",
     "jiuwenbox/"
