@@ -17,6 +17,7 @@ import {
   kindOrder,
   knowledgeKinds,
   physicalLayer,
+  resolveInitialSelection,
   statusName,
 } from './workbenchModel';
 import { EntityEditor, PropertyProfile } from './EntityEditor';
@@ -33,6 +34,11 @@ import {
   UsageInspector,
 } from './WorkbenchInspect';
 import { openSemanticBrowser } from './api';
+import { PublishDialog } from './PublishDialog';
+import { openSemanticPage } from './routes';
+import { fetchRelease, fetchWorkingCopy, type ReleaseRow, type WorkingCopySummary } from '../release/api';
+import { netDiff, shortReleaseId } from '../release/releaseModel';
+import { toast } from '../_shared/ui/Feedback';
 import './semanticBrowser.css';
 import './workbench.css';
 
@@ -66,6 +72,11 @@ export function WorkbenchApp({ workspace }: { workspace: string }) {
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get('focus') || '');
+  // 深链携带的定位 id（版本页信息框「在目录中查看」跳入）：只在首载解析一次；
+  // 条目可能来自历史版本而已不在草稿——不能静默换成列表第一项（会显示成别的知识）
+  const focusRef = useRef(selected);
+  const firstLoad = useRef(true);
+  const [missingFocus, setMissingFocus] = useState('');
   const [collection, setCollection] = useState('all');
   const [query, setQuery] = useState('');
   const [catalogLimit, setCatalogLimit] = useState(CATALOG_PAGE);
@@ -85,6 +96,13 @@ export function WorkbenchApp({ workspace }: { workspace: string }) {
   const [graphFocus, setGraphFocus] = useState('');
   const [inspect, setInspect] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+  // 工具栏的版本信息：Working Copy 摘要 + 生效版本的口径计数（未发布变更 ↑N 的对照基线）
+  const [toolbar, setToolbar] = useState<{
+    summary: WorkingCopySummary | null;
+    active: ReleaseRow | null;
+    error: string;
+  }>({ summary: null, active: null, error: '' });
   const [property, setProperty] = useState<Property | null>(null);
   const [editorRequest, setEditorRequest] = useState<{
     mode: 'mapping' | 'property';
@@ -106,6 +124,14 @@ export function WorkbenchApp({ workspace }: { workspace: string }) {
       .then((result) => {
         if (controller.signal.aborted) return;
         setData(result);
+        if (firstLoad.current) {
+          // 首载按深链 focus 解析初始选中：指向的条目可能来自历史版本、已不在当前草稿
+          firstLoad.current = false;
+          const pick = resolveInitialSelection(result.items.map((n) => n.id), focusRef.current);
+          setSelected(pick.selected);
+          setMissingFocus(pick.missingFocus);
+          return;
+        }
         setSelected((id) => (result.items.some((n) => n.id === id) ? id : result.items[0]?.id || ''));
       })
       .catch((reason: Error) => {
@@ -149,6 +175,38 @@ export function WorkbenchApp({ workspace }: { workspace: string }) {
     },
     [dirty, mode, graphView, positions],
   );
+  // 工具栏的生效版本与未发布变更数：读 Working Copy 摘要和生效版本的口径计数。
+  // 读取失败只隐藏工具栏的版本信息，不阻塞工作台；发布对话框干跑会报告真实原因。
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      try {
+        const summary = await fetchWorkingCopy(workspace);
+        const activeId = summary.active_release_id || '';
+        const active = activeId ? await fetchRelease(workspace, activeId) : null;
+        if (mounted) setToolbar({ summary, active, error: '' });
+      } catch (reason: unknown) {
+        if (mounted) {
+          setToolbar({ summary: null, active: null, error: reason instanceof Error ? reason.message : '' });
+        }
+      }
+    };
+    void load();
+    return () => {
+      mounted = false;
+    };
+  }, [workspace, refresh]);
+  const pendingDiff =
+    toolbar.summary && toolbar.active && Object.keys(toolbar.summary.asset_counts).length
+      ? netDiff(toolbar.summary.asset_counts, toolbar.active.asset_counts) : null;
+  const viewRelease = (id = '') => navigate(() => openSemanticPage('releases', id, workspace));
+  const onPublished = (release: ReleaseRow) => {
+    setPublishOpen(false);
+    const id = shortReleaseId(release.release_id);
+    toast.success(release.is_active && release.status === 'ready'
+      ? `已发布并生效：${id}` : `已发布 ${id}，当前无法绑定，未切换生效版本`);
+    openSemanticPage('releases', release.release_id, workspace);
+  };
   const item = data.items.find((n) => n.id === selected);
   const currentView = data.views.find((v) => v.id === graphView);
   const graph = useMemo(
@@ -247,6 +305,31 @@ export function WorkbenchApp({ workspace }: { workspace: string }) {
           <button onClick={() => navigate(() => setShowHistory(true))}>修改记录</button>
           <button onClick={() => navigate(() => openSemanticBrowser('profile', '', '', workspace))}>数据画像</button>
           <button onClick={() => navigate(() => openSemanticBrowser('values', '', '', workspace))}>字段取值</button>
+          {toolbar.summary?.active_release_id && (
+            <button
+              title={toolbar.summary.active_release_id}
+              onClick={() => viewRelease(toolbar.summary?.active_release_id || '')}
+            >
+              {toolbar.active?.status === 'unbound' ? '已选版本（无法绑定）' : '生效版本'} {shortReleaseId(toolbar.summary.active_release_id)}
+            </button>
+          )}
+          {pendingDiff !== null && pendingDiff !== 0 && (
+            <button
+              title="工作副本与生效版本的口径行数差"
+              onClick={() => viewRelease(toolbar.summary?.active_release_id || '')}
+            >
+              ↑{pendingDiff} 未发布变更
+            </button>
+          )}
+          <button
+            className="ow-primary"
+            disabled={dirty || busy || loading}
+            title={dirty ? '有未保存的建模修改，保存后再发布' : undefined}
+            onClick={() => setPublishOpen(true)}
+          >
+            发布新版本
+          </button>
+          <button onClick={() => viewRelease()}>查看 Release→</button>
           <button
             onClick={() => navigate(() => setRefresh((n) => n + 1))}
             disabled={loading || busy}
@@ -739,6 +822,11 @@ export function WorkbenchApp({ workspace }: { workspace: string }) {
                         <DataPreview key={item.id + entityOf(item).revision} workspace={workspace} identity={item.id} />
                       ))}
                   </>
+                ) : missingFocus ? (
+                  <div className="ow-empty">
+                    <h2>链接定位的知识不在当前草稿中</h2>
+                    <p>它可能已被删除，或仅存在于历史版本的快照里。可从左侧目录选择其他知识，或到语义版本页查看其所在版本的内容。</p>
+                  </div>
                 ) : (
                   <div className="ow-empty">
                     <h2>从已有知识开始建模</h2>
@@ -752,6 +840,14 @@ export function WorkbenchApp({ workspace }: { workspace: string }) {
         </div>
       </div>
       {dialog === 'new' && <KnowledgeDialog data={data} submit={mutate} onClose={() => setDialog('')} />}
+      {publishOpen && (
+        <PublishDialog
+          data={data}
+          workspace={workspace}
+          onClose={() => setPublishOpen(false)}
+          onPublished={onPublished}
+        />
+      )}
       {dialog === 'edit' && item && (
         <KnowledgeDialog data={data} item={item} submit={mutate} onClose={() => setDialog('')} />
       )}

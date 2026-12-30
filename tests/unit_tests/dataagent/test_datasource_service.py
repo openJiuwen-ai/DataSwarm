@@ -193,8 +193,10 @@ def test_create_source_file_type_skips_probe(monkeypatch, workspace_env):
 
 def test_update_source_blocked_when_probe_fails(monkeypatch, workspace_env):
     """编辑库型源探测失败 → 阻断，无 update 调用。"""
+    # 真实的数据源行总带 workspace_id：参数里没传时，凭据解析与改址按它所属的空间定位
     existing = {
         "source_id": "edit_doris",
+        "workspace_id": workspace_env[0],
         "source_type": "doris",
         "config": {k: v for k, v in DORIS_PARAMS.items() if k not in ("source_id", "type")},
         "db_ref": "doris://127.0.0.1:9030/demo_db",
@@ -215,6 +217,7 @@ def test_update_source_probe_uses_merged_config(monkeypatch, workspace_env):
     """编辑时密码留空：探测拿到的 config 须含沿用旧密码（服务端合并后再探测）。"""
     existing = {
         "source_id": "edit_doris",
+        "workspace_id": workspace_env[0],
         "source_type": "doris",
         "config": {"host": "127.0.0.1", "port": 9030, "user": "root",
                    "password": "old_pw", "database": "demo_db"},
@@ -402,6 +405,7 @@ def test_update_source_description_kept_when_absent(monkeypatch, workspace_env):
     """编辑未传 description：沿用旧值；显式传则覆盖。"""
     existing = {
         "source_id": "desc_csv",
+        "workspace_id": workspace_env[0],
         "source_type": "csv",
         "description": "旧备注",
         "config": {"path": str(Path(workspace_env[1]).parent / "old"), "table_name": "t"},
@@ -658,6 +662,7 @@ def test_update_source_auto_publish_kept_when_absent(monkeypatch, workspace_env)
     old_path = str(Path(workspace_env[1]).parent / "old_ap")
     existing = {
         "source_id": "ap_csv",
+        "workspace_id": workspace_env[0],
         "source_type": "csv",
         "description": "",
         "config": {"path": old_path, "table_name": "t", "auto_publish": False},
@@ -682,6 +687,7 @@ def test_update_source_auto_publish_defaults_true_for_legacy_config(monkeypatch,
     old_path = str(Path(workspace_env[1]).parent / "legacy_ap")
     existing = {
         "source_id": "legacy_csv",
+        "workspace_id": workspace_env[0],
         "source_type": "csv",
         "description": "",
         "config": {"path": old_path, "table_name": "t"},

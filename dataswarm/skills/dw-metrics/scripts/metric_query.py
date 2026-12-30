@@ -282,7 +282,7 @@ def cmd_feedback(args: argparse.Namespace) -> int:
 # 取数：query（结构化） / ask（自然语言）
 # =========================================================================
 def cmd_query(args: argparse.Namespace) -> int:
-    body: dict = {"metrics": [args.key]}
+    body: dict = {"metrics": [args.key], "source_id": args.source_id}
     if args.group_by:
         body["group_by"] = [g.strip() for g in args.group_by.split(",") if g.strip()]
     if args.filters:
@@ -376,7 +376,7 @@ def _ask_context(
 
 
 def cmd_explore(args: argparse.Namespace) -> int:
-    body: dict = {"question": args.question}
+    body: dict = {"question": args.question, "source_id": args.source_id}
     if args.scope:
         scope_path = Path(args.scope).expanduser()
         if not scope_path.is_file():
@@ -394,6 +394,7 @@ def cmd_explore(args: argparse.Namespace) -> int:
     # 执行语义拆分：explore 只生成探索 SQL，执行交对话链路执行通道
     _emit({
         "route": "exploratory", "authoritative": result.get("authoritative"),
+        "release_id": result.get("release_id"),
         "sql": result.get("sql"), "sql_executable": result.get("sql_executable"),
         "query_id": result.get("query_id"),
         "hint": "探索口径（schema 子图范围内 LLM 生成），回答用户时必须标明非权威；"
@@ -463,6 +464,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_feedback)
 
     p = sub.add_parser("query", help="结构化取数：默认执行落 CSV；--compile-only 只出权威口径 SQL")
+    p.add_argument("--source-id", required=True, help="当前工作空间已登记的数据源编号")
     p.add_argument("--key", required=True, help="metric_key")
     p.add_argument("--group-by", default="", help="逗号分隔维度")
     p.add_argument("--time-dimension", default="", help="时间维度（默认用指标声明的）")
@@ -475,6 +477,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_query)
 
     p = sub.add_parser("explore", help="R3 受控探索：schema 子图内 LLM 生成 SQL（非权威）")
+    p.add_argument("--source-id", required=True, help="当前工作空间已登记的数据源编号")
     p.add_argument("--question", required=True)
     p.add_argument("--scope", default="", help="可选：ask 落盘的 schema_subgraph JSON 路径")
     p.set_defaults(func=cmd_explore)

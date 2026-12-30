@@ -402,11 +402,9 @@ class AnalysisPanel:
                     src = await self._page_url(ops, session_id=session_id, workspace_id=workspace_id)
                 except (OSError, ValueError):
                     root = RenderNode(
-                        "Text",
-                        {
-                            "value": "分析依据页面资源不可用，请检查插件安装和知识引擎地址。",
-                            "type": "danger",
-                        },
+                        "Panel",
+                        {"title": "分析依据"},
+                        children=(_text("分析依据页面资源不可用，请检查插件安装和知识引擎地址。", type="danger"),),
                     )
                     delivered = await self._render(ops, target, root)
                 else:

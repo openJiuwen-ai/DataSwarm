@@ -5,7 +5,7 @@
  * 生产构建由知识引擎同源托管。单独运行 Vite 时默认连接本机 30003。
  */
 const DEFAULT_DATA_ENGINE_PORT = 30003;
-const DATA_API_PREFIXES = ['/v1/'];
+const DATA_API_PREFIXES = ['/v1/', '/download/'];
 
 interface PageOrigin {
   origin: string;

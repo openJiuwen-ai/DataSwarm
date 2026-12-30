@@ -89,7 +89,9 @@ class AnalysisRuntimeRail(DeepAgentRail):
         if isinstance(query, str):
             self._entry_source_text = query
         if self.analysis_id or (get_session_metadata(self.session_id) or {}).get("workspace_id"):
-            response = await self._call("begin")
+            # fork 出的会话把来源会话编号一并带给引擎：绑定建立时继承来源的语义版本
+            metadata = get_session_metadata(self.session_id) or {}
+            response = await self._call("begin", forked_from=str(metadata.get("forked_from") or ""))
             self.analysis_id = response.get("analysis_id", "")
 
     async def _call(self, operation: str, **arguments: Any) -> dict:
@@ -631,8 +633,12 @@ class AnalysisRuntimeRail(DeepAgentRail):
     @staticmethod
     def _delivery_text(report: dict) -> str:
         summary = str(report.get("answer_summary") or report.get("summary") or "").strip()
-        exploratory = any(result.get("authoritative") is False for result in report.get("evidence", []))
-        disclosure = "\n\n包含探索口径，未经已发布指标的确定性语义验证；定义与局限见报告。" if exploratory else ""
+        non_authoritative = [r for r in report.get("evidence", []) if r.get("authoritative") is False]
+        disclosure = ""
+        if any(r.get("kind") not in {"computation", "reuse"} for r in non_authoritative):
+            disclosure = "\n\n包含探索口径，未经已发布指标的确定性语义验证；定义与局限见报告。"
+        elif non_authoritative:
+            disclosure = "\n\n报告包含基于已有证据的计算或复用结果，这些结果不等同于已发布指标；口径与局限见报告。"
         return (summary + "\n\n" if summary else "") + "分析报告已生成、校验并发送（HTML 和 Markdown）。" + disclosure
 
     async def _send_budget_artifact(self, ctx: Any, report: dict) -> None:

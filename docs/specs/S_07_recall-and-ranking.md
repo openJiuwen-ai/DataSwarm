@@ -6,8 +6,8 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/analysis/{recall,recall_scoring,rerank,context_pack,graph_expand,field_context,full_context,service}.py`、`metrics/semantic_link/snapshots.py`、`knowledge/selection.py`、`semantic/{graph,vector_docs,repository}.py` |
-| 最近一次修订日期 | 2026-12-17 |
-| 关联 feature | F_07_ontology-workbench.md、[F_13](../features/F_13_backend-system-extensions.md) |
+| 最近一次修订日期 | 2026-12-30 |
+| 关联 feature | F_07_ontology-workbench.md、[F_13](../features/F_13_backend-system-extensions.md)、[F_40](../features/F_40_release-scoped-graph-and-vector-isolation.md) |
 
 ## 范围 / 边界
 
@@ -32,6 +32,7 @@
 13. 召回故障边界：召回失败保留实际恢复/停止提示，不作为规划成功回执。
 14. `semantic/workbench.entity_seeds` 将已召回实体的当前有效映射转成表列种子，复用 `graph_expand` 物理扩展，不创建可执行 join。`attach_context` 在 `service.build_context` 与 `_public_context` 最终组包重新读取，`model_materials` 保留 `packs.ontology_context`；实体属性映射、相关知识和关系仅补充语义资料。最多 20 个实体、30 条关系和 12,000 字符，超限显式标记 `truncated`。视图成员/布局不参与召回，源与快照越界时移除物理引用；建模读取失败保留原召回并给出 warning。
 15. 手动 measures 经 `relation_seeds` 回源复验当前指标/术语和源范围，加入已有图扩展候选与发布指标绑定；外部投影缺席也有效。applies 经 `apply_relation_scopes` 在发布资产读侧合并适用目标，最终资格重检保留这份投影，计划阶段仍通过相同规则筛选；移除连线立即失效，不改写原资产 scope。语义资料在 `merged_materials` 新模型组包前重检；不重写已发送对话历史。
+16. 固定 Release 下召回不跨版本回退：图扩展不读取跟随 Working Copy 的外部图投影，跨层边走元数据库推导（`graph_status=not_required`、`graph_path=metadata_fallback`）；纯物理 Schema 向量通道按空间、源、代际与快照校验当前索引，术语向量仍按版本隔离；`nl2sql` 仅在选定源内按术语的物理关联补充表候选，版本拒绝不作为通道降级；指标与知识向量缓存作用域包含 `release_id`（F_40）。
 
 ## 接口契约
 

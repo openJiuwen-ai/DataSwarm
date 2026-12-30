@@ -207,6 +207,8 @@ def _execute(
         repository.save_snapshot(snapshot, "staged")
         repository.save_profiles(snapshot)
         projection = add_deprecated_tombstones(build_projection(snapshot), previous, events)
+        projection.workspace_id = workspace_id or "default"
+        projection.release_id = ""
         # 图投影（可重建衍生品）：知识服务的图谱开关（默认关）
         # 关 → 整段降级，快照照常发布，配好 Neo4j 并打开开关后下一次采集自动重建
         # （元数据库是真相源，召回不读图）；开 → from_environment 照常构造，
@@ -507,6 +509,7 @@ def list_joins(
     *,
     status: str | None = None,
     level: str | None = None,
+    join_overlay_rows: list[dict] | None = None,
 ) -> dict:
     """列出最新 published 快照的 join 边（含人工确认覆盖结果）。
 
@@ -514,13 +517,16 @@ def list_joins(
         source_id: 数据源 ID。
         status: 过滤 ``verified`` | ``candidate``；None 全量。
         level: 过滤证据等级 ``declared`` | ``lineage`` | ``inferred``；None 全量。
+        join_overlay_rows: 人工确认覆盖行；``None`` 读活表（默认）。Release 固定版本的
+            消费读传入发布时的 ``semantic_join_status`` 行——边来自当前快照（物理现实），
+            确认状态固定在发布时。
 
     Returns:
         ``{"joins": [...], "snapshot_id": ...}``；源未采集时 joins 为空列表。
     """
     if not source_id:
         raise ValueError("source_id is required")
-    snapshot = repository.latest_published_snapshot(source_id)
+    snapshot = repository.latest_published_snapshot(source_id, join_overlay_rows=join_overlay_rows)
     if snapshot is None:
         return {"joins": [], "snapshot_id": None}
     rows = []

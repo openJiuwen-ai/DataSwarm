@@ -267,3 +267,54 @@ def test_background_path_gets_env_but_no_options_kwarg() -> None:
     assert "options" not in seen
     assert (seen.get("environment") or {}).get("PYTHONIOENCODING") == "utf-8"
     assert (seen.get("environment") or {}).get("PYTHONUTF8") == "1"
+
+
+def test_env_injects_pinned_release_of_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """会话在知识引擎固定了 Release 时注入 DATASWARM_RELEASE_ID；未固定不注入。"""
+    from dataswarm.knowledge.client.analysis_client import AnalysisClient
+
+    monkeypatch.setattr(
+        "jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata",
+        lambda session_id, *args, **kwargs: {"workspace_id": "bank"} if session_id == "hinted" else {},
+    )
+    monkeypatch.setattr(AnalysisClient, "session_release", lambda self, session_id, workspace_id="": "rel_pin")
+    token = shell_env._SESSION_ID_HINT.set("hinted")
+    try:
+        env = shell_env._workspace_env_for_current_session()
+    finally:
+        shell_env._SESSION_ID_HINT.reset(token)
+    assert env == {"JIUWENSWARM_WORKSPACE_ID": "bank", "JIUWENSWARM_SESSION_ID": "hinted",
+                   "DATASWARM_RELEASE_ID": "rel_pin"}
+
+    monkeypatch.setattr(AnalysisClient, "session_release", lambda self, session_id, workspace_id="": "")
+    token = shell_env._SESSION_ID_HINT.set("hinted")
+    try:
+        env = shell_env._workspace_env_for_current_session()
+    finally:
+        shell_env._SESSION_ID_HINT.reset(token)
+    assert "DATASWARM_RELEASE_ID" not in env
+
+
+def test_env_resolves_member_sessions_to_the_host_binding(monkeypatch: pytest.MonkeyPatch) -> None:
+    """swarm 成员会话（{host_sid}:{agent_id}）没有自己的元数据：归到宿主会话的空间与版本绑定（D7）。"""
+    from dataswarm.knowledge.client.analysis_client import AnalysisClient
+
+    seen_release: list[str] = []
+    def fake_release(self, session_id, workspace_id=""):
+        seen_release.append(session_id)
+        return "rel_pin" if session_id == "host" else ""
+    monkeypatch.setattr(AnalysisClient, "session_release", fake_release)
+    monkeypatch.setattr(
+        "jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata",
+        lambda session_id, *args, **kwargs: {"workspace_id": "bank"} if session_id == "host" else {},
+    )
+    token = shell_env._SESSION_ID_HINT.set("host:reviewer-1")
+    try:
+        env = shell_env._workspace_env_for_current_session()
+    finally:
+        shell_env._SESSION_ID_HINT.reset(token)
+    # 元数据与版本绑定都取宿主会话；JIUWENSWARM_SESSION_ID 仍是成员自己的编号
+    assert env == {"JIUWENSWARM_WORKSPACE_ID": "bank", "JIUWENSWARM_SESSION_ID": "host:reviewer-1",
+                   "DATASWARM_RELEASE_ID": "rel_pin"}
+    assert seen_release == ["host"]
+

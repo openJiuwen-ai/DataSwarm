@@ -90,6 +90,20 @@ def get_release_or_raise(release_id: str, *, conn: Any = None) -> Release:
 
 def get_active_release(workspace_id: str, *, conn: Any = None) -> Release | None:
     """取当前生效的发布批次（``status=published`` 里最新的一个）。"""
+    from ...release import context as release_context
+    from ...release import reader
+
+    pin = release_context.current()
+    if pin is not None:
+        workspace, release_id = pin
+        if workspace != workspace_id:
+            return None
+        defs = reader.current_rows("metric_defs", list)
+        revisions = {str(row.get("revision_id") or "") for row in reader.current_rows("metric_revisions", list)}
+        revision_ids = tuple(str(row.get("current_revision_id") or "") for row in defs
+                            if str(row.get("current_revision_id") or "") in revisions)
+        return Release(release_id=release_id, workspace_id=workspace, status="published",
+                       revision_ids=revision_ids)
     c, own = _conn_or(conn)
     try:
         row = _fetch_one_dict(

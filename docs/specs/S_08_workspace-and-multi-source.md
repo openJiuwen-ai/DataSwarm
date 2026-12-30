@@ -6,8 +6,8 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/{workspace,datasource}`、`semantic/{source_changes,impact,associations,side_effects}.py`、`jobs.py` |
-| 最近一次修订日期 | 2026-12-24 |
-| 关联 feature | [F_03](../features/F_03_standalone-dwcli.md)、[F_10](../features/F_10_analysis-worker-extension.md)、[F_11](../features/F_11_analysis-host-dialogue.md)、[F_12](../features/F_12_graph-settings-extension.md)、[F_13](../features/F_13_backend-system-extensions.md)、[F_14](../features/F_14_settings-plugin-pages.md)、[F_15](../features/F_15_iframe-pages-extension.md) |
+| 最近一次修订日期 | 2026-12-25 |
+| 关联 feature | [F_03](../features/F_03_standalone-dwcli.md)、[F_10](../features/F_10_analysis-worker-extension.md)、[F_11](../features/F_11_analysis-host-dialogue.md)、[F_12](../features/F_12_graph-settings-extension.md)、[F_13](../features/F_13_backend-system-extensions.md)、[F_14](../features/F_14_settings-plugin-pages.md)、[F_15](../features/F_15_iframe-pages-extension.md)、[F_37](../features/F_37_credential-provider-and-rotation.md)、[F_38](../features/F_38_physical-source-compatibility-and-release-invalidation.md) |
 
 ## 范围 / 边界
 
@@ -60,6 +60,8 @@
 13. 删源接口在元库事务提交后即可返回成功，给出 `event_id` 与副作用任务状态；异步失败不回滚删源。采集/知识派生/自动任务在最终发布前检查源身份与操作代际，过期任务不得重新发布已归档内容。
 14. 异步清理期间，召回路径按元库有效源、代际及关联过滤，**不能返回失效内容**。已提交到业务库执行的 SQL 由现有运行时兜底；事务提交后不得发起新的该源 SQL。
 15. 源地址改变时，在一个元库事务内使旧物理绑定及关联失效、更新连接配置；**编辑路径不入队独立的旧索引清理任务**。新代际首次向量对账替换旧文档；图的新代际发布先构建并验证投影再切换当前，随后清理旧代际节点。单纯凭据轮换不触发影响传播。
+16. 数据源登记表新增 `credential_ref`（企业 Secret 引用，个人为空）与 `credential_version`（凭据轮换版本）。`credential_ref` 不能与内联敏感字段同时登记（`CREDENTIAL_REF_CONFLICT`）；secret 字段变化只递增 `credential_version`，不改变 `config_version`/`binding_generation`。凭据通过 Provider 解析并传入连接池版本键，轮换后新池启用、旧池排空，Provider 不可用时 fail-closed。
+17. 源删除/改址以及采集确认的表列删除或类型不兼容事件，按本地 refs 在元数据事务内将引用该对象的各版本 Binding 置为 `unbound`，不动 active 或版本内容；暂时不可达不触发失效。
 16. 同一资产依赖多个源时，保留所有原始关联，只让被删源的关联退出当前使用；重新接入同一物理库**不会自动复活旧资产**。
 17. 分析流程里访问数据库的动作（执行 SQL、探查表结构、按指标取数、确认空结果）必须带数据源编号，以**动作上声明的 `source_id`** 为准，登记结果与编译请求全链路透传。不访问数据库的动作不强制要求；计算和复用结果没带编号时，取输入证据所属的数据源。中间结构缺少这个字段时，不得把「缺少编号」判成「未授权」。
 18. 表名的规范形式是最后一段：`表`、`库.表`、`目录.库.表` 指向同一张表。临时授权范围、探查接口和表定位都按最后一段或后两段比较；库名与连接声明的库不一致时仍然拒绝。
@@ -113,3 +115,7 @@
 - 上游：S11 定义元库表与双方言 DDL。
 - 下游：S03 执行时校验 `source_id`；S05 发布资格与影响传播共享同一事务；S07 召回按有效源/代际过滤。
 - 关联：S04 父侧跨源计算记录每份输入的源身份。
+
+## 2026-12-30 Release v2 绑定补充
+
+Release 内容不属于 Workspace。Workspace 只保存 Release 安装记录、Binding 主状态和物理 refs 索引。同一 `release_id` 可以在多个 Workspace 独立绑定。数据源删除、改址、确认的引用表列删除或不兼容类型变化只更新命中的 Binding；Binding 更新失败必须登记持久化重试任务，不静默丢失。周期性物理对账保持默认关闭，物理变化发现继续复用现有登记、手动采集、查询反馈和可选每日采集机制。

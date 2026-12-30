@@ -24,10 +24,9 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
+from ..metrics import embedding
 from .model import MetadataSnapshot
 from .vector_docs import DOC_VERSION, build_docs
-
-from ..metrics import embedding
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +38,7 @@ _RECALL_TOP_K = 20
 _DEFAULT_LIMIT = 20
 
 WARN_INDEX_EMPTY = "emb_index_empty"
+WARN_RELEASE_SCOPE_MISMATCH = "semantic_vector_release_scope_mismatch"
 
 _vector_lock = threading.RLock()
 _faiss_cache: dict[tuple[str, str], Any] = {}
@@ -309,6 +309,13 @@ def recall(workspace_id: str, source_id: str, question: str,
         「通道关闭」当「没有相似表」。``emb_via`` 记录每条命中的胜出查询向量
         原文（归因展示，与 metrics recall 明细同一诉求）。
     """
+    from ..release import context as release_context
+
+    pin = release_context.current()
+    # Schema docs contain physical metadata only. Apply the same current snapshot and generation gates.
+    if pin is not None and pin[0] != workspace_id:
+        return {"tables": [], "query_vectors": [], "warnings": [WARN_RELEASE_SCOPE_MISMATCH]}
+
     from . import repository
 
     snapshot = repository.latest_published_snapshot(source_id)
@@ -398,8 +405,7 @@ def _aggregate_tables(hits: dict[str, tuple[float, str, dict[str, Any]]]) -> lis
             "table_name": table_name, "table_id": table_id, "table_fqn": table_fqn,
             "score": 0.0, "matched_on": ["emb"],
             "columns": []})
-        if score > entry["score"]:
-            entry["score"] = score
+        entry["score"] = max(entry["score"], score)
         column_name = str(meta.get("column_name") or "")
         if column_name:
             entry["columns"].append(

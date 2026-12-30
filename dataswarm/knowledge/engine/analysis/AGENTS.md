@@ -18,6 +18,7 @@ DataSwarm 完整分析的后端编排核心。规约见 `docs/specs/S_02`（编�
 | worker | `worker.py`、`plugin_worker.py`、`worker_materials.py`、`worker_grants.py`、`recovery.py`、`transient.py`、`behavior_policy.py` |
 | 证据/计算 | `evidence.py`、`data_products.py`、`task_acceptance.py`、`result_tools.py`、`result_reader.py`、`compute_*.py`、`parent_compute.py`、`algorithm_tools.py` |
 | 召回 | `recall.py`、`recall_scoring.py`、`rerank.py`、`context_pack.py`、`graph_expand.py`、`field_context.py`、`full_context.py`、`service.py` |
+| Release 固定版本 | 账本状态 `release_id` 在 `fetch_service.start` 选定：只取会话的绑定（未绑定或没有会话时留空、按 Working Copy 活读，不回退 active；实例开启 `DATASWARM_REQUIRE_RELEASE` 时未绑定的启动被拒，见 [F44](../../../../docs/features/F_44_clear-active-and-unbound-live-consumption.md)）；`runtime_api.handle`、`session_runtime.py`、`service/analysis_session.py::handle` 在动作边界进入 `engine/release/context.py` 的固定上下文，元数据入口透明读 Release 内容（F_35）；固定版本图扩展不读 Working Copy 图，指标向量缓存作用域含 release_id（F_40） |
 | 本体资料消费 | `graph_expand` 经 `semantic/workbench.entity_seeds` 扩展当前映射的表列；`service` 和 `fetch_service._public_context` 追加有界语义资料，`model_materials` 保留。视图不影响召回，手动关系不生成 join（S05/S07） |
 | 报告/追踪 | `report_contract.py`、`report_numbers.py`、`report_validation.py`、`report_recovery.py`、`trace_view.py`、`views.py`、`notify.py` |
 
@@ -55,7 +56,7 @@ start → context（公共召回）
 | 规划草案、编译前检、幂等/租约、worker 隔离与并发 | `tests/unit_tests/dataagent/test_analysis_task_execution.py`、`test_analysis_query_sharing.py`、`test_analysis_review_findings.py` |
 | 计算与流程边界、报告证据 | `test_analysis_runtime_regressions.py`、`test_analysis_task_execution.py`、`test_report_contract.py` |
 | SQL 只读 AST/连接器 | `test_readonly_query_ast.py`、`tests/unit/channel/test_duckdb_warehouse.py` |
-| 召回与知识/字段资料 | `tests/unit_tests/web/test_analysis_recall.py`、`test_analysis_shortcut.py`、`test_analysis_knowledge_flow.py` |
+| 召回与知识/字段资料 | `tests/unit_tests/web/test_analysis_recall.py`、`test_analysis_shortcut.py`、`test_analysis_knowledge_flow.py`、`test_analysis_release_pin.py` |
 | 报告与交付 | `tests/unit_tests/agentserver/test_dw_report_skill.py`、`tests/unit_tests/dataagent/test_report_contract.py` |
 | 只读追踪 | 分析面板插件见 [适配指南](../../../adapters/jiuwenswarm/analysis_panel/AGENTS.md)，事件流见 `tests/unit_tests/dataagent/test_analysis_notify.py`；保留追踪脱敏和只读测试 |
 

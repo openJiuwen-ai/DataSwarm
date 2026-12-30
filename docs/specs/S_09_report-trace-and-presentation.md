@@ -6,7 +6,7 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/analysis/{report_contract,report_validation,report_recovery,report_numbers,perspectives,trace_view,views,notify}.py`、`fetch_service.py`、`skills/dw-report/scripts/*`、`dataswarm/adapters/jiuwenswarm/analysis_panel/` |
-| 最近一次修订日期 | 2026-12-24 |
+| 最近一次修订日期 | 2026-12-30 |
 | 关联 feature | [F18](../features/F_18_analysis-panel-adaptation.md) |
 
 ## 范围 / 边界
@@ -27,7 +27,7 @@
 8. `fetch_service.finish/render_report/check_delivery_versions/budget_report`：正常及预算收尾统一证据规则，渲染前后和发送前查版本；**失效路径不发送旧报告**。
 9. 预算到限不再调用 `partial_report.py` 拼接 findings 生成报告；`budget_report` 仅返回停止探索检查点，模型连续未生成可交付内容时保存证据与明确失败状态，**不发送文字拼接报告**。
 10. `dw-report/scripts/{resolver,provenance,report_context,verify}.py` 及 render 模块：同次 HTML+MD；计算产物沿 `input_evidence_refs` 在 HTML 的 SQL 入口展示每条独立来源 SQL，**不重新执行 SQL**，图表仍读取指定 CSV；归属/hash/引用/结构/文件检查保留；离线归档复验不能冒充在线发布版本检查。
-11. `trace_view.py` 提供会话分析的只读投影，插件面板展示实际材料、查询、检查、口径和发送状态；**展示失败不影响业务**。当前非分页游标事件流，前端 TS 仍手写。
+11. `trace_view.py` 提供会话分析的只读投影，插件面板展示实际材料、查询、检查、口径和发送状态；**展示失败不影响业务**。交付文案区分非权威探索查询和证据计算/复用，不把派生值声明为已发布指标。当前非分页游标事件流，前端 TS 仍手写。
 12. 展示**只读**；页面不为补资料重新取数、召回、检查或运行模型。
 13. 会话通知：`task_store` 成功提交并关闭事务连接后，由 `analysis/notify.py` 合并短时间通知，按工作空间和会话分发给知识引擎进程内的 SSE 订阅者；`useAnalysisWorkbench` 收到后合并刷新，只允许一个请求在途，连接正常时无周期轮询，断线每 6.5 秒兜底。
 

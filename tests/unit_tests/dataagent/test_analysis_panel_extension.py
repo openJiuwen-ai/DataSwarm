@@ -130,8 +130,12 @@ async def test_panel_ready_reports_missing_assets_as_text(monkeypatch):
     extension = entry.create_extension()
     ops, renders = _ops()
     await extension._make_ready(entry.SLOT_PANEL)(_event(entry.SLOT_PANEL), ops, _accept())
-    assert renders[0].root.component == "Text"
-    assert renders[0].root.props["type"] == "danger"
+    from jiuwenswarm.extensions_v2.webui.schema import validate_request
+
+    assert validate_request(renders[0]).ok
+    assert renders[0].root.component == "Panel"
+    assert renders[0].root.children[0].component == "Text"
+    assert renders[0].root.children[0].props["type"] == "danger"
 
 
 @pytest.mark.asyncio

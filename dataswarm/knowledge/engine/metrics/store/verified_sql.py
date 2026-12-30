@@ -57,6 +57,9 @@ def find_verified_sql(
     workspace_id: str, query_spec_digest: str, *, conn: Any = None
 ) -> dict | None:
     """按规格摘要找可复用的已确认 SQL。"""
+    from ...release import context
+    if context.is_pinned():
+        return None
     c, own = _conn_or(conn)
     try:
         return _fetch_one_dict(
@@ -107,23 +110,27 @@ def revoke_verified_sql_for_source(source_id: str, reason: str, *, conn: Any = N
 
 
 def list_verified_sql(workspace_id: str, *, limit: int = 20, conn: Any = None) -> list[dict]:
-    """列出已确认 SQL 池（few-shot 用，按命中数降序）。"""
-    c, own = _conn_or(conn)
-    try:
-        return _fetch_dicts(
-            c,
-            "SELECT v.* FROM dw_metric_verified_sql v JOIN dw_datasources s "
-            "ON s.source_id=v.source_id AND s.workspace_id=v.workspace_id "
-            "LEFT JOIN dw_semantic_snapshots p ON p.snapshot_id=v.schema_snapshot_id "
-            "WHERE v.workspace_id = ? AND v.validated_status!='invalidated' AND s.enabled=1 "
-            "AND (v.schema_snapshot_id IS NULL OR v.schema_snapshot_id='' OR p.status='published') "
-            "ORDER BY v.hit_count DESC, v.created_at DESC LIMIT ?",
-            (workspace_id, int(limit)),
-        )
-    finally:
-        if own:
-            c.close()
+    """列出实时 Verified SQL；固定 Release 语义下返回空样例池。"""
+    from ...release import reader
 
+    def live_rows() -> list[dict]:
+        c, own = _conn_or(conn)
+        try:
+            return _fetch_dicts(
+                c,
+                "SELECT v.* FROM dw_metric_verified_sql v JOIN dw_datasources s "
+                "ON s.source_id=v.source_id AND s.workspace_id=v.workspace_id "
+                "LEFT JOIN dw_semantic_snapshots p ON p.snapshot_id=v.schema_snapshot_id "
+                "WHERE v.workspace_id=? AND v.validated_status!='invalidated' AND s.enabled=1 "
+                "AND (v.schema_snapshot_id IS NULL OR v.schema_snapshot_id='' OR p.status='published') "
+                "ORDER BY v.hit_count DESC,v.created_at DESC LIMIT ?",
+                (workspace_id, int(limit)),
+            )
+        finally:
+            if own:
+                c.close()
+
+    return reader.current_rows("metric_verified_sql", live_rows)[:max(0, int(limit))]
 
 
 
@@ -132,6 +139,9 @@ def has_verified_sql_for(
 ) -> bool:
     """该 workspace 是否有覆盖这些 metric_key 的已确认 SQL（候选打分的第三路）。"""
     if not metric_keys:
+        return False
+    from ...release import context as release_context
+    if release_context.is_pinned():
         return False
     c, own = _conn_or(conn)
     try:

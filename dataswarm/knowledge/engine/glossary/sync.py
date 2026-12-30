@@ -268,7 +268,7 @@ def _publish_graph(nodes: list[GraphNode], workspace_id: str, replace_namespace:
     namespace 其他术语）；replace_namespace=True 时清整个 namespace（全量对账
     用，调用方须保证 nodes 覆盖目标态全部术语，可为空表 = 清空投影）。
     """
-    projection = GraphProjection(nodes=nodes, edges=[])
+    projection = GraphProjection(nodes=nodes, edges=[], workspace_id=workspace_id, release_id="")
     namespace = f"glossary/{workspace_id}"
     version = f"glossary-{uuid.uuid4().hex[:8]}"
     adapter = _get_graph_adapter()

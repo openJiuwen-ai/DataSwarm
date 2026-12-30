@@ -98,12 +98,16 @@ def test_error_codes_follow_one_spelling_and_are_registered(operations):
 
 
 def test_side_effects_are_declared_honestly(operations):
-    """读接口没有副作用；写接口声明副作用，带请求体的写接口必须声明请求体（路由已经强制 POST）。"""
+    """读接口没有副作用；写接口声明副作用，带请求体的写接口必须声明请求体（路由已经强制 POST）。
+
+    二进制上传路由以 ``binary_media_type`` 声明请求体，同样算数；其 bytes 内容
+    由幂等摘要按 sha256+长度归一，不进入 JSON 序列化。
+    """
     for operation in operations:
         if operation.method == "GET":
             assert not operation.side_effects, operation.operation_id
         elif operation.side_effects and operation.method != "DELETE":
-            assert operation.body is not None, operation.operation_id
+            assert operation.body is not None or operation.binary_media_type, operation.operation_id
 
 
 def test_workspace_scoped_responses_declare_the_workspace_they_answer_for(operations):

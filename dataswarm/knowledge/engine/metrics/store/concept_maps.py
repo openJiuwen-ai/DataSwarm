@@ -59,43 +59,46 @@ def _row_to_mapping(row: dict) -> ConceptMapping:
 def list_concept_maps(
     revision_id: str, *, status: str | None = None, conn: Any = None
 ) -> list[ConceptMapping]:
-    """列出某修订的映射，可按状态过滤。"""
-    c, own = _conn_or(conn)
-    try:
-        if status:
-            rows = _fetch_dicts(
-                c,
-                "SELECT * FROM dw_metric_concept_map WHERE revision_id = ? AND status = ?",
-                (revision_id, status),
-            )
-        else:
-            rows = _fetch_dicts(
-                c, "SELECT * FROM dw_metric_concept_map WHERE revision_id = ?", (revision_id,))
-        return [_row_to_mapping(r) for r in rows]
-    finally:
-        if own:
-            c.close()
+    """列出某修订的映射；Release/live 共用行转换路径。"""
+    from ...release import reader
+
+    def live_rows() -> list[dict]:
+        c, own = _conn_or(conn)
+        try:
+            if status:
+                return _fetch_dicts(c, "SELECT * FROM dw_metric_concept_map WHERE revision_id=? AND status=?",
+                                    (revision_id, status))
+            return _fetch_dicts(c, "SELECT * FROM dw_metric_concept_map WHERE revision_id=?", (revision_id,))
+        finally:
+            if own:
+                c.close()
+
+    return [_row_to_mapping(row) for row in reader.current_rows("metric_concept_map", live_rows)
+            if str(row.get("revision_id") or "") == revision_id
+            and (not status or str(row.get("status") or "") == status)]
 
 
 def list_confirmed_maps(
     revision_ids: list[str], *, conn: Any = None
 ) -> list[ConceptMapping]:
-    """批量取多个修订的已确认映射。空集合直接返回空列表。"""
+    """批量取多个修订的已确认映射；Release/live 共用行转换路径。"""
     if not revision_ids:
         return []
-    c, own = _conn_or(conn)
-    try:
-        placeholders = ", ".join("?" for _ in revision_ids)
-        rows = _fetch_dicts(
-            c,
-            "SELECT * FROM dw_metric_concept_map WHERE status = 'confirmed'"
-            f" AND revision_id IN ({placeholders})",
-            tuple(revision_ids),
-        )
-        return [_row_to_mapping(r) for r in rows]
-    finally:
-        if own:
-            c.close()
+    from ...release import reader
+    wanted = set(revision_ids)
+
+    def live_rows() -> list[dict]:
+        c, own = _conn_or(conn)
+        try:
+            placeholders = ", ".join("?" for _ in revision_ids)
+            return _fetch_dicts(c, "SELECT * FROM dw_metric_concept_map WHERE status='confirmed' "
+                                f"AND revision_id IN ({placeholders})", tuple(revision_ids))
+        finally:
+            if own:
+                c.close()
+
+    return [_row_to_mapping(row) for row in reader.current_rows("metric_concept_map", live_rows)
+            if str(row.get("revision_id") or "") in wanted and str(row.get("status") or "") == "confirmed"]
 
 
 def find_concept_map(
@@ -120,23 +123,26 @@ def list_concept_maps_by_target(
     workspace_id: str, relation_type: str, target_ref: str, *,
     status: str | None = None, conn: Any = None
 ) -> list[ConceptMapping]:
-    """按目标反查映射（术语 → 哪些指标绑了它）。
+    """按目标反查映射；Release/live 共用行转换路径。"""
+    from ...release import reader
 
-    绑定接口据此提示「该术语已被别的指标绑定」——一个术语链到多个指标时
-    分析入口无法直达（短路判定的链分叉条件）。
-    """
-    c, own = _conn_or(conn)
-    try:
-        sql = ("SELECT * FROM dw_metric_concept_map WHERE workspace_id = ?"
-               " AND relation_type = ? AND target_ref = ?")
-        params: tuple[Any, ...] = (workspace_id, relation_type, target_ref)
-        if status:
-            sql += " AND status = ?"
-            params = (*params, status)
-        return [_row_to_mapping(r) for r in _fetch_dicts(c, sql, params)]
-    finally:
-        if own:
-            c.close()
+    def live_rows() -> list[dict]:
+        c, own = _conn_or(conn)
+        try:
+            sql = "SELECT * FROM dw_metric_concept_map WHERE workspace_id=? AND relation_type=? AND target_ref=?"
+            args: list[Any] = [workspace_id, relation_type, target_ref]
+            if status:
+                sql += " AND status=?"
+                args.append(status)
+            return _fetch_dicts(c, sql, tuple(args))
+        finally:
+            if own:
+                c.close()
+
+    return [_row_to_mapping(row) for row in reader.current_rows("metric_concept_map", live_rows)
+            if row["workspace_id"] == workspace_id and str(row.get("relation_type") or "") == relation_type
+            and str(row.get("target_ref") or "") == target_ref
+            and (not status or str(row.get("status") or "") == status)]
 
 
 def delete_concept_map(mapping_id: str, *, conn: Any = None) -> bool:

@@ -28,6 +28,7 @@ from typing import Any
 
 from ....engine.analysis import notify, runtime_api, task_store, trace_view
 from ....engine.analysis.tool_schema import payload_schema
+from ....engine.sessions.service import ReleaseUnavailableError
 from ...analysis_session import handle as session_handle
 from ..errors import BAD_REQUEST, VALIDATION_FAILED, ApiError, define
 from ..mapping import translated
@@ -217,6 +218,9 @@ def _ledger_errors(*, missing_is_404: bool = False) -> Iterator[None]:
             yield
     except ApiError:
         raise
+    except ReleaseUnavailableError as exc:
+        code = "RELEASE_BINDING_UNAVAILABLE" if "无法绑定" in exc.reason else "RELEASE_NOT_FOUND"
+        raise ApiError(code, str(exc)) from exc
     except ValueError as exc:
         code = ANALYSIS_NOT_FOUND.code if missing_is_404 else BAD_REQUEST.code
         raise ApiError(code, str(exc)) from exc
@@ -447,6 +451,12 @@ _HOST_OPTIONS: dict[str, Any] = {
     "max_body_bytes": MAX_BODY_BYTES, "legacy": (_SESSION_ROUTE,), "errors": ("AUTHENTICATION_FAILED",),
 }
 _ANALYSIS_ONLY = Obj({"analysis_id": Str(description="宿主当前持有的分析编号；没有则为空")}, additional=False)
+#: ``begin`` 另带 fork 出的会话的来源编号：请求体只接受声明过的字段，这里不声明的话
+#: fork 任务的第一轮对话会在请求体校验被拒（见 B_10）
+_BEGIN_BODY = Obj({
+    "analysis_id": Str(description="宿主当前持有的分析编号；没有则为空"),
+    "forked_from": Str(default="", description="fork 出的会话的来源会话编号；建立版本绑定时接管来源的绑定（含未绑定）"),
+}, additional=False)
 #: 各操作成功时 ``data`` 的形状
 _ANALYSIS_ID = Obj({"analysis_id": Str()}, additional=True)
 _INVOKED = Obj({"analysis_id": Str(), "receipt": Obj(additional=True)}, additional=True)
@@ -456,7 +466,7 @@ _REPORT = Obj({"analysis_id": Str(), "report": Obj(additional=True)}, additional
 
 @route(
     "POST", f"{_SESSION}:begin", operation_id="beginAnalysisSession",
-    summary="取回这个宿主会话当前持有的分析；知识服务重启之后据此重新接上", body=_ANALYSIS_ONLY,
+    summary="取回这个宿主会话当前持有的分析；知识服务重启之后据此重新接上", body=_BEGIN_BODY,
     response=_ANALYSIS_ID, **_HOST_OPTIONS,
 )
 def begin_session(req: V1Request) -> dict:

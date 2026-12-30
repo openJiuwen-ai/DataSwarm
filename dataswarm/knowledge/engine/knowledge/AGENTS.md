@@ -55,6 +55,7 @@
 - 知识有五种类型：规则、示例、映射、术语、指标。候选的状态有：待审核（candidate）、已批准（approved）、已发布（published）、已退役（retired）、已过时（outdated）。`publish` 允许直接从待审核发布。
 - 个人版本体工作台通过 `clone_candidate` 新建规则/映射/示例修订，支持 published/outdated。新修订启用时在发布事务中退役其明确 supersedes 的当前版本；旧候选不能替换更新版本。结构化编辑仍经过 payload/scope 校验（S05/F07）。
 - 模型派生只改写没有人处理过的候选，也就是状态为待审核、没有被修改过、也没有被深化过的候选。
+- 分析链固定在某个 Release 时（`engine/release/context.py`），`store.list_assets/get_asset` 透明改读 Release 的 `knowledge_assets` 内容；知识检索向量缓存作用域在固定版本下包含 `release_id`（`business-knowledge-{kind}-{release_id}`）；固定上下文之外保持活表行为。
 - 文档抽取和派生深化默认使用对话的主模型，也可以为它们单独指定模型（环境变量，或者 `knowledge.yaml` 里的 `knowledge_extraction` 设置）。
 - 文档抽取和知识派生都是提交之后立即返回。派生任务的状态每次变化都写进元数据库，进程重启之后可以读回；重启之前没有跑完的任务，读回时记为失败并注明被中断。
 - 上传的文档放在导入目录里，单个文件不超过 30 MiB。解析 PDF、DOCX 时限制解压之后的大小，超过限制时拒绝并说明原因。

@@ -693,6 +693,10 @@ def build_semantic_context(
     Raises:
         SemanticContextEmpty: 指标在该 release 内没有 published 修订。
     """
+    if release is None:
+        from ..release import context as release_context
+        if release_context.is_pinned():
+            release = store.get_active_release(workspace_id)
     revision = _revision_for(workspace_id, metric_key, release)
     if revision is None:
         raise SemanticContextEmpty(

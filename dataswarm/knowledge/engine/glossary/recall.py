@@ -378,6 +378,31 @@ def _fuse(terms_by_id: dict[str, dict], alias: dict[str, dict], vector: dict[str
     return matches[:limit]
 
 
+def resolve_terms(terms: list[dict], query: str, limit: int, *, scope: dict | None = None,
+                 vector_hits=None) -> dict:
+    """Run the shared glossary recall/fusion path for either live or Release rows."""
+    text = str(query or "").strip()
+    if not text:
+        raise ValueError("query 不能为空")
+    limit = max(_MIN_LIMIT, min(_MAX_LIMIT, limit))
+    filtered = filter_terms_by_scope(terms, scope)
+    terms_by_id = {term["term_id"]: term for term in filtered}
+    warnings: list[str] = []
+    alias = _alias_hits(filtered, db.normalize_alias(text))
+    if vector_hits is None:
+        vector, query_vectors = _vector_hits(terms_by_id, text, warnings)
+    else:
+        vector, query_vectors = vector_hits(terms_by_id, text, warnings)
+    like = _like_hits(filtered, text)
+    return {
+        "query": text,
+        "degraded": bool(warnings),
+        "query_vectors": query_vectors,
+        "matches": _fuse(terms_by_id, alias, vector, like, limit),
+        "warnings": warnings,
+    }
+
+
 def resolve(query: str, limit: int = _DEFAULT_LIMIT, *, scope: dict | None = None) -> dict:
     """三级召回 + 融合，返回观测明细（设计 §6.4 结构 + 各通道分数）。
 
@@ -406,18 +431,12 @@ def resolve(query: str, limit: int = _DEFAULT_LIMIT, *, scope: dict | None = Non
     if not text:
         raise ValueError("query 不能为空")
     limit = max(_MIN_LIMIT, min(_MAX_LIMIT, limit))
+    from ..release import context as release_context
 
-    # 过滤在召回前做（方案 §3.2 第 4 条）：被排除域不参与任何通道。
-    terms = filter_terms_by_scope(db.list_terms(), scope)  # 默认 active-only：deprecated 不参与任何层
-    terms_by_id = {t["term_id"]: t for t in terms}
-    warnings: list[str] = []
-    alias = _alias_hits(terms, db.normalize_alias(text))
-    vector, query_vectors = _vector_hits(terms_by_id, text, warnings)
-    like = _like_hits(terms, text)
-    return {
-        "query": text,
-        "degraded": bool(warnings),  # 只有层②会记 warning：有即向量通道未跑成
-        "query_vectors": query_vectors,
-        "matches": _fuse(terms_by_id, alias, vector, like, limit),
-        "warnings": warnings,
-    }
+    pin = release_context.current()
+    if pin is not None:
+        from . import release_vectors
+        return resolve_terms(db.list_terms(), text, limit, scope=scope,
+                             vector_hits=lambda terms, question, warnings:
+                                 release_vectors.vector_hits(*pin, terms, question, warnings))
+    return resolve_terms(db.list_terms(), text, limit, scope=scope)

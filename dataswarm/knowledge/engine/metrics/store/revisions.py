@@ -27,8 +27,6 @@ from ..model import (
 )
 from ._db import _commit_if_own, _conn_or, _parse_json_dict, _write_lock
 
-
-
 # ==========================================================================
 # dw_metric_revisions —— 不可变口径版本
 # ==========================================================================
@@ -102,15 +100,20 @@ def _row_to_revision(row: dict) -> MetricRevision:
 
 
 def get_revision(revision_id: str, *, conn: Any = None) -> MetricRevision | None:
-    """按主键取修订。"""
-    c, own = _conn_or(conn)
-    try:
-        row = _fetch_one_dict(
-            c, "SELECT * FROM dw_metric_revisions WHERE revision_id = ?", (revision_id,))
-        return _row_to_revision(row) if row else None
-    finally:
-        if own:
-            c.close()
+    """按主键取修订；Release/live 共用行转换路径。"""
+    from ...release import reader
+
+    def live_rows() -> list[dict]:
+        c, own = _conn_or(conn)
+        try:
+            return _fetch_dicts(c, "SELECT * FROM dw_metric_revisions WHERE revision_id = ?", (revision_id,))
+        finally:
+            if own:
+                c.close()
+
+    rows = reader.current_rows("metric_revisions", live_rows)
+    row = next((r for r in rows if r["revision_id"] == revision_id), None)
+    return _row_to_revision(row) if row else None
 
 
 def get_revision_or_raise(revision_id: str, *, conn: Any = None) -> MetricRevision:
@@ -122,30 +125,24 @@ def get_revision_or_raise(revision_id: str, *, conn: Any = None) -> MetricRevisi
 
 
 def published_revision(metric: MetricDef | None) -> MetricRevision | None:
-    """指标当前修订已发布且未归档 → 该修订，否则 None。
-
-    「指标当前是否生效」的唯一判定口径：archived、无当前修订、当前修订
-    非 published 均不生效。召回/校验/执行各环节回源复验发布态时必须走
-    这里，不得就地重抄判定（archived 漏查会让已归档指标混进候选）。
-    """
+    """指标当前修订已发布且未归档 → 该修订。Release/live 共用资格判断。"""
     if metric is None or metric.status == "archived" or not metric.current_revision_id:
         return None
-    from .. import store as _facade  # 互调经包门面解析：见模块 docstring
+    from .. import store as _facade
     revision = _facade.get_revision(metric.current_revision_id)
     from ...semantic.eligibility import current_metric
-
     result = current_metric(metric, revision)
     return result.view if result.eligible else None
 
 
 def published_revision_of(workspace_id: str, metric_key: str) -> MetricRevision | None:
-    """按 (workspace, metric_key) 回源取当前生效的 published 修订。"""
+    """按 (workspace, metric_key) 取当前生效 published 修订。"""
     from .. import store as _facade
     return published_revision(_facade.get_def_by_key(workspace_id, metric_key))
 
 
 def list_effective_published(workspace_id: str) -> list[tuple[MetricDef, MetricRevision]]:
-    """工作空间全部生效指标：(指标身份, 当前 published 修订) 列表。"""
+    """工作空间全部生效指标；定义、修订和资格判断走统一路径。"""
     from .. import store as _facade
     return [
         (metric, revision)
@@ -170,21 +167,24 @@ def list_revisions(metric_id: str, *, conn: Any = None) -> list[MetricRevision]:
 
 
 def list_revisions_by_ids(revision_ids: list[str], *, conn: Any = None) -> list[MetricRevision]:
-    """按 ID 集合批量取修订。空集合直接返回空列表（不发 SQL）。"""
+    """按 ID 集合批量取修订；Release/live 共用行转换路径。"""
     if not revision_ids:
         return []
-    c, own = _conn_or(conn)
-    try:
-        placeholders = ", ".join("?" for _ in revision_ids)
-        rows = _fetch_dicts(
-            c,
-            f"SELECT * FROM dw_metric_revisions WHERE revision_id IN ({placeholders})",
-            tuple(revision_ids),
-        )
-        return [_row_to_revision(r) for r in rows]
-    finally:
-        if own:
-            c.close()
+    from ...release import reader
+
+    def live_rows() -> list[dict]:
+        c, own = _conn_or(conn)
+        try:
+            placeholders = ", ".join("?" for _ in revision_ids)
+            return _fetch_dicts(c, f"SELECT * FROM dw_metric_revisions WHERE revision_id IN ({placeholders})",
+                                tuple(revision_ids))
+        finally:
+            if own:
+                c.close()
+
+    wanted = set(revision_ids)
+    return [_row_to_revision(row) for row in reader.current_rows("metric_revisions", live_rows)
+            if str(row.get("revision_id") or "") in wanted]
 
 
 def next_revision_no(metric_id: str, *, conn: Any = None) -> int:

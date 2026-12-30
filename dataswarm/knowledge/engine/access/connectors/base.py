@@ -33,6 +33,9 @@ class SourceDefinition:
     config: dict[str, Any]
     enabled: bool = True
     config_version: int = 1
+    workspace_id: str = ""
+    credential_ref: str = ""
+    credential_version: str = "1"
 
 
 class Connector:

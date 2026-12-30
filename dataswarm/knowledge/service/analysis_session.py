@@ -69,18 +69,69 @@ def handle(body: dict) -> dict:
     context = workspace_context.resolve(str(body.get("workspace_id") or "") or None)
     token = workspace_context.set_current(context.workspace_id or None)
     try:
-        owner = _session(session_id, context.workspace_id)
-        if operation == "worker-step":
-            # Long business queries must not serialize unrelated workers behind the parent lock.
-            from ..engine.analysis.plugin_worker import step
+        from ..engine.release import context as release_context
 
-            aid = str(body["analysis_id"])
-            _owned(aid, session_id)
-            return step(aid, body["grant_id"], body["proposal"])
-        with owner.operation_lock:
-            return _handle(owner, operation, body)
+        aid_hint = str(body.get("analysis_id") or "")
+        release_id = ""
+        if aid_hint:
+            try:
+                release_id = str(task_store.get(aid_hint).get("release_id") or "")
+            except (KeyError, ValueError):
+                release_id = ""
+        with release_context.pinned(release_id):
+            owner = _session(session_id, context.workspace_id)
+            if operation == "worker-step":
+                # Long business queries must not serialize unrelated workers behind the parent lock.
+                from ..engine.analysis.plugin_worker import step
+
+                aid = str(body["analysis_id"])
+                _owned(aid, session_id)
+                return step(aid, body["grant_id"], body["proposal"])
+            with owner.operation_lock:
+                return _handle(owner, operation, body)
     finally:
         workspace_context.reset(token)
+
+
+def _ensure_product_session(session_id: str, forked_from: str = "") -> None:
+    """Create the product-session row on host begin and bind a Release once.
+
+    A fork inherits the original pin (including a live session). A new task takes
+    the active selection. An unbound selection must fail, never silently switch.
+    """
+    from ..engine.release import store as release_store
+    from ..engine.sessions import service as session_service
+
+    if session_service.get_session(session_id) is not None:
+        return
+    workspace_id = workspace_context.current_workspace().workspace_id or "default"
+    release_id, inherited = _inherited_binding(forked_from)
+    if not inherited:
+        active = release_store.get_active(workspace_id)
+        release_id = str(active["release_id"]) if active else None
+    session_service.bind_session(session_id, release_id=release_id)
+
+
+def _inherited_binding(forked_from: str) -> tuple[str | None, bool]:
+    """Return the binding a fork takes over from its source session, and whether there is one.
+
+    An unbound source yields ``(None, True)``: the fork stays unbound. ``False`` means
+    there is nothing to take over — no source, a source without a product session, not
+    a temporarily unbound Release (which must fail closed) — and the caller falls back to the
+    workspace's active Release.
+    """
+    source_id = str(forked_from or "").strip()
+    if not source_id:
+        return None, False
+    from ..engine.sessions import service as session_service
+
+    source = session_service.get_session(source_id)
+    if source is None:
+        return None, False
+    release_id = str(source.get("release_id") or "")
+    if not release_id:
+        return None, True
+    return release_id, True
 
 
 def _jobs(aid: str, grants: list[dict]) -> list[dict]:
@@ -125,6 +176,7 @@ def _handle(owner: AnalysisSession, operation: str, body: dict) -> dict:
                 raise PermissionError("another analysis is active in this session")
         owner.analysis_id = aid
     if operation == "begin":
+        _ensure_product_session(owner.session_id, forked_from=str(body.get("forked_from") or ""))
         if owner.analysis_id:
             current = _owned(owner.analysis_id, owner.session_id)
             if current["status"] != "running":

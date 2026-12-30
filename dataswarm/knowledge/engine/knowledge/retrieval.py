@@ -78,8 +78,12 @@ def retrieve(question: str, workspace_id: str, *, source_ids: list[str] | None =
                 if not typed:
                     continue
                 docs = [(asset["asset_id"], " ".join((asset["title"], asset["content"]))) for asset in typed]
-                index = embedding.load_or_build(workspace_id=workspace_id, scope_id=f"business-knowledge-{kind}",
-                                                docs=docs, warnings=warnings)
+                from ..release import context as release_context
+
+                release_suffix = f"-{release_context.current_id()}" if release_context.is_pinned() else ""
+                index = embedding.load_or_build(
+                    workspace_id=workspace_id, scope_id=f"business-knowledge-{kind}{release_suffix}",
+                    docs=docs, warnings=warnings)
                 if index is None:
                     continue
                 by_id = {asset["asset_id"]: asset for asset in typed}

@@ -176,6 +176,8 @@ def e2e(tmp_path, monkeypatch):
     meta_ref = f"sqlite://{meta_db}".replace("\\", "/")
 
     # 3. workspace_context 打桩：store 连元库、guard 授权返回规范化业务库 ref
+    #    Release 内容对象也落在 tmp_path，不碰真实数据目录
+    monkeypatch.setenv("JIUWENSWARM_RELEASE_OBJECT_DIR", str(tmp_path / "release-objects"))
     fake = _FakeWorkspace(business_db_ref=business_ref, metadata_db_ref=meta_ref)
     monkeypatch.setattr(workspace_context, "current_workspace", lambda *a, **k: fake)
     monkeypatch.setattr(workspace_context, "resolve", lambda *a, **k: fake)

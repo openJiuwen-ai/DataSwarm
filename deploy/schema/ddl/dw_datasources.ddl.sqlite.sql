@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS "dw_datasources" (
   "engine" TEXT NOT NULL DEFAULT 'sqlalchemy',
   "enabled" INTEGER NOT NULL DEFAULT 1,
   "config_version" INTEGER NOT NULL DEFAULT 1,
+  "credential_ref" TEXT NOT NULL DEFAULT '',
+  "credential_version" INTEGER NOT NULL DEFAULT 1,
   "created_at" TEXT NOT NULL,
   "updated_at" TEXT NOT NULL,
   UNIQUE ("workspace_id", "physical_key")

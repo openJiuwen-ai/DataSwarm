@@ -208,7 +208,7 @@ def build_metric_projection(
 
     for concept_node in concept_nodes.values():
         nodes[concept_node.id] = concept_node
-    projection = GraphProjection(nodes=list(nodes.values()), edges=edges)
+    projection = GraphProjection(nodes=list(nodes.values()), edges=edges, workspace_id=workspace_id, release_id="")
     _assert_no_raw_expression(projection)
     return projection, cross_edges
 
@@ -266,7 +266,14 @@ def publish_metric_graph(
         # 契约未落地（同事 SemanticaAdapter 尚无 create_cross_edges）——降级
         warnings.append("cross_edges_unsupported")
     elif cross_edges and create_cross is not None:
-        outcome = create_cross(namespace, cross_edges)
+        from ..semantic.graph import GraphEdge
+
+        scoped_cross = [
+            GraphEdge(edge.source, edge.target, edge.type,
+                      {**edge.properties, "workspace_id": workspace_id, "release_id": ""})
+            for edge in cross_edges
+        ]
+        outcome = create_cross(namespace, scoped_cross)
         cross_created = int(outcome.get("created", 0))
         cross_missed = int(outcome.get("missed", 0))
         if cross_missed:

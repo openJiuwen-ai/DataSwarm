@@ -157,6 +157,10 @@ def diff_snapshots(
             change_type = "type_changed" if type_changed else "updated"
             severity = "high" if type_changed else "medium"
             details["type_changed"] = type_changed
+            details["old_data_type"] = old.get("data_type")
+            details["new_data_type"] = new.get("data_type")
+            details["old_column_type"] = old.get("column_type")
+            details["new_column_type"] = new.get("column_type")
             if sampled_schema and type_changed:
                 observations["observed_type_changes"].append({
                     "object_id": object_id,

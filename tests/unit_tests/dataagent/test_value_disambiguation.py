@@ -150,8 +150,7 @@ def test_identifier_columns_are_recognised_in_every_naming_style(name, expected)
     assert semantic_service._is_identifier_column(name) is expected
 
 
-SCRIPTS = (Path(__file__).resolve().parents[3] / "jiuwenswarm" / "resources" /
-           "agent" / "workspace" / "skills" / "nl2sql" / "scripts")
+SCRIPTS = Path(__file__).resolve().parents[3] / "dataswarm" / "skills" / "nl2sql" / "scripts"
 
 
 def _recall_tables_module(monkeypatch, *, matches=None, fail=False):
@@ -350,3 +349,36 @@ def test_full_read_ambiguity_reaches_parent_and_task_model_materials(full_read):
         columns = {c["name"]: c["value_candidates"]
                    for c in projected["packs"]["schema_tables"][0]["columns"]}
         assert columns == {"City": ["Washington"], "State": ["Washington"], "Sales": []}
+
+
+def test_glossary_binding_matches_only_the_selected_source_and_exact_table(monkeypatch):
+    module = _recall_tables_module(monkeypatch)
+    associations = [
+        {"source_id": "src", "target_kind": "column", "target_id": "col:sqlite:src:main.orders.amount"},
+        {"source_id": "other", "target_kind": "table", "target_id": "tbl:sqlite:other:main.returns"},
+    ]
+    monkeypatch.setattr(module, "glossary_resolve", lambda *a, **kw: {"matches": [{
+        "score": 1, "term": {"name": "净收入", "scope": {"physical_associations": associations}}}]})
+    monkeypatch.setattr(module, "schema_columns", lambda: {"tables": [
+        {"table": name, "columns": [{"name": "amount", "type": "NUMERIC"}]}
+        for name in ['"main"."orders"', '"other"."orders"', '"main"."returns"']]})
+    found = module.recall_tables("净收入")
+    assert [(i["name"], i["matched_on"]) for i in found["items"]] == [('"main"."orders"', ["glossary"])]
+
+@pytest.mark.parametrize('channel', ['glossary_resolve', 'metric_recall'])
+@pytest.mark.parametrize('code', ['RELEASE_NOT_FOUND', 'RELEASE_BINDING_UNAVAILABLE', 'RELEASE_REQUIRED_STRICT'])
+def test_invalid_release_is_not_a_recall_degradation(monkeypatch, channel, code):
+    module = _recall_tables_module(monkeypatch)
+
+    def reject(*args, **kwargs):
+        raise RuntimeError(f'{code}: request denied')
+
+    monkeypatch.setattr(module, channel, reject)
+    def abort(kind, why):
+        assert kind == code and why.startswith(code)
+        raise SystemExit(1)
+
+    monkeypatch.setattr(module, 'emit_error', abort)
+    monkeypatch.setattr(module, 'schema_columns', lambda: pytest.fail('catalog read after rejected version'))
+    with pytest.raises(SystemExit, match='1'):
+        module.recall_tables('sales')

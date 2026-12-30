@@ -61,7 +61,7 @@ def _llm_max_repairs() -> int:
 
 
 def explore(question: str, workspace_id: str, *, subgraph_scope: dict | None = None,
-            source_id: str = "") -> AskAnswer:
+            source_id: str = "", release_id: str = "") -> AskAnswer:
     """R3 受控探索：schema 子图范围内 LLM 生成 SQL（D7）。
 
     Phase 3b 自 api_v2._run_explore 下沉（路由层不再内联业务），schema 命中
@@ -73,6 +73,8 @@ def explore(question: str, workspace_id: str, *, subgraph_scope: dict | None = N
         question: 用户问题。
         workspace_id: 工作空间。
         subgraph_scope: 调用方自带子图（缺省按 question 经 semantic_link 召回）。
+        source_id: 已登记数据源编号。
+        release_id: 请求固定的语义版本编号，随编译结果和查询追溯返回；探索仍为非权威。
 
     Returns:
         :class:`AskAnswer`——编译产物 + 探索口径标注。
@@ -136,6 +138,7 @@ def explore(question: str, workspace_id: str, *, subgraph_scope: dict | None = N
                 "query_spec_json": canonical_json({"scope": sorted(tables)}),
                 "path": PATH_EXPLORATORY,
                 "authoritative": False,
+                "release_id": release_id or None,
                 "generated_sql": generated.sql,
                 "sql_params_json": canonical_json(list(generated.params)),
                 "dialect": sqlglot_dialect(db_type),
@@ -153,7 +156,7 @@ def explore(question: str, workspace_id: str, *, subgraph_scope: dict | None = N
             db_type=db_type,
             datasource_ref=resolved,
             revision_ids=(),
-            release_id="",
+            release_id=release_id,
             metric_keys=(),
             group_by=(),
             grain="",
@@ -175,6 +178,7 @@ def explore(question: str, workspace_id: str, *, subgraph_scope: dict | None = N
                 "question": question,
                 "path": PATH_EXPLORATORY,
                 "authoritative": False,
+                "release_id": release_id or None,
                 "dialect": db_type,
                 "executed": 0,
                 "elapsed_ms": int((_time.time() - started) * 1000),
@@ -534,6 +538,16 @@ def query(
 # ==========================================================================
 def _resolve_release(spec: QuerySpec, workspace_id: str) -> Release:
     """``active`` → 当前生效批次；否则按显式 ID 取。"""
+    from ..release import context as release_context
+
+    if release_context.is_pinned():
+        if spec.release and spec.release != "active":
+            raise QueryPlanError(
+                f"固定版本模式由 release_id 决定口径版本，不能再指定指标发布批次 release={spec.release!r}")
+        active = store.get_active_release(workspace_id)
+        if active is None:
+            raise ReleaseNotFound("固定版本内容里没有可查询的指标发布批次")
+        return active
     if spec.release and spec.release != "active":
         release = store.get_release(spec.release)
         if release is None or release.workspace_id != workspace_id:

@@ -40,27 +40,34 @@ def ensure() -> None:
 
 
 def records(kind: str) -> list[dict]:
-    """Read saved entity structures, relations or views for this workspace."""
-    ensure()
-    conn = _connect()
-    try:
-        rows = _fetch_dicts(
-            conn,
-            "SELECT * FROM dw_ontology_workbench WHERE workspace_id=? AND record_kind=? ORDER BY created_at,record_id",
-            (workspace(), kind),
-        )
-        return [_decode(row) for row in rows]
-    finally:
-        conn.close()
+    """Read saved entity structures, relations or views through one row source."""
+    from ..release import reader
+
+    def live_rows() -> list[dict]:
+        ensure()
+        conn = _connect()
+        try:
+            return _fetch_dicts(
+                conn,
+                "SELECT * FROM dw_ontology_workbench WHERE workspace_id=? AND record_kind=? ORDER BY created_at,record_id",
+                (workspace(), kind),
+            )
+        finally:
+            conn.close()
+
+    rows = [dict(row) for row in reader.current_rows("ontology_workbench", live_rows)
+            if row.get("record_kind") == kind]
+    rows.sort(key=lambda row: (str(row.get("created_at") or ""), str(row.get("record_id") or "")))
+    return [_decode(row) for row in rows]
 
 
 def _decode(row: dict) -> dict:
     return {
         **json.loads(row["body_json"]),
         "id": row["record_id"],
-        "revision": row["revision"],
-        "created_at": row["created_at"],
-        "updated_at": row["updated_at"],
+        "revision": row.get("revision", 0),
+        "created_at": row.get("created_at") or "",
+        "updated_at": row.get("updated_at") or "",
     }
 
 

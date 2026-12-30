@@ -9,15 +9,15 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from dataswarm.knowledge.engine.common import workspace_context
 from dataswarm.knowledge.engine.access.dialect_registry import profile_for, quote_ident, sqlglot_dialect
 from dataswarm.knowledge.engine.access.ref_codec import table_identifier_parts
 from dataswarm.knowledge.engine.access.sql_dialect_ops import bounded_sql, dataset_identifier
+from dataswarm.knowledge.engine.common import workspace_context
 
 from ..access.connectors.base import SqlQueryable
 from ..access.connectors.errors import CapabilityUnsupportedError, QueryValidationError, SourceNotFoundError
 from ..access.connectors.manager import ConnectorManager
-from . import registry, store
+from . import credentials, registry, store
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,8 @@ class ResolvedSource:
             "source_id": definition.source_id, "source_type": definition.source_type,
             "engine": definition.engine, "sql_dialect": dialect, "target_sql_dialect": target,
             "config_version": definition.config_version,
+            "credential_ref": definition.credential_ref,
+            "credential_version": definition.credential_version,
             "database": str(definition.config.get("database") or ""),
             "capabilities": {"catalog": True, "schema": True,
                              "query": "sql_query" in declaration.capabilities, "sql_generation": bool(target)},
@@ -153,8 +155,16 @@ def _schema(connector, environment: dict, table: str, schema_name: str | None = 
 
 def _redacted_detail(exc: Exception, resolved: ResolvedSource) -> str:
     detail = str(exc)
-    for key in registry.get_source_type(resolved.row["source_type"]).secret_keys():
-        value = str(resolved.row.get("config", {}).get(key) or "")
+    secrets = [
+        str(resolved.row.get("config", {}).get(key) or "")
+        for key in registry.get_source_type(resolved.row["source_type"]).secret_keys()
+    ]
+    try:
+        credential = credentials.resolve_source_credential(resolved.row)
+        secrets.extend(str(value) for value in credential.values.values())
+    except Exception:  # noqa: BLE001, S110 - Provider 不可用时仍按已存配置脱敏，不掩盖原始错误
+        pass
+    for value in secrets:
         if value:
             detail = detail.replace(value, "[redacted]")
     return re.sub(r"[A-Za-z][\w+.-]*://[^\s)]+", "[connection]", detail)[:1500]

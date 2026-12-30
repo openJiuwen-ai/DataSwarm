@@ -158,7 +158,11 @@ def test_injected_adapter_keeps_graph_publish(degrade):
     assert run["diagnostics"]["graph"] == {"status": "ok"}
     assert run["semantica_version"]
     namespace = f"physical/{degrade.workspace_id}/{source['source_id']}/generation-1"
-    assert graph.published_graphs[namespace].nodes
+    projection = graph.published_graphs[namespace]
+    assert projection.nodes
+    assert projection.workspace_id == degrade.workspace_id and projection.release_id == ""
+    assert all(node.properties["workspace_id"] == degrade.workspace_id for node in projection.nodes)
+    assert all(node.properties["release_id"] == "" for node in projection.nodes)
 
 
 def test_from_environment_gated_by_switch(monkeypatch):

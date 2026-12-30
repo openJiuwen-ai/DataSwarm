@@ -197,27 +197,65 @@ def _snapshot_table(snapshot: Any, table_name: str, binding: Any) -> Any | None:
 # 语义上下文（替代旧 adapter.retrieve_context）
 # ==========================================================================
 
+class ContextSource:
+    """语义上下文的取数来源；默认读实时元库，Release 固定版本模式换成内容快照。
+
+    子类/实例覆盖对应方法即可替换某几类数据的来源，组装逻辑不复制。
+    """
+
+    def revision(self, workspace_id: str, metric_key: str, release: Release | None) -> Any | None:
+        """指标在 release 作用域内的生效修订。"""
+        return _revision_for(workspace_id, metric_key, release)
+
+    def definition(self, revision: Any) -> Any | None:
+        """修订所属的指标身份。"""
+        return store.get_def(revision.metric_id)
+
+    def bindings(self, revision: Any) -> list[Any]:
+        """修订的物理绑定。"""
+        return store.list_bindings(revision.revision_id)
+
+    def confirmed_maps(self, revision: Any) -> list[Any]:
+        """修订已确认的概念映射。"""
+        return store.list_concept_maps(revision.revision_id, status="confirmed")
+
+    def dependency_fields(self, workspace_id: str, dep_key: str, own_bindings: list[Any]) -> list[str]:
+        """依赖指标引用的物理列。"""
+        return _dependency_fields(workspace_id, dep_key, own_bindings)
+
+
+_DEFAULT_SOURCE = ContextSource()
+
+
 def build_semantic_context(
-    workspace_id: str, metric_key: str, release: Release | None,
+    workspace_id: str, metric_key: str, release: Release | None, *,
+    source: ContextSource | None = None,
 ) -> SemanticContext:
     """从 ``dw_metric_*`` 表 + semantic 快照组装指标语义上下文。
+
+    Args:
+        workspace_id: 工作空间。
+        metric_key: 指标编号。
+        release: 指标发布批次的编号；``None`` 表示当前生效版本。
+        source: 取数来源；``None`` 读实时元库（默认），Release 固定版本模式传入内容快照来源。
 
     Raises:
         SemanticContextEmpty: 指标在该 release 内没有 published 修订。
     """
-    revision = _revision_for(workspace_id, metric_key, release)
+    source = source or _DEFAULT_SOURCE
+    revision = source.revision(workspace_id, metric_key, release)
     if revision is None:
         raise SemanticContextEmpty(
             f"语义层检索不到 {metric_key}（workspace={workspace_id}, "
             f"release={release.release_id if release else None}）；"
             "请确认该指标已发布")
-    metric = store.get_def(revision.metric_id)
+    metric = source.definition(revision)
     if metric is None:
         raise SemanticContextEmpty(f"指标定义缺失: {metric_key}")
     warnings: list[str] = []
     refs, snapshots = current_snapshots(warnings)
-    bindings = [b for b in store.list_bindings(revision.revision_id) if b.source_table]
-    mappings = store.list_concept_maps(revision.revision_id, status="confirmed")
+    bindings = [b for b in source.bindings(revision) if b.source_table]
+    mappings = source.confirmed_maps(revision)
     summary = formula_summary(revision)
 
     dependencies: dict[str, dict[str, Any]] = {}
@@ -240,7 +278,7 @@ def build_semantic_context(
         if mapping.relation_type == "denominator" and denominator is None:
             denominator = mapping.target_ref
     for dep_key, entry in dependencies.items():
-        entry["fields"] = _dependency_fields(workspace_id, dep_key, bindings)
+        entry["fields"] = source.dependency_fields(workspace_id, dep_key, bindings)
 
     physical = _physical_bindings(revision, bindings, snapshots)
     schema_sub = None

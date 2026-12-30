@@ -79,6 +79,7 @@ def default_workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(workspace_store, "_registry_path", lambda: tmp_path / "workspaces.db")
     monkeypatch.delenv("JIUWENSWARM_DATASOURCE_DB", raising=False)
     monkeypatch.delenv("JIUWENSWARM_ORCH_DB", raising=False)
+    monkeypatch.setenv("JIUWENSWARM_RELEASE_OBJECT_DIR", str(tmp_path / "release-objects"))
     ensure_system_schema(database)
     return database
 
@@ -171,6 +172,13 @@ def _create(name: str, kind: str = "entity") -> str:
     """在工作台上新建一条知识，返回它的编号。"""
     return ok("PATCH", WORKBENCH, {"action": "create-knowledge", "kind": kind, "name": name,
                                    "definition": f"{name}的业务定义"})["id"]
+
+
+def _publish_release(key: str = "publish") -> str:
+    """把当前 Working Copy 发布成 Release，返回 release_id（对象存储由夹具指向临时目录）。"""
+    status, payload = call("POST", "/v1/workspaces/default/releases:publish", {}, {"Idempotency-Key": key})
+    assert status == 201, payload
+    return str(data_of(payload)["release_id"])
 
 
 # ---------------------------------------------------------------------------
@@ -825,20 +833,36 @@ def test_failed_impact_propagation_rolls_the_publish_back(collection, monkeypatc
 
 
 def test_joins_need_a_source_and_report_when_nothing_is_published(source):
-    assert issues(error_of("GET", JOINS)[1]) == {("source_id", "missing")}
-    assert issues(error_of("GET", f"{JOINS}?source_id=src&status=maybe")[1]) == {("status", "enum")}
-    assert issues(error_of("GET", f"{JOINS}?source_id=src&level=")[1]) == {("level", "enum")}
-    assert issues(error_of("GET", f"{JOINS}?source_id=src&limit=5")[1]) == {("limit", "unknown_parameter")}
+    # 不带版本按活表读（F_44）；source_id 仍是必填
     assert ok("GET", f"{JOINS}?source_id=src") == {
-        "items": [], "next_page_token": "", "total": 0, "snapshot_id": None, "workspace_id": "default",
+        "items": [], "next_page_token": "", "total": 0, "snapshot_id": None,
+        "workspace_id": "default", "release_id": "",
     }
+    # 发布需要一个正式资产；工作台实体即是 ontology_workbench 分节
+    _create("订单")
+    release_id = _publish_release()
+    assert issues(error_of("GET", JOINS)[1]) == {("source_id", "missing")}
+    assert issues(error_of("GET", f"{JOINS}?release_id={release_id}&source_id=src&status=maybe")[1]) == {
+        ("status", "enum")}
+    assert issues(error_of("GET", f"{JOINS}?release_id={release_id}&source_id=src&level=")[1]) == {("level", "enum")}
+    assert issues(error_of("GET", f"{JOINS}?release_id={release_id}&source_id=src&limit=5")[1]) == {
+        ("limit", "unknown_parameter")}
+    assert ok("GET", f"{JOINS}?release_id={release_id}&source_id=src") == {
+        "items": [], "next_page_token": "", "total": 0, "snapshot_id": None,
+        "workspace_id": "default", "release_id": release_id,
+    }
+    status, error = error_of("GET", f"{JOINS}?release_id=rel_none&source_id=src")
+    assert (status, error["code"]) == (404, "RELEASE_NOT_FOUND")
 
 
 def test_joins_follow_the_latest_snapshot(collected):
-    page = ok("GET", f"{JOINS}?source_id=src")
+    _create("订单")
+    release_id = _publish_release()
+    page = ok("GET", f"{JOINS}?release_id={release_id}&source_id=src")
     assert (page["snapshot_id"], page["total"], page["next_page_token"]) == (
         collected.run["current_snapshot_id"], 1, "",
     )
+    assert page["release_id"] == release_id
     join = page["items"][0]
     assert (join["status"], join["level"], join["cardinality"], join["usable_for_generation"]) == (
         "candidate", "declared", "N:1", False,
@@ -847,11 +871,13 @@ def test_joins_follow_the_latest_snapshot(collected):
         "tbl:sqlite:src:shop.orders", "tbl:sqlite:src:shop.customers",
     )
     for filters in ("status=verified", "level=inferred"):
-        assert ok("GET", f"{JOINS}?source_id=src&{filters}")["items"] == []
+        assert ok("GET", f"{JOINS}?release_id={release_id}&source_id=src&{filters}")["items"] == []
 
 
 def test_confirm_join_takes_the_join_from_the_path_and_the_rest_from_the_body(collected):
-    join_id = ok("GET", f"{JOINS}?source_id=src")["items"][0]["join_node_id"]
+    _create("订单")
+    base_release = _publish_release("join-base")
+    join_id = ok("GET", f"{JOINS}?release_id={base_release}&source_id=src")["items"][0]["join_node_id"]
     target = f"{JOINS}/{join_id}:confirm"
     body = {"source_id": "src", "status": "verified", "confirmed_by": "analyst", "note": "核对过"}
 
@@ -868,9 +894,26 @@ def test_confirm_join_takes_the_join_from_the_path_and_the_rest_from_the_body(co
     assert (confirmed["join"]["join_node_id"], confirmed["join"]["status"], confirmed["join"]["note"]) == (
         join_id, "verified", "核对过",
     )
-    listed = ok("GET", f"{JOINS}?source_id=src&status=verified")["items"]
-    assert [(item["join_node_id"], item["usable_for_generation"]) for item in listed] == [(join_id, True)]
+    # 确认写的是覆盖层；已发布的版本内容固定，不随后续确认变化
+    assert ok("GET", f"{JOINS}?release_id={base_release}&source_id=src&status=verified")["items"] == []
+    assert len(ok("GET", f"{JOINS}?release_id={base_release}&source_id=src&status=candidate")["items"]) == 1
+    # 不带版本的活读跟随实时确认状态（F_44）：刚确认的关联立刻是 verified，不再是 candidate。
+    # 固定版本不随后续确认变化，活读必须变化——两者同时成立才算「实时」
+    live_verified = ok("GET", f"{JOINS}?source_id=src&status=verified")["items"]
+    assert [item["join_node_id"] for item in live_verified] == [join_id]
     assert ok("GET", f"{JOINS}?source_id=src&status=candidate")["items"] == []
+    # 确认之后再发布：新版本带确认结果（verified 升声明级、可用于生成）
+    verified_release = _publish_release("join-verified")
+    listed = ok("GET", f"{JOINS}?release_id={verified_release}&source_id=src&status=verified")["items"]
+    assert [(item["join_node_id"], item["usable_for_generation"]) for item in listed] == [(join_id, True)]
+    assert ok("GET", f"{JOINS}?release_id={verified_release}&source_id=src&status=candidate")["items"] == []
+
+    ok("POST", target, {**body, "status": "rejected"}, {"Idempotency-Key": "reject-1"})
+    rejected_release = _publish_release("join-rejected")
+    assert rejected_release not in {base_release, verified_release}
+    assert not ok("GET", f"{JOINS}?release_id={rejected_release}&source_id=src")["items"]
+    assert not ok("GET", f"{JOINS}?source_id=src")["items"]
+    assert ok("GET", f"{JOINS}?release_id={verified_release}&source_id=src")["items"] == listed
 
     # 关联不在最新快照里，或数据源还没有已发布的快照：不落库，按校验失败说明原因
     for key, path, request, message in (

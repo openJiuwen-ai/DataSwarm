@@ -25,6 +25,7 @@ _SPA_PREFIXES = (
     "/dataagent/glossary",
     "/dataagent/knowledge",
     "/dataagent/semantic-browser",
+    "/dataagent/releases",
 )
 _FALLBACK_TYPES = {
     ".html": "text/html; charset=utf-8",

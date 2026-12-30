@@ -1125,6 +1125,11 @@ def test_delivery_summary_discloses_exploratory_evidence_without_another_model_c
     assert "探索口径" in AnalysisRuntimeRail._delivery_text(report)
     report["evidence"] = [{"authoritative": True}]
     assert "探索口径" not in AnalysisRuntimeRail._delivery_text(report)
+    report["evidence"].append({"kind": "computation", "authoritative": False})
+    text = AnalysisRuntimeRail._delivery_text(report)
+    assert "探索口径" not in text and "不等同于已发布指标" in text
+    report["evidence"].append({"kind": "query", "authoritative": False})
+    assert "探索口径" in AnalysisRuntimeRail._delivery_text(report)
 
 
 def test_metric_adapter_preserves_in_filter_values():

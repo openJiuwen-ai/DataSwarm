@@ -30,6 +30,8 @@ _MAX_PAGES = 50
 # 会话选定的数据工作空间和数据源：skill 脚本链不显式传参时靠它们兜底
 _WORKSPACE_ENV = "JIUWENSWARM_WORKSPACE_ID"
 _SOURCE_ENV = "JIUWENSWARM_SOURCE_ID"
+# 会话固定的语义版本：分析会话注入后，消费类命令不显式传 --release-id 时用它兜底
+_RELEASE_ENV = "DATASWARM_RELEASE_ID"
 # 调用方要在几次重试之间复用同一把幂等键时设置；没有设置时每条命令自己生成一把
 _IDEMPOTENCY_ENV = "DWCLI_IDEMPOTENCY_KEY"
 
@@ -146,14 +148,16 @@ ROUTES: dict[str, dict[str, dict[str, Any]]] = {
     # ---- 指标语义层 V2（Ossie 导入/发布投影/双通路查询；旧 v1 metric 组已退役）----
     "metric-v2": {
         "recall": {
-            "method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/recall", "query": ["q", "limit", "source_id"], "ints": ["limit"],
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/recall",
+            "query": ["release_id", "q", "limit", "source_id"], "ints": ["limit"], "resolve_release": True,
         },
         "list": {
             "method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics", "listed": True,
             "query": ["keyword", "status", "sort", "order"],
         },
         "get": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/{metric_key}", "rename": {"metric_key": "key"}},
-        "context": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/{metric_key}/context", "rename": {"metric_key": "key"}},
+        "context": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/{metric_key}/context", "rename": {"metric_key": "key"},
+                    "query": ["release_id"], "resolve_release": True},
         "releases": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/releases", "listed": True},
         "health": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/metrics/health"},
         "queries": {
@@ -175,8 +179,8 @@ ROUTES: dict[str, dict[str, dict[str, Any]]] = {
             "method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics/{metric_key}/terms:unbind", "json_body": True,
             "rename": {"metric_key": "key"},
         },
-        "query": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics:query", "json_body": True},
-        "explore": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics:explore", "json_body": True},
+        "query": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics:query", "json_body": True, "resolve_release": True},
+        "explore": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics:explore", "json_body": True, "resolve_release": True},
         "feedback": {
             "method": "POST", "path": "/v1/workspaces/{workspace_id}/metrics/query-log/{query_id}:feedback", "json_body": True,
             "rename": {"query_id": "id"},
@@ -184,7 +188,8 @@ ROUTES: dict[str, dict[str, dict[str, Any]]] = {
     },
     # ---- 术语库 / 语义数据面（一期接线：指标召回术语扩展 + nl2sql 混合召回）----
     "glossary": {
-        "resolve": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/glossary:resolve", "query": ["q", "limit"], "ints": ["limit"]},
+        "resolve": {"method": "GET", "path": "/v1/workspaces/{workspace_id}/glossary:resolve",
+                    "query": ["release_id", "q", "limit"], "ints": ["limit"], "resolve_release": True},
     },
     "semantic": {
         "field-context": {"method": "POST", "path": "/v1/workspaces/{workspace_id}/semantic/field-context", "json_body": True},
@@ -197,7 +202,8 @@ ROUTES: dict[str, dict[str, dict[str, Any]]] = {
             "ints": ["limit"],
         },
         "joins": {
-            "method": "GET", "path": "/v1/workspaces/{workspace_id}/semantic/joins", "query": ["source_id", "status", "level"],
+            "method": "GET", "path": "/v1/workspaces/{workspace_id}/semantic/joins",
+            "query": ["release_id", "source_id", "status", "level"], "listed": True, "resolve_release": True,
         },
         "joins-confirm": {
             "method": "POST", "path": "/v1/workspaces/{workspace_id}/semantic/joins/{join_node_id}:confirm", "json_body": True,
@@ -521,6 +527,13 @@ def _build_parser() -> argparse.ArgumentParser:
 
             for name in (*route.get("query", ()), *(("page_size", "page_token") if route.get("listed") else ())):
                 act_parser.add_argument(_flag(name), default=None, help=f"查询参数 {name}")
+            # 消费类命令（resolve_release）：GET 的 release_id 已作为查询参数注册；JSON 正文的
+            # 命令（query/explore）单独注册 --release-id，解析后写进正文
+            if route.get("resolve_release") and "release_id" not in route.get("query", ()):
+                act_parser.add_argument(
+                    "--release-id", default=None,
+                    help="固定的语义版本编号；不传时取 env DATASWARM_RELEASE_ID，都不带时按无版本活读消费",
+                )
 
             # 正文参数（sql）可以从文件读原文：多行/含反引号内容经 shell 引号内联会被 cmd
             # 拆散（Windows），统一写文件后 --sql-file 传
@@ -662,6 +675,24 @@ def main(argv: list[str] | None = None) -> None:
                 result = None
         if result is None:
             path = path.replace("{workspace_id}", urllib.parse.quote(workspace_id or "", safe=""))
+    if result is None and route.get("resolve_release"):
+        # 消费类命令（route 带 resolve_release）的版本解析：--release-id > 请求里带的
+        # release_id > env DATASWARM_RELEASE_ID（会话链由 shell 环境注入会话绑定的版本）。
+        # 都不带时不注入——按无版本活读消费（F_44）：个人实例默认 live；企业实例
+        # DATASWARM_REQUIRE_RELEASE 由引擎拒绝并给出说明。不再读本机 active Release：
+        # 会话绑定为唯一上游来源，要固定版本显式传 --release-id。GET 命令放查询参数，
+        # 带 JSON 正文的命令（query/explore）写进正文。
+        body = request.body if isinstance(request.body, dict) else None
+        supplied = (str(getattr(args, "release_id", None) or "").strip()
+                    or str(request.query.get("release_id") or "").strip()
+                    or str((body or {}).get("release_id") or "").strip())
+        if not supplied:
+            supplied = os.environ.get(_RELEASE_ENV, "").strip()
+        if supplied:
+            if body is not None and route.get("json_body") and not str(body.get("release_id") or "").strip():
+                request = request._replace(body={**body, "release_id": supplied})
+            elif "release_id" in route.get("query", ()):
+                request.query["release_id"] = supplied
     if result is None:
         key = None
         if request.method == "POST":

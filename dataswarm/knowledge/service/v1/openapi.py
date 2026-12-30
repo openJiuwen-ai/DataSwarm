@@ -23,6 +23,10 @@ from .errors import (
     METHOD_NOT_ALLOWED,
     NOT_FOUND,
     PAYLOAD_TOO_LARGE,
+    RELEASE_BINDING_UNAVAILABLE,
+    RELEASE_NOT_FOUND,
+    RELEASE_REQUIRED,
+    RELEASE_REQUIRED_STRICT,
     UNSUPPORTED_MEDIA_TYPE,
     VALIDATION_FAILED,
     WORKSPACE_NOT_FOUND,
@@ -98,13 +102,20 @@ def _error_codes(operation: Operation) -> dict[int, list[str]]:
     if operation.scope == "workspace":
         codes[WORKSPACE_NOT_FOUND.code] = WORKSPACE_NOT_FOUND
     if operation.method in {"POST", "PUT", "PATCH"}:
-        for code in (PAYLOAD_TOO_LARGE, INVALID_JSON, UNSUPPORTED_MEDIA_TYPE):
+        body_codes = [PAYLOAD_TOO_LARGE, UNSUPPORTED_MEDIA_TYPE]
+        if not operation.binary_media_type:
+            body_codes.append(INVALID_JSON)
+        for code in body_codes:
             codes[code.code] = code
     if operation.method == "POST" and operation.side_effects:
         for code in (IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_CONFLICT, IDEMPOTENCY_IN_PROGRESS):
             codes[code.code] = code
     if operation.security == "instance":
         codes[AUTHENTICATION_FAILED.code] = AUTHENTICATION_FAILED
+    if operation.release in {"required", "optional"}:
+        required = RELEASE_REQUIRED if operation.release == "required" else RELEASE_REQUIRED_STRICT
+        for code in (RELEASE_NOT_FOUND, RELEASE_BINDING_UNAVAILABLE, required):
+            codes[code.code] = code
     for name in operation.errors:
         registered = lookup(name)
         if registered is None:
@@ -130,11 +141,17 @@ def _operation_object(operation: Operation, schemas: dict[str, Any]) -> dict[str
         "responses": {},
         "x-capability": operation.capability or "none",
         "x-scope": operation.scope,
+        "x-release": operation.release or "none",
         "x-idempotency": "required" if operation.method == "POST" and operation.side_effects else "none",
         "x-max-body-bytes": body_limit,
         "x-legacy-routes": list(operation.legacy),
     }
-    if operation.body is not None:
+    if operation.binary_media_type:
+        object_["requestBody"] = {
+            "required": True,
+            "content": {operation.binary_media_type: {"schema": {"type": "string", "format": "binary"}}},
+        }
+    elif operation.body is not None:
         object_["requestBody"] = {
             "required": True,
             "content": {"application/json": {"schema": _reference(operation, operation.body, "Request", schemas)}},

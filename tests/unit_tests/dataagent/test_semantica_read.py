@@ -15,8 +15,11 @@ from dataswarm.knowledge.engine.semantic.semantica import GraphBuilderSemanticaA
 
 
 def _publish(adapter: InMemorySemanticaAdapter, namespace: str, version: str,
-             nodes: list[GraphNode], edges: list[GraphEdge]) -> None:
-    stage_id = adapter.stage(namespace, version, GraphProjection(nodes=nodes, edges=edges))
+             nodes: list[GraphNode], edges: list[GraphEdge], *,
+             workspace_id: str = "", release_id: str = "") -> None:
+    stage_id = adapter.stage(
+        namespace, version, GraphProjection(nodes=nodes, edges=edges,
+                                            workspace_id=workspace_id, release_id=release_id))
     adapter.validate(stage_id)
     adapter.publish(stage_id)
 
@@ -174,3 +177,112 @@ def test_graph_builder_empty_ids_short_circuits():
     adapter = _graph_builder(store)
     assert adapter.read_neighbors([], direction="both") == []
     assert store.calls == []
+
+
+# ==========================================================================
+# 显式 workspace/release 作用域（G7）
+# ==========================================================================
+
+def test_inmemory_publish_stamps_and_filters_workspace_release_scope():
+    adapter = InMemorySemanticaAdapter()
+    _publish(adapter, "physical/ws-a/src", "v1",
+             [GraphNode("tbl:a", "Table", {}), GraphNode("col:a", "Column", {})],
+             [GraphEdge("tbl:a", "col:a", "hasColumn", {})],
+             workspace_id="ws-a", release_id="rel-1")
+    _publish(adapter, "physical/ws-b/src", "v1",
+             [GraphNode("tbl:b", "Table", {}), GraphNode("col:b", "Column", {})],
+             [GraphEdge("tbl:b", "col:b", "hasColumn", {})],
+             workspace_id="ws-b", release_id="rel-1")
+
+    records = adapter.read_neighbors(["tbl:a"], workspace_id="ws-a", release_id="rel-1")
+    assert [r["target"] for r in records] == ["col:a"]
+    assert records[0]["node_properties"]["workspace_id"] == "ws-a"
+    assert records[0]["node_properties"]["release_id"] == "rel-1"
+    # 跨工作空间、跨 Release、以及未标记范围的历史节点都不会被作用域读取命中
+    assert adapter.read_neighbors(["tbl:a"], workspace_id="ws-b") == []
+    assert adapter.read_neighbors(["tbl:a"], release_id="rel-2") == []
+    assert adapter.read_neighbors(["tbl:a"]) == records
+
+
+def test_inmemory_scoped_read_applies_to_cross_namespace_edges():
+    adapter = InMemorySemanticaAdapter()
+    _publish(adapter, "physical/ws-a/src", "v1",
+             [GraphNode("tbl:a", "Table", {}), GraphNode("col:a", "Column", {})],
+             [GraphEdge("tbl:a", "col:a", "hasColumn", {})],
+             workspace_id="ws-a", release_id="rel-1")
+    _publish(adapter, "metrics/ws-a", "m1",
+             [GraphNode("metric:ws-a:m1", "Metric", {})], [],
+             workspace_id="ws-a", release_id="rel-1")
+    adapter.create_cross_edges("metrics/ws-a", [
+        GraphEdge("metric:ws-a:m1", "col:a", "usesColumn", {}),
+    ])
+    records = adapter.read_neighbors(["col:a"], edge_types=["usesColumn"],
+                                     direction="in", workspace_id="ws-a", release_id="rel-1")
+    assert [r["source"] for r in records] == ["metric:ws-a:m1"]
+    assert adapter.read_neighbors(["col:a"], edge_types=["usesColumn"],
+                                  direction="in", workspace_id="ws-a", release_id="rel-2") == []
+
+
+def test_graph_builder_publish_stamps_scope_properties():
+    payloads: list[dict] = []
+
+    class FakeBuilder:
+        def __init__(self, merge_entities, graph_store):
+            pass
+
+        def build(self, payload):
+            payloads.append(payload)
+
+    adapter = _graph_builder(FakeStore([]))
+    adapter._builder_type = FakeBuilder
+    stage_id = adapter.stage(
+        "physical/ws-a/src", "v1",
+        GraphProjection(
+            [GraphNode("tbl:a", "Table", {"name": "orders"}), GraphNode("col:a", "Column", {})],
+            [GraphEdge("tbl:a", "col:a", "hasColumn", {})],
+            workspace_id="ws-a", release_id="",
+        ))
+    adapter.publish(stage_id)
+    entity = payloads[0]["entities"][0]
+    assert entity["properties"]["workspace_id"] == "ws-a"
+    assert entity["properties"]["release_id"] == ""
+    assert payloads[0]["relationships"][0]["metadata"]["workspace_id"] == "ws-a"
+    assert payloads[0]["relationships"][0]["metadata"]["release_id"] == ""
+
+
+def test_graph_builder_read_neighbors_applies_explicit_scope_filter():
+    store = FakeStore([
+        {"source": "metric:ws-a:m1", "target": "col:a", "rel_type": "usesColumn",
+         "edge_properties": {}, "source_properties": {"workspace_id": "ws-a", "release_id": "rel-1"},
+         "target_properties": {"workspace_id": "ws-a", "release_id": "rel-1"}},
+        {"source": "metric:ws-b:m1", "target": "col:a", "rel_type": "usesColumn",
+         "edge_properties": {}, "source_properties": {"workspace_id": "ws-b", "release_id": "rel-1"},
+         "target_properties": {"workspace_id": "ws-a", "release_id": "rel-1"}},
+        {"source": "metric:ws-a:m2", "target": "col:a", "rel_type": "usesColumn",
+         "edge_properties": {}, "source_properties": {"workspace_id": "ws-a", "release_id": "rel-2"},
+         "target_properties": {"workspace_id": "ws-a", "release_id": "rel-1"}},
+    ])
+    adapter = _graph_builder(store)
+    records = adapter.read_neighbors(["col:a"], direction="in", workspace_id="ws-a", release_id="rel-1")
+    assert [r["source"] for r in records] == ["metric:ws-a:m1"]
+    query, params = store.calls[0]
+    assert "a.workspace_id = $ws AND b.workspace_id = $ws" in query
+    assert "a.release_id = $rel AND b.release_id = $rel" in query
+    assert params["ws"] == "ws-a" and params["rel"] == "rel-1"
+
+
+def test_graph_builder_cross_edges_persist_scope_properties():
+    store = FakeStore([{"ok": 1}])
+    adapter = _graph_builder(store)
+    adapter.create_cross_edges("metrics/ws-a", [
+        GraphEdge("metric:ws-a:m1", "col:a", "usesColumn",
+                  {"workspace_id": "ws-a", "release_id": "", "logical": "amount"}),
+    ])
+    query, params = store.calls[0]
+    assert "CREATE (a)-[r:usesColumn]->(b)" in query
+    assert "r.workspace_id = $prop_workspace_id" in query
+    assert "r.release_id = $prop_release_id" in query
+    assert "r.logical = $prop_logical" in query
+    assert params["prop_workspace_id"] == "ws-a"
+    assert params["prop_release_id"] == ""
+    assert params["prop_logical"] == "amount"

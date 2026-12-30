@@ -24,6 +24,7 @@ from ..service.internal_auth import get_struct_change_token
 
 TOKEN_HEADER = "X-Jiuwen-Struct-Change-Token"
 _SESSION_PATH = "/v1/workspaces/{workspace_id}/analysis-sessions/{session_id}"
+_PRODUCT_SESSION_PATH = "/v1/workspaces/{workspace_id}/sessions/{session_id}"
 _CURRENT_WORKSPACE_PATH = "/v1/workspaces:current?include_sources=false"
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _TIMEOUT_SECONDS = 1800
@@ -79,6 +80,8 @@ def _body(operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if key in _CONTEXT_FIELDS or key in ignored or value is None:
             continue
         if key == "analysis_id" and not str(value):
+            continue
+        if key == "forked_from" and not str(value):
             continue
         body[key] = value
     return body
@@ -175,6 +178,27 @@ class AnalysisClient:
             workspace_id=quote(workspace_id, safe=""), session_id=quote(session_id, safe=""),
         ) + ":" + quote(str(operation or ""), safe="")
         return self._request(target, "POST", path, _body(operation, arguments))
+
+    def session_release(self, session_id: str, workspace_id: str = "") -> str:
+        """Return the Release pinned by a product session (empty when unknown/unbound).
+
+        Used by the host shell-environment patch to inject ``DATASWARM_RELEASE_ID`` for
+        skills and ``dwcli`` invocations of the same session. Failures degrade to an
+        empty string for the caller's explicit environment to win.
+        """
+        sid = str(session_id or "").strip()
+        if not sid:
+            return ""
+        try:
+            target = _target()
+            workspace = self._workspace(target, str(workspace_id or "").strip())
+            path = _PRODUCT_SESSION_PATH.format(
+                workspace_id=quote(workspace, safe=""), session_id=quote(sid, safe=""),
+            )
+            data = self._request(target, "GET", path)
+        except (ValueError, RuntimeError, OSError):
+            return ""
+        return str(data.get("release_id") or "") if isinstance(data, dict) else ""
 
     def _workspace(self, target: ParseResult, workspace_id: str) -> str:
         """Return the workspace of the call.

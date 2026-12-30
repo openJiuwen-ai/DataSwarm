@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from typing import Any
 
-from dataswarm.knowledge.engine.common import timeutil
+from dataswarm.knowledge.engine.common import timeutil, workspace_context
+from dataswarm.knowledge.engine.common.meta_db import _connect, _exec, _fetch_dicts, _fetch_one_dict
 from dataswarm.knowledge.engine.metrics import store as metric_store
 from dataswarm.knowledge.engine.metrics.model import BINDING_FAILED
-from dataswarm.knowledge.engine.common.meta_db import _connect, _exec, _fetch_dicts, _fetch_one_dict
-from dataswarm.knowledge.engine.common import workspace_context
 
 from . import associations
 from .fingerprint import ChangeEvent
+
+logger = logging.getLogger(__name__)
 
 
 def propagate(source_id: str, events: list[ChangeEvent], datasource_ref: str = "", *,
@@ -99,6 +101,16 @@ def _propagate_in_transaction(source_id: str, events: list[ChangeEvent], datasou
         from .availability_impact import apply
 
         results.extend(apply(conn, workspace_id, source_id, event, affected_revisions, parsed))
+    try:
+        from ..release import binding as release_binding
+
+        unbound = release_binding.invalidate_for_events(conn, workspace_id, source_id, events)
+        if unbound:
+            logger.info("[release] 物理变更使 Binding 无法使用 source=%s releases=%s", source_id, unbound)
+    except Exception as exc:  # noqa: BLE001 - 失败状态持久化，等待后台重试
+        queued = release_binding.enqueue_retry_for_events(conn, workspace_id, source_id, events)
+        logger.warning("[release] Binding 状态更新失败，已登记重试 source=%s releases=%s error=%s",
+                       source_id, queued, type(exc).__name__)
     return results
 
 

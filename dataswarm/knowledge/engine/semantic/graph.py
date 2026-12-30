@@ -29,9 +29,27 @@ class GraphEdge:
 class GraphProjection:
     nodes: list[GraphNode] = field(default_factory=list)
     edges: list[GraphEdge] = field(default_factory=list)
+    workspace_id: str = ""
+    release_id: str = ""
 
     def node_ids(self) -> set[str]:
         return {node.id for node in self.nodes}
+
+
+def stamp_scope(projection: GraphProjection) -> GraphProjection:
+    """Return a copy whose nodes/edges carry explicit workspace/release scope properties.
+
+    Working Copy graphs use an empty ``release_id``; derived Release graphs carry
+    the Release id. Readers filter by these properties instead of trusting names
+    or physical storage layout (design 04 §1).
+    """
+    if not projection.workspace_id and not projection.release_id:
+        return projection
+    scope = {"workspace_id": projection.workspace_id, "release_id": projection.release_id}
+    nodes = [GraphNode(node.id, node.type, {**node.properties, **scope}) for node in projection.nodes]
+    edges = [GraphEdge(edge.source, edge.target, edge.type, {**edge.properties, **scope})
+             for edge in projection.edges]
+    return GraphProjection(nodes, edges, workspace_id=projection.workspace_id, release_id=projection.release_id)
 
 
 def build_projection(snapshot: MetadataSnapshot) -> GraphProjection:

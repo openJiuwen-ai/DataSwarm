@@ -5,9 +5,9 @@
 | 项 | 值 |
 |---|---|
 | 类型 | spec |
-| 关联模块 | `dataswarm/knowledge/engine/analysis/{runtime_api,contracts,fetch_service,task_store,planning,planning_stage,effort,lifecycle,worker_grants,recovery,transient,worker_materials,plugin_worker,behavior_policy,execute}.py`、`dataswarm/knowledge/service/v1/domains/analysis.py`、`dataswarm/extension/{analysis_runtime,analysis_worker}/`、`dataswarm/knowledge/client/{analysis_rail,analysis_task_tool}.py` |
-| 最近一次修订日期 | 2026-12-24 |
-| 关联 feature | [F_02](../features/F_02_analysis-session-in-knowledge-service.md)、[F_10](../features/F_10_analysis-worker-extension.md)、[F_11](../features/F_11_analysis-host-dialogue.md)、[F_13](../features/F_13_backend-system-extensions.md) |
+| 关联模块 | `dataswarm/knowledge/engine/analysis/{runtime_api,contracts,fetch_service,task_store,planning,planning_stage,effort,lifecycle,worker_grants,recovery,transient,worker_materials,plugin_worker,behavior_policy,execute}.py`、`dataswarm/knowledge/engine/release/context.py`、`dataswarm/knowledge/service/v1/domains/analysis.py`、`dataswarm/extension/{analysis_runtime,analysis_worker}/`、`dataswarm/knowledge/client/{analysis_rail,analysis_task_tool}.py` |
+| 最近一次修订日期 | 2026-12-25 |
+| 关联 feature | [F_02](../features/F_02_analysis-session-in-knowledge-service.md)、[F_10](../features/F_10_analysis-worker-extension.md)、[F_11](../features/F_11_analysis-host-dialogue.md)、[F_13](../features/F_13_backend-system-extensions.md)、[F_35](../features/F_35_analysis-chain-release-pin.md) |
 
 ## 范围 / 边界
 
@@ -31,12 +31,13 @@
 12. 服务在执行前原子登记 `pending_action` 和稳定的 `attempt_id`。续跑复用已确认的业务结果，结果不明时阻止重放。
 13. 写入受 lease 及 worker 执行身份约束；300 秒无进展的租约在 `dispatch/fetch-run` 时回收并轮换，过期返回不能提交产物。
 14. 任务因数据地图（语义快照）更新而终止时，流程给出固定的下一步指引：先收取在途任务，再结束当前分析，改用取数技能完成剩余问题。指标撤销类的终止不给出这条指引。
+15. **分析固定 Release**：分析实例 `start` 把 `release_id` 写入账本（会话已固定则拷贝会话 pin；未绑定 open 会话按 active 一次性补绑；无会话任务选定 active 一次；工作空间没有任何 Release 时为空，退回 Working Copy 活读）。每个动作（含 worker 步、恢复与报告刷新）都按账本 pin 进入固定版本上下文；Release 失效或不存在的动作在数据面之前拒绝，不静默迁移到新 active；固定版本内语义读取来自 Release 内容，物理快照/画像/维值与数据源启用状态保持活读。
 
 ## 接口契约
 
 - 知识服务持有任务、证据、全局预算与报告。`dataswarm-start` 从 `dataswarm/extension/analysis_worker/` 首次预置取数插件，尊重已有版本和后续卸载。缺少插件时可保存有效计划，返回 `analysis_worker_unavailable`，保留任务和证据。恢复插件后用 `dispatch` 派发计划或用 `fetch-run` 续跑中断任务。公开 HTTP 的 `fetch-run` 不发起推理。安装并启用 `dataswarm.analysis.worker` 后，系统插件在主管 `analysis_task` 事件内注册和启动原生 SubAgent，分别等待，按最先完成的一组交回结果。任务派发与领取额度在同一事务内完成，服务不再为同一租约启动本地 worker。AgentServer 只通过本机令牌保护的 `/v1/workspaces/{workspace_id}/analysis-sessions/{session_id}:<动作>` 与 `/v1/workspaces/{workspace_id}/analyses/{analysis_id}:<动作>` 提交业务动作和结算，服务不可用时明确失败。
 - 插件任务在派发时分配调用次数和 token 额度，未结算的额度从可用余额中扣除，实际用量在 `worker-results` 确认时计入。子 Agent 在本地逐次检查额度和截止时间，缺失用量保留估算，最后一次调用只允许完成或声明无法执行。取数插件 1.2.0 使用主管提供的 `worker_scope` 绑定当前事件，随包携带取数动作 schema。主管仍沿用原模型票据。插件批次仅支持同一会话运行期间收取，进程中断恢复不在此模式的保证范围内。
-- 内部会话协议：每次携带 `session_id/workspace_id/analysis_id`，服务端按持久 owner 校验；模型不能提交预算结算和交付确认。插件批次句柄仅在当前会话运行期间有效。服务重启沿用原账本和租约，不重置预算。
+- 内部会话协议：每次携带 `session_id/workspace_id/analysis_id`，服务端按持久 owner 校验；模型不能提交预算结算和交付确认。插件批次句柄仅在当前会话运行期间有效。服务重启沿用原账本和租约，不重置预算。宿主 `begin` 创建/读取产品会话并按工作空间 active Release 绑定；shell 环境补丁按会话绑定向子进程注入 `DATASWARM_RELEASE_ID`（见 S19/F_35）。
 
 - 会话 rail：`dataswarm/knowledge/client/analysis_rail.py` 的 `AnalysisRuntimeRail`——技能加载后暴露工具，绑定会话/空间和工具窗口，捕获模型 usage、追加状态快照并发送报告；插件调用公开的 DeepAgent Rail 接口，不再依赖基座转发文件。分析结束后，rail 不再拦截 Agent 自己发起的取数命令和发送文件；分析进行中的限制保持，分析状态查不到时保持拦截。`engine/analysis/session_runtime.py` 处理计划和授权派发，插件维护批次；`service/analysis_session.py` 接管预算准入/结算、归属和交付确认；对外接口为 `/v1/workspaces/{workspace_id}/analyses` 与 `/v1/workspaces/{workspace_id}/analysis-sessions/{session_id}:<动作>`（见 S17）。
 - 原生 HTTP：`service/v1/domains/analysis.py` 的 `/v1` 路由对接既有动作集，原生动作集为 `start/context/submit-plan/dispatch/fetch-prepare/fetch-step/fetch-run/read-results/status/finish`。
@@ -50,7 +51,7 @@
 
 ## 数据结构 / 状态机
 
-- 分析状态：`exploring → closing → delivered`（持久化于 `lifecycle.py`）。
+- 分析状态：`exploring → closing → delivered`（持久化于 `lifecycle.py`）；状态内 `release_id` 为创建时固定的语义版本编号（空串表示未固定，走 Working Copy 活读）。
 - 任务状态：`planned`（可修订草案）→ 执行中（lease/attempt）→ `completed/partial/interrupted`；`exploration_stopped` 为单任务 SQL 到限标记。
 - `BudgetLimits` + 每状态 `limits/usage`：预算真相源；`usage.sql` 全局累计审计但不用于截断所有任务。
 - `task.pending_action` 记录待确认动作。任务额度记录中的 `cursor` 仅保存投影摘要，结算后释放。旧分析可读取遗留的待确认动作，不再写入角色消息。

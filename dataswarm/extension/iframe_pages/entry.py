@@ -1,12 +1,14 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""Contribute the DataSwarm business pages and the workspace switcher to the host sidebar.
+"""Contribute the DataSwarm business pages, the workspace switcher and the task Release tag.
 
-The plugin contributes navigation, the host-managed ``Iframe`` URL and the switcher built from
-host components. The business SPA and APIs are served same-origin by the knowledge engine
-runtime; the plugin neither bundles frontend files nor starts a sidecar service.
+The plugin contributes navigation, the host-managed ``Iframe`` URL, the switcher built from host
+components, and a read-only tag in the task header naming the Release the task pinned. The business
+SPA and APIs are served same-origin by the knowledge engine runtime; the plugin neither bundles
+frontend files nor starts a sidecar service.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import urllib.parse
@@ -25,8 +27,19 @@ from jiuwenswarm.extensions_v2.webui.models import (
     UiActionOutput,
     UiRenderInput,
 )
+from jiuwenswarm.runtime.app_role import is_npc_session
+from jiuwenswarm.server.runtime.session.session_metadata import get_session_metadata
 
-from .workspaces import ACTIONS, FooterState, WorkspaceApi, WorkspaceSwitcher, footer_root
+from .workspaces import (
+    ACTIONS,
+    EngineRejected,
+    FooterState,
+    WorkspaceApi,
+    WorkspaceError,
+    WorkspaceSwitcher,
+    _text,
+    footer_root,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +49,13 @@ DEFAULT_ENGINE_PORT = "30003"
 SLOT_MENU = "application.menu"
 SLOT_MENU_MAIN = "application.menu.main"
 SLOT_FOOTER = "application.sidebar.footer"
+#: 任务对话区标题栏里标题右侧的位置：只读显示该任务绑定的 Release
+SLOT_HEADER = "conversation.header.title.after"
+
+#: 任务的第一轮对话开始时才建立版本绑定，标题栏可能略早于绑定出现：
+#: 引擎里还没有这个任务的产品会话时，按这个间隔重查几次
+_BADGE_RETRIES = 2
+_BADGE_RETRY_DELAY = 0.25
 
 MENU_INSTANCE_PREFIX = "ds.page."
 FOOTER_INSTANCE_KEY = "ds.iframe.footer"
@@ -48,6 +68,7 @@ PAGES: tuple[tuple[str, str, str, str], ...] = (
     ("glossary", "业务术语", "Business Terms", "file-text"),
     ("business-knowledge", "业务知识", "Business Knowledge", "folder-open"),
     ("semantic-browser", "本体工作台", "Ontology Workbench", "share-2"),
+    ("releases", "语义版本", "Semantic Releases", "git-branch"),
 )
 # Built-in entries sit at multiples of 100; these values place the pages between "Tasks" (100) and "Agents" (200).
 MENU_ORDER_START = 110
@@ -109,6 +130,32 @@ def _engine_public_base() -> str:
     )
 
 
+def _short_release(release_id: str, keep: int = 14) -> str:
+    """Release 短号，与语义版本页同一口径：超过 ``keep`` 个字符时截断并加省略号。"""
+    return release_id if len(release_id) <= keep else f"{release_id[:keep]}…"
+
+
+def session_badge_root(pinned: dict[str, Any]) -> RenderNode:
+    """Build the read-only text naming the Release a task pinned.
+
+    Args:
+        pinned: ``{"release_id", "status"}`` as read from the engine.
+
+    Returns:
+        The text naming the pinned Release, ``实时语义`` when the task pinned nothing (unbound
+        sessions consume the Working Copy live, F_44), or a red ``版本已失效`` when the pinned
+        Release can no longer be consumed.
+    """
+    release_id = str(pinned.get("release_id") or "")
+    if not release_id:
+        return RenderNode("Text", {"value": _text("实时语义", "Live semantics"), "size": "small", "type": "secondary"})
+    if str(pinned.get("status") or "") == "invalid":
+        return RenderNode("Text", {"value": _text("版本已失效", "Release invalid"), "size": "small", "type": "danger"})
+    short = _short_release(release_id)
+    return RenderNode(
+        "Text", {"value": _text(f"版本 {short}", f"Release {short}"), "size": "small", "type": "secondary"})
+
+
 @dataclass
 class PluginState:
     """Workspace selection and rendered slot targets of one browser connection."""
@@ -125,13 +172,15 @@ class DataSwarmIframePages:
 
     def __init__(self) -> None:
         self._states: dict[str, PluginState] = {}
-        self._workspaces = WorkspaceSwitcher(WorkspaceApi(_engine_internal_base))
+        api = WorkspaceApi(_engine_internal_base)
+        self._api = api
+        self._workspaces = WorkspaceSwitcher(api)
 
     def _state(self, connection_key: str) -> PluginState:
         return self._states.setdefault(connection_key, PluginState())
 
     def register(self, registrar: ExtensionRegistrar) -> None:
-        for slot_id in (SLOT_MENU, SLOT_MENU_MAIN, SLOT_FOOTER):
+        for slot_id in (SLOT_MENU, SLOT_MENU_MAIN, SLOT_FOOTER, SLOT_HEADER):
             registrar.register_event_handler(
                 WebUIEvent.READY.value,
                 self._make_ready(slot_id),
@@ -242,6 +291,16 @@ class DataSwarmIframePages:
                     return UiActionOutput(accepted=False, status="render_failed", code=CODE_DELIVERY_FAILED)
                 return receipt
 
+            if slot_id == SLOT_HEADER:
+                # 只读的版本标签：没有可显示的内容时保持该位置为空
+                root = await self._session_badge(request.target.session_id)
+                if root is None:
+                    return receipt
+                target = replace(request.target, package_id=package_id)
+                if not await self._render(ops, target, root):
+                    return UiActionOutput(accepted=False, status="render_failed", code=CODE_DELIVERY_FAILED)
+                return receipt
+
             target = replace(request.target, package_id=package_id, instance_key=FOOTER_INSTANCE_KEY)
             state.footer_target = target
             async with state.footer.lock:
@@ -253,6 +312,46 @@ class DataSwarmIframePages:
             return receipt
 
         return on_ready
+
+    async def _session_badge(self, session_id: str) -> RenderNode | None:
+        """Read the Release a working task pinned, as the tag to show; ``None`` when it has none.
+
+        Tasks outside every workspace and sessions that never pin a Release (group chats, agent
+        personas) show no tag. The engine is asked a few times when the task has no product session
+        yet, because the binding is created when its first turn starts; a fork shows the Release its
+        source pinned in that case—the Release the fork will bind on its first turn, the same rule
+        the engine applies.
+        """
+        metadata = get_session_metadata(session_id) or {}
+        workspace_id = str(metadata.get("workspace_id") or "")
+        forked_from = str(metadata.get("forked_from") or "").strip()
+        if (not workspace_id or is_npc_session(metadata)
+                or metadata.get("work_mode", "work") not in {"work", "code"}):
+            return None
+        for attempt in range(_BADGE_RETRIES + 1):
+            try:
+                return session_badge_root(await self._api.session_release(workspace_id, session_id))
+            except EngineRejected as exc:
+                if exc.code != "SESSION_NOT_FOUND":
+                    logger.warning("[dataswarm-iframe] session release lookup rejected: %s", exc)
+                    return None
+                if forked_from:
+                    # fork 出的任务在第一轮对话开始前还没有绑定行：显示它届时将继承的来源绑定
+                    return await self._inherited_badge(workspace_id, forked_from)
+            except WorkspaceError:
+                return None
+            # 引擎里还没有这个任务的产品会话：绑定在第一轮对话开始时才建立，稍后重查
+            if attempt < _BADGE_RETRIES:
+                await asyncio.sleep(_BADGE_RETRY_DELAY)
+        return None
+
+    async def _inherited_badge(self, workspace_id: str, forked_from: str) -> RenderNode | None:
+        """Show the Release the fork's source pinned: what the fork binds on its first turn."""
+        try:
+            return session_badge_root(await self._api.session_release(workspace_id, forked_from))
+        except (EngineRejected, WorkspaceError) as exc:
+            logger.warning("[dataswarm-iframe] fork source release lookup failed: %s", exc)
+            return None
 
     @staticmethod
     def build_main_root(state: PluginState, page_id: str) -> RenderNode:

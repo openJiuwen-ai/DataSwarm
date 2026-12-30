@@ -7,7 +7,8 @@
 | 文件 | 职责 |
 |---|---|
 | `registry.py` | 数据源类型的注册表。每种类型声明表单字段、校验规则、连接引用的写法、连通性测试、产品是否开放、使用哪个执行引擎 |
-| `store.py` | 数据源登记表 `dw_datasources` 的读写，每个工作空间的元数据库里各有一份 |
+| `store.py` | 数据源登记表 `dw_datasources` 的读写，每个工作空间的元数据库里各有一份；含 `credential_ref`/`credential_version` 与存量表补列 |
+| `credentials.py` | 凭据提供器接口：`LocalCredentialProvider` 读元库既有凭据格式，企业适配器按 `credential_ref` 取 Secret；提供器不可用 fail-closed（503） |
 | `service.py` | 数据源管理：登记、编辑、删除、连通性测试，以及查看目录、表结构和预览 |
 | `access.py` | 授权取数的统一入口。`resolve_source` 确认数据源可以使用，`read` 执行一次读取。HTTP 接口、NL2SQL、分析任务、指标查询都走这里 |
 | `context.py` | 向命令行和页面描述当前的工作空间和数据源：只给出类型、方言和库名，不带连接信息 |
@@ -38,6 +39,7 @@
 3. 一个数据源只属于一个工作空间。同一个物理库在一个工作空间里只能登记一次；删除之后的 `source_id` 不能再用。（规约 S08）
 4. 删除数据源、修改数据源的连接地址，要通过 `../semantic/source_changes.py`：登记信息的修改和它对指标、知识的影响在同一个元数据库事务里完成。直接改登记表会被 `store.update_source_row` 拒绝。（规约 S08）
 5. 密码这类敏感字段不返回给页面，也不出现在错误信息里。（安全约束）
+6. 凭据只经 `credentials.resolve_source_credential` 解析：`credential_ref` 与内联敏感字段不能同时保存；secret 变化只递增 `credential_version`，连接池按版本换代并排空旧池；Provider 不可用时返回 503，不退回缓存旧密码。
 
 ## 新增一种数据源类型
 
@@ -49,7 +51,8 @@
 
 - 一次读取做一件事，由 `operation` 说明，可选的值见「调用链」。
 - 修改数据源时类型不能改，要换类型只能删除后重新登记。
-- 敏感字段由数据源类型的 `secret_keys` 标记。返回给页面的配置经过 `public_config` 处理；编辑时敏感字段留空表示沿用原来的值；错误信息里的敏感值和连接串会被替换掉（`access.py` 的 `_redacted_detail`）。
+- 敏感字段由数据源类型的 `secret_keys` 标记。返回给页面的配置经过 `public_config` 处理，只额外暴露 `credential_ref`/`credential_version`；编辑时敏感字段留空表示沿用原来的值；错误信息里的敏感值和连接串会被替换掉（`access.py` 的 `_redacted_detail`）。
+- 个人版凭据仍保存在 `dw_datasources.config`，由 `LocalCredentialProvider` 读取；企业登记只保存 `credential_ref`，由注入的 Provider 解析，缺 Provider 时本地直接拒绝。连接器把 Provider 返回的 secret 字段叠加到 `SourceDefinition.config`，SQLAlchemy Engine 池键包含凭据版本。
 - `store.list_sources_readonly` 只读取现成的登记表，不会顺手建表或迁移数据，授权取数查找数据源时用的是它。`store.list_sources` 会先确保登记表存在。调用方已经持有工作空间上下文时，用 `store.list_sources_for_meta(metadata_db_ref, workspace_id)` 直接读取对应元库，避免按 `workspace_id` 再次解析工作空间。
 
 ## 改哪里，验证哪里

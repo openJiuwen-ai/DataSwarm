@@ -29,7 +29,7 @@ function bundle(source, root = host, webRequest) {
 
 function setup(url) {
   const { window } = new JSDOM('<div id="root"></div>', { url });
-  for (const key of ['window', 'document', 'HTMLElement', 'SVGElement', 'ShadowRoot', 'Node', 'Element', 'localStorage', 'getComputedStyle']) {
+  for (const key of ['window', 'document', 'HTMLElement', 'SVGElement', 'ShadowRoot', 'Node', 'Element', 'localStorage', 'getComputedStyle', 'MutationObserver']) {
     globalThis[key] = window[key];
   }
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -255,3 +255,113 @@ test('a data page uses the language of its URL', () => {
     window.close();
   }
 });
+
+for (const preserveOrigin of [false, true]) {
+  test(`workbench and release links select the owning menu page (preserveOrigin=${preserveOrigin})`, async (t) => {
+    const parent = setup('http://127.0.0.1:16173/');
+    if (preserveOrigin) {
+      document.head.innerHTML = '<meta name="workswarm-iframe-host-isolation" content="true">';
+    }
+    const { WebUIProvider, WebUIPageHost, WebUISlotProvider, useApplicationMenu,
+      registry, catalog, createMockTransport, createWebUIRuntime } = bundle(`
+      export { WebUIProvider } from './src/features/webui/react/WebUIProvider';
+      export { WebUIPageHost } from './src/features/webui/react/WebUINavigation';
+      export { useApplicationMenu } from './src/features/webui/react/useApplicationMenu';
+      export { WebUISlotProvider } from './src/features/webui/react/WebUISlotProvider';
+      export { componentRendererRegistry as registry } from './src/features/webui/renderer/adapters/componentRegistry';
+      export { componentCatalog as catalog } from './src/features/webui/catalog/componentCatalog';
+      export { createWebUIRuntime } from './src/features/webui/runtime';
+      export { createMockTransport } from './src/features/webui/transport';
+    `);
+    const transport = createMockTransport();
+    const runtime = createWebUIRuntime({ transport, catalog });
+    runtime.start();
+    const root = require('react-dom/client').createRoot(document.querySelector('#root'));
+    t.after(async () => {
+      globalThis.window = parent;
+      await act(async () => root.unmount());
+      runtime.dispose();
+      parent.close();
+    });
+    const packageId = 'dataswarm.iframe.pages';
+    const opened = [];
+    function MenuSelection() {
+      const { visibleItems } = useApplicationMenu({ builtinItems: [] });
+      return createElement('output', null, visibleItems.filter((item) => item.active).map((item) => item.label));
+    }
+    function Shell() {
+      const [activePage, setPage] = React.useState({ packageId, slotId: 'application.menu.main',
+        instanceKey: 'ds.page.semantic-browser', scope: 'application', sessionId: '' });
+      return createElement(WebUISlotProvider, {
+        activePage, sessionId: null, onOpenPage: (target) => { opened.push(target.instanceKey); setPage(target); },
+      }, createElement(MenuSelection), createElement(WebUIPageHost, { target: activePage }));
+    }
+    await act(async () => root.render(createElement(WebUIProvider, { runtime, registry }, createElement(Shell))));
+    let revision = 0;
+    async function renderFrame(slot, page, component, props) {
+      await act(async () => transport.injectRenderFrame({
+        target: { scope: 'application', slot_id: slot, package_id: packageId, instance_key: `ds.page.${page}` },
+        revision: ++revision, mode: 'replace', schema_version: 1, root: { component, props },
+      }));
+    }
+    await renderFrame('application.menu', 'semantic-browser', 'MenuItem', { title: 'semantic-browser', icon: 'share-2' });
+    await renderFrame('application.menu', 'releases', 'MenuItem', { title: 'releases', icon: 'git-branch' });
+    async function show(page, workspace = 'demo') {
+      assert.equal(document.querySelector('output').textContent, page);
+      const src = `http://127.0.0.1:30003/embed?page=${page}&embed=1&workspace_id=${workspace}`;
+      await renderFrame('application.menu.main', page, 'Iframe', {
+        src: { zh: `${src}&lang=zh`, en: `${src}&lang=en` }, title: page,
+      });
+      const frame = document.querySelector('iframe');
+      assert.ok(frame);
+      assert.equal(frame.getAttribute('sandbox').includes('allow-same-origin'), preserveOrigin);
+      return frame.contentWindow;
+    }
+    async function navigate(child, target, id) {
+      parent.postMessage = (data, targetOrigin) => {
+        assert.equal(targetOrigin, parent.location.origin);
+        const send = (source, sender, message = data) => parent.dispatchEvent(
+          new parent.MessageEvent('message', { source, origin: sender, data: message }),
+        );
+        // JSDOM does not apply sandbox origin isolation to synthetic MessageEvents.
+        const origin = preserveOrigin ? child.location.origin : 'null';
+        send(parent, origin);
+        send(child, 'https://other.example');
+        send(child, origin, { ...data, page: 'settings' });
+        send(child, 'null', { ...data, navNonce: 'wrong' });
+        send(child, 'null', { ...data, navNonce: undefined });
+        if (preserveOrigin) send(child, 'null');
+        send(child, origin);
+      };
+      globalThis.window = child;
+      try {
+        const { openSemanticPage } = bundle(`
+          export { openSemanticPage } from './src/features/semanticBrowser/routes';
+        `, new URL('../../../dataswarm/frontend/', import.meta.url));
+        const workspace = new URL(child.location.href).searchParams.get('workspace_id');
+        await act(async () => openSemanticPage(target, id, workspace));
+      } finally {
+        globalThis.window = parent;
+      }
+    }
+    const first = await show('semantic-browser');
+    assert.equal(new URL(first.location.href).searchParams.get('nav_origin'), parent.location.origin);
+    await navigate(first, 'releases', 'rel_selected');
+    assert.deepEqual(opened, ['ds.page.releases']);
+    const second = await show('releases');
+    assert.equal(new URL(second.location.href).searchParams.get('release'), 'rel_selected');
+    await navigate(second, 'semantic-browser', 'term:order');
+    assert.deepEqual(opened, ['ds.page.releases', 'ds.page.semantic-browser']);
+    const third = await show('semantic-browser');
+    assert.equal(new URL(third.location.href).searchParams.get('focus'), 'term:order');
+    const changed = await show('semantic-browser', 'other');
+    assert.equal(new URL(changed.location.href).searchParams.has('focus'), false);
+    // Toolbar links do not carry a specific release or catalog record.
+    await navigate(changed, 'releases', '');
+    const list = await show('releases', 'other');
+    assert.equal(new URL(list.location.href).searchParams.has('release'), false);
+    await navigate(list, 'semantic-browser', '');
+    const home = await show('semantic-browser', 'other');
+    assert.equal(new URL(home.location.href).searchParams.has('focus'), false);
+  });
+}

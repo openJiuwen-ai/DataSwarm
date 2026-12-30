@@ -410,19 +410,22 @@ def project_asset(asset: dict | None, *, adapter=None) -> dict:
             ),
         ]
         stage = graph.stage(
-            namespace, str(asset["revision"]), GraphProjection(nodes, [GraphEdge(node_id, evidence_id, "supportedBy")])
+            namespace, str(asset["revision"]),
+            GraphProjection(nodes, [GraphEdge(node_id, evidence_id, "supportedBy")],
+                            workspace_id=workspace_id, release_id=""),
         )
         graph.validate(stage)
         graph.publish(stage)
         edges = []
+        edge_scope = {"workspace_id": workspace_id, "release_id": ""}
         for key in scope.get("metric_keys") or []:
-            edges.append(GraphEdge(node_id, metric_node_id(workspace_id, key), "appliesTo"))
+            edges.append(GraphEdge(node_id, metric_node_id(workspace_id, key), "appliesTo", dict(edge_scope)))
         for key in scope.get("term_ids") or []:
-            edges.append(GraphEdge(node_id, f"term:{workspace_id}:{key}", "appliesTo"))
+            edges.append(GraphEdge(node_id, f"term:{workspace_id}:{key}", "appliesTo", dict(edge_scope)))
         for key in scope.get("entity_ids") or []:
-            edges.append(GraphEdge(node_id, f"knowledge:{workspace_id}:{key}", "appliesTo"))
+            edges.append(GraphEdge(node_id, f"knowledge:{workspace_id}:{key}", "appliesTo", dict(edge_scope)))
         for key in (scope.get("column_ids") or []) + (scope.get("table_ids") or []):
-            edges.append(GraphEdge(node_id, key, "appliesTo"))
+            edges.append(GraphEdge(node_id, key, "appliesTo", dict(edge_scope)))
         cross = graph.create_cross_edges(namespace, edges) if edges else {"created": 0, "missed": 0}
         return {"status": "published", "nodes": len(nodes), "cross_edges": cross}
     except Exception as exc:  # noqa: BLE001 — projections are reconstructible; authority is the metadata catalog

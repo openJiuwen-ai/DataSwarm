@@ -93,64 +93,69 @@ def _row_to_def(row: dict) -> MetricDef:
 
 
 def get_def(metric_id: str, *, conn: Any = None) -> MetricDef | None:
-    """按主键取指标身份。"""
-    c, own = _conn_or(conn)
-    try:
-        row = _fetch_one_dict(c, "SELECT * FROM dw_metric_defs WHERE metric_id = ?", (metric_id,))
-        return _row_to_def(row) if row else None
-    finally:
-        if own:
-            c.close()
+    """按主键取指标身份；Release/live 只切换行来源，统一走同一转换器。"""
+    from ...release import reader
+
+    def live_rows() -> list[dict]:
+        c, own = _conn_or(conn)
+        try:
+            return _fetch_dicts(c, "SELECT * FROM dw_metric_defs WHERE metric_id = ?", (metric_id,))
+        finally:
+            if own:
+                c.close()
+
+    rows = reader.current_rows("metric_defs", live_rows)
+    row = next((item for item in rows if str(item.get("metric_id") or "") == metric_id), None)
+    return _row_to_def(row) if row else None
 
 
 def get_def_by_key(workspace_id: str, metric_key: str, *, conn: Any = None) -> MetricDef | None:
-    """按 (workspace, metric_key) 取指标身份。"""
-    c, own = _conn_or(conn)
-    try:
-        row = _fetch_one_dict(
-            c,
-            "SELECT * FROM dw_metric_defs WHERE workspace_id = ? AND metric_key = ?",
-            (workspace_id, metric_key),
-        )
-        return _row_to_def(row) if row else None
-    finally:
-        if own:
-            c.close()
+    """按 (workspace, metric_key) 取指标身份；Release/live 共用行转换路径。"""
+    from ...release import reader
+
+    def live_rows() -> list[dict]:
+        c, own = _conn_or(conn)
+        try:
+            return _fetch_dicts(c, "SELECT * FROM dw_metric_defs WHERE workspace_id = ? AND metric_key = ?",
+                                (workspace_id, metric_key))
+        finally:
+            if own:
+                c.close()
+
+    rows = reader.current_rows("metric_defs", live_rows)
+    row = next((item for item in rows if item.get("workspace_id") == workspace_id and item.get("metric_key") == metric_key), None)
+    return _row_to_def(row) if row else None
 
 
 def list_defs(
     workspace_id: str, *, keyword: str | None = None, conn: Any = None
 ) -> list[MetricDef]:
-    """列出工作空间下的指标身份，可按关键词过滤。
+    """列出指标身份；Release/live 共用行来源和过滤。"""
+    from ...release import reader
 
-    Args:
-        workspace_id: 工作空间。
-        keyword: 非空时对 ``metric_key`` / ``name`` / ``description`` 做包含匹配
-            （参数化 LIKE，供管理页搜索；空白关键词等价于不过滤）。
-        conn: 可选的既有连接。
-    """
-    c, own = _conn_or(conn)
-    try:
-        text = (keyword or "").strip()
-        if text:
-            pattern = f"%{text}%"
-            rows = _fetch_dicts(
-                c,
-                "SELECT * FROM dw_metric_defs WHERE workspace_id = ?"
-                " AND (metric_key LIKE ? OR name LIKE ? OR description LIKE ?)"
-                " ORDER BY metric_key",
-                (workspace_id, pattern, pattern, pattern),
-            )
-        else:
-            rows = _fetch_dicts(
-                c,
-                "SELECT * FROM dw_metric_defs WHERE workspace_id = ? ORDER BY metric_key",
-                (workspace_id,),
-            )
-        return [_row_to_def(r) for r in rows]
-    finally:
-        if own:
-            c.close()
+    def live_rows() -> list[dict]:
+        c, own = _conn_or(conn)
+        try:
+            text = (keyword or "").strip()
+            if text:
+                pattern = f"%{text}%"
+                return _fetch_dicts(
+                    c,
+                    "SELECT * FROM dw_metric_defs WHERE workspace_id=? "
+                    "AND (metric_key LIKE ? OR name LIKE ? OR description LIKE ?) ORDER BY metric_key",
+                    (workspace_id, pattern, pattern, pattern),
+                )
+            return _fetch_dicts(c, "SELECT * FROM dw_metric_defs WHERE workspace_id=? ORDER BY metric_key",
+                                (workspace_id,))
+        finally:
+            if own:
+                c.close()
+
+    rows = reader.current_rows("metric_defs", live_rows)
+    text = (keyword or "").strip().lower()
+    return [_row_to_def(row) for row in rows
+            if row["workspace_id"] == workspace_id and (not text or any(text in str(row.get(key) or "").lower()
+                               for key in ("metric_key", "name", "description")))]
 
 
 _DEF_SORT_COLUMNS = {
@@ -381,25 +386,38 @@ def search_defs(
     Returns:
         ``(MetricDef, score, matched_on)`` 列表，按分数降序。
     """
+    from ...release import reader
+
     text = (query or "").strip()
     if not text:
         return []
     terms = [t for t in _tokenize(text) if len(t) >= 2] or [text]
-    c, own = _conn_or(conn)
-    try:
-        rows = _fetch_dicts(
-            c,
-            "SELECT d.*, r.display_name AS rev_display, r.synonyms AS rev_synonyms"
-            " FROM dw_metric_defs d"
-            " LEFT JOIN dw_metric_revisions r ON r.revision_id = d.current_revision_id"
-            " WHERE d.workspace_id = ?",
-            (workspace_id,),
-        )
-    finally:
-        if own:
-            c.close()
+
+    def live_rows() -> list[dict]:
+        c, own = _conn_or(conn)
+        try:
+            return _fetch_dicts(
+                c,
+                "SELECT d.*, r.display_name AS rev_display, r.synonyms AS rev_synonyms"
+                " FROM dw_metric_defs d LEFT JOIN dw_metric_revisions r"
+                " ON r.revision_id=d.current_revision_id WHERE d.workspace_id=?",
+                (workspace_id,),
+            )
+        finally:
+            if own:
+                c.close()
+
+    rows = reader.current_rows("metric_defs", live_rows)
+    if any("rev_display" not in row for row in rows):
+        revisions = {str(row.get("revision_id") or ""): row
+                     for row in reader.current_rows("metric_revisions", list)}
+        rows = [{**row, "rev_display": (revisions.get(str(row.get("current_revision_id") or "")) or {}).get("display_name", ""),
+                 "rev_synonyms": (revisions.get(str(row.get("current_revision_id") or "")) or {}).get("synonyms", "")}
+                for row in rows]
     scored: list[tuple[MetricDef, float, str]] = []
     for row in rows:
+        if row["workspace_id"] != workspace_id:
+            continue
         name = (row.get("rev_display") or row.get("name") or "").strip()
         key = (row.get("metric_key") or "").strip()
         synonyms = as_list(row.get("rev_synonyms"))
@@ -413,9 +431,8 @@ def search_defs(
             elif tl and tl in key.lower():
                 if score < 0.8:
                     score, matched = 0.8, "metric_key"
-            elif any(tl in str(s).lower() for s in synonyms):
-                if score < 0.7:
-                    score, matched = 0.7, "synonym"
+            elif any(tl in str(s).lower() for s in synonyms) and score < 0.7:
+                score, matched = 0.7, "synonym"
         if score > 0:
             row.pop("rev_display", None)
             row.pop("rev_synonyms", None)

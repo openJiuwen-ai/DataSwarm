@@ -638,13 +638,14 @@ class TestGroupRoutes:
         assert routes["unbind-term"]["path"].endswith("/metrics/{metric_key}/terms:unbind")
 
     def test_recall_forwards_the_selected_source(self, monkeypatch, capsys):
-        """服务端按 source_id 收窄候选；漏掉它时取数技能里的指标召回会一直失败。"""
+        """服务端按 source_id 收窄候选；召回读固定 Release，release_id 走解析链。"""
         sent = _capture(monkeypatch, _ok(candidates=[]))
         monkeypatch.setenv("JIUWENSWARM_WORKSPACE_ID", "ws1")
+        monkeypatch.setenv("DATASWARM_RELEASE_ID", "rel_1")
         code, _ = _run(capsys, ["metric-v2", "recall", "--q", "支付订单数", "--limit", "5", "--source-id", "src"])
         assert code == 0
         assert sent[0]["path"] == "/v1/workspaces/ws1/metrics/recall"
-        assert sent[0]["query"] == {"q": "支付订单数", "limit": 5, "source_id": "src"}
+        assert sent[0]["query"] == {"release_id": "rel_1", "q": "支付订单数", "limit": 5, "source_id": "src"}
 
     def test_queries_is_a_list_and_keeps_its_limit(self, monkeypatch, capsys):
         sent = _capture(monkeypatch, _ok(items=[], next_page_token=""))
@@ -759,3 +760,109 @@ def test_knowledge_engine_endpoint_precedes_legacy_port(monkeypatch):
     assert dwcli._resolve_default_base() == "https://example.invalid/engine"
     monkeypatch.setenv("DWAGENT_BASE", "http://127.0.0.1:32222")
     assert dwcli._resolve_default_base() == "http://127.0.0.1:32222"
+
+
+# --------------------------------------------------------------------------
+# 消费类命令的 release 解析链（--release-id > env > 本机 active）
+# --------------------------------------------------------------------------
+class TestReleaseResolutionChain:
+    """`glossary resolve` 消费语义内容。解析链两级（F_44）：显式 --release-id >
+    env DATASWARM_RELEASE_ID（会话链注入的绑定版本）。都不带时不注入 release_id，
+    按无版本活读调用（个人实例默认 live；企业实例 DATASWARM_REQUIRE_RELEASE 由
+    引擎拒绝）——不再读本机 active Release。"""
+
+    def _fake(self, monkeypatch):
+        sent = []
+
+        def fake(method, path, query=None, body=None, base="", idempotency_key=None):
+            sent.append({"method": method, "path": path, "query": dict(query or {})})
+            return {"status": "ok", "data": {"matches": [], "degraded": True}}
+
+        monkeypatch.setattr(dwcli, "_call_api", fake)
+        return sent
+
+    def test_explicit_flag_wins(self, capsys, monkeypatch):
+        monkeypatch.setenv("DATASWARM_RELEASE_ID", "rel_env")
+        monkeypatch.setenv(dwcli._WORKSPACE_ENV, "ws-1")
+        sent = self._fake(monkeypatch)
+        code, out = _run(capsys, ["glossary", "resolve", "--q", "x", "--release-id", "rel_flag"])
+        assert code == 0 and out["degraded"] is True
+        assert sent == [{
+            "method": "GET", "path": "/v1/workspaces/ws-1/glossary:resolve",
+            "query": {"release_id": "rel_flag", "q": "x", "limit": None},
+        }]
+
+    def test_env_backfills_when_flag_absent(self, capsys, monkeypatch):
+        monkeypatch.setenv("DATASWARM_RELEASE_ID", "rel_env")
+        monkeypatch.setenv(dwcli._WORKSPACE_ENV, "ws-1")
+        sent = self._fake(monkeypatch)
+        code, _out = _run(capsys, ["glossary", "resolve", "--q", "x"])
+        assert code == 0
+        assert sent[0]["query"]["release_id"] == "rel_env"
+
+    def test_absent_release_consumes_live_without_active_read(self, capsys, monkeypatch):
+        """都不带时不读本机 active、也不报错：不带 release_id 直接调用（活读与否由引擎决定）。"""
+        monkeypatch.delenv("DATASWARM_RELEASE_ID", raising=False)
+        monkeypatch.setenv(dwcli._WORKSPACE_ENV, "ws-1")
+        sent = self._fake(monkeypatch)
+        code, out = _run(capsys, ["glossary", "resolve", "--q", "x"])
+        assert code == 0 and out["degraded"] is True
+        assert sent == [{
+            "method": "GET", "path": "/v1/workspaces/ws-1/glossary:resolve",
+            "query": {"release_id": None, "q": "x", "limit": None},
+        }]
+
+    def _fake_body(self, monkeypatch):
+        sent = []
+
+        def fake(method, path, query=None, body=None, base="", idempotency_key=None):
+            sent.append({"method": method, "path": path, "query": dict(query or {}), "body": body})
+            return {"status": "ok", "data": {"sql": "SELECT 1", "release_id": "rel_x"}}
+
+        monkeypatch.setattr(dwcli, "_call_api", fake)
+        return sent
+
+    def test_json_body_command_gets_release_id_in_its_body(self, capsys, monkeypatch, tmp_path):
+        """metric-v2 query/explore 的 release_id 写在 JSON 正文里（接口不接受查询参数）。"""
+        monkeypatch.setenv("DATASWARM_RELEASE_ID", "rel_env")
+        monkeypatch.setenv(dwcli._WORKSPACE_ENV, "ws-1")
+        sent = self._fake_body(monkeypatch)
+        body_file = _json_file(tmp_path, {"metrics": ["commerce.gmv"], "compile_only": True})
+        code, _out = _run(capsys, ["metric-v2", "query", "--json-file", body_file])
+        assert code == 0
+        call_record = sent[0]
+        assert call_record["path"] == "/v1/workspaces/ws-1/metrics:query"
+        assert call_record["query"] == {}
+        assert call_record["body"]["release_id"] == "rel_env"
+        assert call_record["body"]["metrics"] == ["commerce.gmv"]
+
+    def test_json_body_command_consumes_live_when_no_release(self, capsys, monkeypatch, tmp_path):
+        """会话没注入版本时不写 release_id：按无版本活读调用（F_44）。"""
+        monkeypatch.delenv("DATASWARM_RELEASE_ID", raising=False)
+        monkeypatch.setenv(dwcli._WORKSPACE_ENV, "ws-1")
+        sent = self._fake_body(monkeypatch)
+        body_file = _json_file(tmp_path, {"metrics": ["commerce.gmv"], "compile_only": True})
+        code, _out = _run(capsys, ["metric-v2", "query", "--json-file", body_file])
+        assert code == 0
+        assert sent[0]["path"] == "/v1/workspaces/ws-1/metrics:query"
+        assert sent[0]["body"].get("release_id") is None
+
+    def test_json_body_command_explicit_flag_wins(self, capsys, monkeypatch, tmp_path):
+        monkeypatch.setenv("DATASWARM_RELEASE_ID", "rel_env")
+        monkeypatch.setenv(dwcli._WORKSPACE_ENV, "ws-1")
+        sent = self._fake_body(monkeypatch)
+        body_file = _json_file(tmp_path, {"question": "各区域成交额"})
+        code, _out = _run(capsys, ["metric-v2", "explore", "--json-file", body_file, "--release-id", "rel_flag"])
+        assert code == 0
+        call_record = sent[0]
+        assert call_record["path"] == "/v1/workspaces/ws-1/metrics:explore"
+        assert call_record["body"]["release_id"] == "rel_flag"
+
+    def test_metric_context_takes_release_id_as_query(self, capsys, monkeypatch):
+        monkeypatch.setenv("DATASWARM_RELEASE_ID", "rel_env")
+        monkeypatch.setenv(dwcli._WORKSPACE_ENV, "ws-1")
+        sent = self._fake(monkeypatch)
+        code, _out = _run(capsys, ["metric-v2", "context", "--key", "commerce.gmv"])
+        assert code == 0
+        assert sent[0]["path"] == "/v1/workspaces/ws-1/metrics/commerce.gmv/context"
+        assert sent[0]["query"] == {"release_id": "rel_env"}

@@ -72,7 +72,7 @@ export interface EngineRequestOptions {
   path?: Record<string, string | undefined>;
   /** 查询参数：undefined / null / 空串不会发出 */
   query?: Record<string, QueryValue>;
-  /** JSON 请求体；`undefined` 表示不带请求体 */
+  /** JSON 请求体；`Uint8Array` 作为二进制原始体发出（Content-Type 由 headers 指定）；`undefined` 表示不带请求体 */
   body?: unknown;
   signal?: AbortSignal;
   cache?: RequestCache;
@@ -176,8 +176,14 @@ export async function engineRequest<T = Record<string, unknown>>(
   const init: RequestInit = { method, headers, signal: options.signal };
   if (options.cache) init.cache = options.cache;
   if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(options.body);
+    if (options.body instanceof Uint8Array) {
+      // 二进制请求体（如 Release ZIP 上传）：Content-Type 由调用方经 headers 显式指定。
+      // 经 unknown 中转收窄 TS 5.7 的 Uint8Array 泛型拆分（ArrayBufferLike → BodyInit）
+      init.body = options.body as unknown as BodyInit;
+    } else {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(options.body);
+    }
   }
   if (method === 'POST') headers['Idempotency-Key'] = newIdempotencyKey();
 

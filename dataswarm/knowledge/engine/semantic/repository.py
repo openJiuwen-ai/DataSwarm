@@ -8,9 +8,8 @@ import unicodedata
 from datetime import datetime
 from typing import Any
 
-from dataswarm.knowledge.engine.common import timeutil
+from dataswarm.knowledge.engine.common import timeutil, workspace_context
 from dataswarm.knowledge.engine.common.meta_db import _connect, _exec, _fetch_dicts, _fetch_one_dict
-from dataswarm.knowledge.engine.common import workspace_context
 
 from .fingerprint import ChangeEvent
 from .model import JoinPathMeta, MetadataSnapshot
@@ -221,7 +220,15 @@ def published_snapshot(snapshot_id: str) -> MetadataSnapshot | None:
     return snapshot if snapshot_is_current(snapshot) else None
 
 
-def latest_published_snapshot(source_id: str) -> MetadataSnapshot | None:
+def latest_published_snapshot(source_id: str, *, join_overlay_rows: list[dict] | None = None) -> MetadataSnapshot | None:
+    """Read the newest published snapshot of ``source_id`` with the join overlay applied.
+
+    Args:
+        source_id: The source to read.
+        join_overlay_rows: Confirmation rows to overlay instead of the live ``dw_semantic_join_status``
+            table (Release 固定版本的消费读：边来自当前快照，人工确认来自发布时内容)。
+            ``None`` reads the live overlay, preserving the previous behaviour.
+    """
     _ensure()
     conn = _connect()
     try:
@@ -238,11 +245,12 @@ def latest_published_snapshot(source_id: str) -> MetadataSnapshot | None:
     snapshot = MetadataSnapshot.from_dict(json.loads(row["snapshot_json"]))
     if not snapshot_is_current(snapshot):
         return None
-    _apply_join_status_overlay(source_id, snapshot)
+    _apply_join_status_overlay(source_id, snapshot, rows=join_overlay_rows)
     return snapshot
 
 
-def _apply_join_status_overlay(source_id: str, snapshot: MetadataSnapshot) -> None:
+def _apply_join_status_overlay(source_id: str, snapshot: MetadataSnapshot,
+                               *, rows: list[dict] | None = None) -> None:
     """join 人工确认覆盖合并（快照不可变 → 覆盖层在读取时套用）。
 
     - ``verified``：join 升声明级（status=verified、evidence.level=declared、
@@ -252,10 +260,15 @@ def _apply_join_status_overlay(source_id: str, snapshot: MetadataSnapshot) -> No
     Args:
         source_id: 数据源 ID。
         snapshot: 就地修改的快照。
+        rows: 覆盖行；``None`` 读活表 ``dw_semantic_join_status``（默认），
+            传入时用给定行（Release 固定版本的发布时确认）。
     """
     try:
-        statuses = list_join_status(source_id=source_id)
-    except Exception:  # noqa: BLE001 —— 覆盖层读失败按无确认处理，不阻断快照读取
+        statuses = rows if rows is not None else list_join_status(source_id=source_id)
+    except Exception:
+        from ..release import context
+        if context.is_pinned():
+            raise
         return
     if not statuses:
         return
@@ -840,23 +853,34 @@ def get_value_dict_rows(source_ids: list[str], value_ids: list[str]) -> list[dic
 
 
 def list_join_status(source_id: str | None = None, status: str | None = None) -> list[dict]:
-    """列出 join 人工确认记录（按源/状态过滤）。"""
-    _ensure()
-    conds: list[str] = []
-    params: list[Any] = []
+    """列出 join 人工确认记录；Release/live 共用行来源和过滤路径。"""
+    from ..release import reader
+
+    def live_rows() -> list[dict]:
+        _ensure()
+        conds: list[str] = []
+        params: list[Any] = []
+        if source_id:
+            conds.append("source_id=?")
+            params.append(source_id)
+        if status:
+            conds.append("status=?")
+            params.append(status)
+        sql = "SELECT * FROM dw_semantic_join_status"
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
+        sql += " ORDER BY confirmed_at DESC LIMIT ?"
+        params.append(500)
+        conn = _connect()
+        try:
+            return _fetch_dicts(conn, sql, tuple(params))
+        finally:
+            conn.close()
+
+    rows = [dict(row) for row in reader.current_rows("semantic_join_status", live_rows)]
     if source_id:
-        conds.append("source_id=?")
-        params.append(source_id)
+        rows = [row for row in rows if str(row.get("source_id") or "") == source_id]
     if status:
-        conds.append("status=?")
-        params.append(status)
-    sql = "SELECT * FROM dw_semantic_join_status"
-    if conds:
-        sql += " WHERE " + " AND ".join(conds)
-    sql += " ORDER BY confirmed_at DESC LIMIT ?"
-    params.append(500)
-    conn = _connect()
-    try:
-        return _fetch_dicts(conn, sql, tuple(params))
-    finally:
-        conn.close()
+        rows = [row for row in rows if str(row.get("status") or "") == status]
+    rows.sort(key=lambda row: str(row.get("confirmed_at") or ""), reverse=True)
+    return rows[:500]

@@ -40,7 +40,9 @@ def seed_refs(recall_results: dict, workspace_id: str, versions: dict, source_id
             edges.append({"asset_id": asset_id, "target": ref, "type": "appliesTo", "via": "metadata"})
         queue.extend(ref for ref in scope.get("entity_ids") or [] if ref not in selected)
     graph_path, warnings = "not_required", []
-    if selected:
+    from ..release import context as release_context
+
+    if selected and not release_context.is_pinned():
         try:
             from ..semantic.semantica import from_environment
             graph = from_environment()
