@@ -172,8 +172,10 @@ def test_dwcli_resolve_matches_the_registration():
     route = dwcli.ROUTES["glossary"]["resolve"]
     operation = registry.ROUTER.match(route["method"], route["path"])[0]
     assert route["path"] == "/v1/workspaces/{workspace_id}/glossary:resolve"
-    assert set(route["query"]) == set(operation.query) == {"q", "limit"}
+    assert set(route["query"]) == set(operation.query) == {"release_id", "q", "limit"}
     assert operation.query["limit"].type == "integer" and operation.query["q"].required and not operation.listed
+    # 消费接口：可活读（F_44），命令行侧负责把会话注入的版本写进查询参数
+    assert route["resolve_release"] is True and operation.release == "optional"
 
 
 # ---------------------------------------------------------------------------
@@ -289,19 +291,29 @@ def test_listing_filters_and_pages_with_a_cursor(glossary_env):
     assert set(_term_ids("?include_deprecated=1")) == ids
 
 
-def test_resolve_returns_what_the_skill_script_reads(glossary_env):
+def _publish_release(monkeypatch, tmp_path, key: str = "publish") -> str:
+    """发布当前 Working Copy 为 Release，返回 release_id（对象存储指向临时目录）。"""
+    monkeypatch.setenv("JIUWENSWARM_RELEASE_OBJECT_DIR", str(tmp_path / "release-objects"))
+    published = data_of(call("POST", f"/v1/workspaces/{WORKSPACE}/releases:publish", body={},
+                             headers={"Idempotency-Key": key})[1])
+    return str(published["release_id"])
+
+
+def test_resolve_returns_what_the_skill_script_reads(glossary_env, monkeypatch, tmp_path):
     status_term, amount_term = seed_terms([
         {"term_id": "term_status", "name": "订单状态", "definition": "订单当前所处的阶段", "synonyms": ["订单情况"]},
         {"term_id": "term_amount", "name": "订单金额", "definition": "订单的总金额"},
     ])
+    release_id = _publish_release(monkeypatch, tmp_path)
 
-    status, payload = call("GET", f"{ROOT}:resolve?q={quote('订单情况是什么')}&limit=5")
-    assert status == 200
+    status, payload = call("GET", f"{ROOT}:resolve?release_id={release_id}&q={quote('订单情况是什么')}&limit=5")
+    assert status == 200, payload
     data = data_of(payload)
     assert set(data) == {"workspace_id", "query", "degraded", "query_vectors", "matches", "warnings"}
     assert data["workspace_id"] == WORKSPACE and data["query"] == "订单情况是什么"
-    # 向量通道没有跑成（没有索引）不影响精确别名和模糊匹配：degraded 为真并给出原因
-    assert data["degraded"] is True and data["warnings"] == ["emb_index_empty"] and data["query_vectors"] == []
+    # 固定版本模式：向量通道按版本隔离原则降级（degraded 恒真），别名精确与模糊匹配照常
+    assert data["degraded"] is True and data["query_vectors"] == []
+    assert data["warnings"] == ["release 固定版本暂无版本内向量索引，向量通道已降级"]
     assert [match["term"]["term_id"] for match in data["matches"]] == [status_term["term_id"], amount_term["term_id"]]
     hit, near = data["matches"]
     # 技能脚本读的是每个命中的 term、score、match_type
@@ -319,16 +331,42 @@ def test_resolve_returns_what_the_skill_script_reads(glossary_env):
     assert set(near["scores"]) == {"alias", "vector", "like"}
 
     # limit 是融合排序后保留的条数
-    status, payload = call("GET", f"{ROOT}:resolve?q={quote('订单情况是什么')}&limit=1")
+    status, payload = call("GET", f"{ROOT}:resolve?release_id={release_id}&q={quote('订单情况是什么')}&limit=1")
     assert [match["term"]["term_id"] for match in data_of(payload)["matches"]] == [status_term["term_id"]]
 
-    status, payload = call("GET", f"{ROOT}:resolve")
+    status, payload = call("GET", f"{ROOT}:resolve?release_id={release_id}")
     assert status == 422 and _issues(payload) == [("q", "missing")]
-    status, payload = call("GET", f"{ROOT}:resolve?q=%20%20")
+    # 不显式带版本：不再拒绝，按 Working Copy 实时活读（F_44；企业实例由引擎在 pins 处拒绝）
+    status, payload = call("GET", f"{ROOT}:resolve?q={quote('订单情况是什么')}")
+    assert status == 200, payload
+    live_data = data_of(payload)
+    assert live_data["query"] == "订单情况是什么"
+    assert live_data["matches"] and live_data["matches"][0]["match_type"] == "alias"
+    assert live_data["matches"][0]["term"]["term_id"] == status_term["term_id"]
+    status, payload = call("GET", f"{ROOT}:resolve?release_id=rel_none&q=x")
+    assert status == 404 and payload["error"]["code"] == "RELEASE_NOT_FOUND"
+    status, payload = call("GET", f"{ROOT}:resolve?release_id={release_id}&q=%20%20")
     assert status == 422 and payload["error"]["code"] == "VALIDATION_FAILED"
     assert payload["error"]["message"] == "query 不能为空"
-    status, payload = call("GET", f"{ROOT}:resolve?q=x&limit=0&scope=all")
+    status, payload = call("GET", f"{ROOT}:resolve?release_id={release_id}&q=x&limit=0&scope=all")
     assert status == 422 and _issues(payload) == [("limit", "range"), ("scope", "unknown_parameter")]
+
+
+def test_resolve_pins_the_published_state(glossary_env, monkeypatch, tmp_path):
+    """发布后再编辑 Working Copy，消费检索仍读固定版本；数据源停用实时生效。"""
+    seed_terms([
+        {"term_id": "term_status", "name": "订单状态", "definition": "订单当前所处的阶段", "synonyms": ["订单情况"]},
+    ])
+    release_id = _publish_release(monkeypatch, tmp_path)
+    # 发布后 Working Copy 新增的术语不进这个版本
+    seed_terms([
+        {"term_id": "term_late", "name": "订单金额", "definition": "订单的总金额"},
+    ])
+    data = data_of(call("GET", f"{ROOT}:resolve?release_id={release_id}&q={quote('订单金额')}")[1])
+    assert data["matches"] == [] or all(
+        match["term"]["term_id"] != "term_late" for match in data["matches"])
+    data = data_of(call("GET", f"{ROOT}:resolve?release_id={release_id}&q={quote('订单情况')}")[1])
+    assert [match["term"]["term_id"] for match in data["matches"]] == ["term_status"]
 
 
 # ---------------------------------------------------------------------------
@@ -491,17 +529,19 @@ def test_reindex_rebuilds_the_projections(glossary_env):
     assert status == 422 and _issues(payload) == [("body.force", "unknown_field")]
 
 
-def test_each_operation_checks_its_capability(glossary_env):
+def test_each_operation_checks_its_capability(glossary_env, monkeypatch, tmp_path):
     seeded = seed_terms([{"name": "订单状态", "definition": "订单当前所处的阶段", "synonyms": ["订单情况"]}])
     term_id = seeded[0]["term_id"]
     path = f"{TERMS}/{term_id}"
+    release_id = _publish_release(monkeypatch, tmp_path, key="cap-publish")
 
     for query in ("", "?status=active"):
         status, payload = call_on(router.ROUTER, "GET", f"{TERMS}{query}", principal=READER)
         assert status == 200, payload
     status, payload = call_on(router.ROUTER, "GET", path, principal=READER)
     assert status == 200 and data_of(payload)["term_id"] == term_id
-    status, payload = call_on(router.ROUTER, "GET", f"{ROOT}:resolve?q={quote('订单情况')}", principal=READER)
+    status, payload = call_on(router.ROUTER, "GET",
+                              f"{ROOT}:resolve?release_id={release_id}&q={quote('订单情况')}", principal=READER)
     assert status == 200 and data_of(payload)["matches"][0]["term"]["term_id"] == term_id
 
     for method, target, body in [

@@ -195,3 +195,36 @@ async def test_unavailable_engine_keeps_the_selection_and_offers_retry(app, monk
         assert state.dialog.error["zh"] == "无法连接知识引擎服务，请稍后重试。"
     await _act(app, state, switcher.SUBMIT, {"name": "财务"})
     assert (state.find(state.current).name, state.load_failed) == ("财务", False)
+
+
+@pytest.mark.asyncio
+async def test_session_release_reads_the_binding_then_the_release(monkeypatch):
+    calls = []
+
+    async def answer(method, path, *args, **kwargs):
+        calls.append((method, path))
+        return {"release_id": "rel_1"} if path.endswith("/sessions/task-1") else {"status": "invalid"}
+
+    api = switcher.WorkspaceApi(lambda: "http://engine")
+    monkeypatch.setattr(api, "_call", answer)
+    assert await api.session_release("ws 1", "task-1") == {"release_id": "rel_1", "status": "invalid"}
+    assert calls == [("GET", "/ws%201/sessions/task-1"), ("GET", "/ws%201/releases/rel_1")]
+
+    calls.clear()
+
+    async def unbound(method, path, *args, **kwargs):
+        calls.append((method, path))
+        return {"release_id": None}
+
+    monkeypatch.setattr(api, "_call", unbound)
+    # 任务没有绑定版本时不再查版本
+    assert await api.session_release("ws-1", "task-1") == {"release_id": None, "status": None}
+    assert calls == [("GET", "/ws-1/sessions/task-1")]
+
+
+@pytest.mark.asyncio
+async def test_session_release_reports_a_task_without_product_session(api):
+    await api.list()  # 首次读取会建立默认工作空间；之后请求才能进入该空间
+    with pytest.raises(switcher.EngineRejected) as missing:
+        await api.session_release("default-ws", "task-none")
+    assert missing.value.code == "SESSION_NOT_FOUND"

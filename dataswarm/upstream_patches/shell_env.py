@@ -4,8 +4,11 @@
 Agent 的 ``bash`` 工具最终走 openjiuwen 的 ``ShellOperation``。这一层没有按调用注入环境变量的
 入口，所以把 ``execute_cmd``、``execute_cmd_background``、``execute_cmd_stream`` 包一层：
 
-- 按当前会话所属的数据工作空间，注入 ``JIUWENSWARM_WORKSPACE_ID`` 和 ``JIUWENSWARM_SESSION_ID``。
-  ``dwcli`` 和技能脚本据此选择工作空间。
+- 按当前会话所属的数据工作空间，注入 ``JIUWENSWARM_WORKSPACE_ID`` 和 ``JIUWENSWARM_SESSION_ID``；
+  swarm 成员会话（编号形如 ``{host_session_id}:{agent_id}``）没有自己的元数据与绑定，
+  归到宿主会话注入（subagent 继承主 agent 的 Release）。
+  ``dwcli`` 和技能脚本据此选择工作空间。会话在知识引擎固定了语义 Release 时还注入
+  ``DATASWARM_RELEASE_ID``，让同一会话内所有技能与 ``dwcli`` 消费同一个固定版本。
 - 注入 ``PYTHONUTF8``、``PYTHONIOENCODING``，并把输出解码固定为 UTF-8。Windows 默认按本地代码页
   编解码，子进程里的中文参数和输出会乱码；写入端和解码端必须一致，只改一端反而更糟。
 
@@ -124,12 +127,24 @@ def _workspace_env_for_current_session() -> dict[str, str]:
 
         # cache_bust=True：workspace_id 由 gateway/app_web 进程写盘，AgentServer 的
         # 进程内 _METADATA_CACHE（无 TTL）可能缓存了写入前的旧版本，必须强制读盘。
-        workspace_id = str(
-            (get_session_metadata(sid, cache_bust=True) or {}).get("workspace_id") or ""
-        ).strip()
+        metadata = get_session_metadata(sid, cache_bust=True) or {}
+        # swarm/DeepAgent 成员会话的标识是 "{host_session_id}:{agent_id}"（openjiuwen
+        # agent_teams 的会话编号）：元数据与版本绑定都在宿主会话上。成员的 shell 命令
+        # 归到宿主会话的空间与版本绑定注入（subagent 继承主 agent 的 Release，F_44）。
+        # 产品会话编号不含冒号，这个回退不会误伤真正的会话。
+        lookup_sid = sid
+        if not metadata and ":" in sid:
+            host_sid = sid.split(":", 1)[0]
+            metadata = get_session_metadata(host_sid, cache_bust=True) or {}
+            if metadata:
+                lookup_sid = host_sid
+        workspace_id = str(metadata.get("workspace_id") or "").strip()
         if workspace_id:
             env["JIUWENSWARM_WORKSPACE_ID"] = workspace_id
             env.setdefault("JIUWENSWARM_SESSION_ID", sid)
+            release_id = _release_id_for_session(lookup_sid, workspace_id)
+            if release_id:
+                env.setdefault("DATASWARM_RELEASE_ID", release_id)
         logger.info(
             "[ShellEnv] sid=%s workspace_id=%r injected_keys=%s",
             sid, workspace_id, sorted(env),
@@ -137,6 +152,21 @@ def _workspace_env_for_current_session() -> dict[str, str]:
     except Exception:
         logger.warning("[ShellEnv] workspace env resolution failed", exc_info=True)
     return env
+
+
+def _release_id_for_session(session_id: str, workspace_id: str) -> str:
+    """Ask the knowledge service for the Release pinned by one product session.
+
+    Unavailable engine / unbound session / closed session all resolve to an empty
+    string so shell commands keep working; only a bound, active pin is injected.
+    """
+    try:
+        from dataswarm.knowledge.client.analysis_client import AnalysisClient
+
+        return AnalysisClient().session_release(session_id, workspace_id)
+    except Exception:  # shell 环境注入失败不影响命令执行
+        logger.debug("[ShellEnv] session release resolution failed", exc_info=True)
+        return ""
 
 
 def _patch_shell_operation_env() -> None:

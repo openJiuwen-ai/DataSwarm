@@ -15,6 +15,10 @@ class SourceNotFoundError(ConnectorError):
     code = "source_not_found"
 
 
+class CredentialUnavailableError(ConnectorError):
+    """凭据提供器暂时不可用或无法解析，不能退回陈旧缓存凭据建新连接。"""
+
+
 class SourceDisabledError(ConnectorError):
     code = "source_disabled"
 

@@ -600,3 +600,13 @@ def test_client_leaves_an_unknown_operation_to_the_service(engine):
     with pytest.raises(ValueError, match="接口不存在"):
         AnalysisClient().call("replay", session_id="chat", workspace_id="ws")
     assert engine.received[0][1] == "/v1/workspaces/ws/analysis-sessions/chat:replay"
+
+
+def test_client_reads_the_product_session_release(engine):
+    engine.script.append(_ok({"session_id": "s 1", "release_id": "rel_1"}))
+    assert AnalysisClient().session_release("s 1", "ws") == "rel_1"
+    assert engine.received[0][:2] == ("GET", "/v1/workspaces/ws/sessions/s%201")
+    engine.script.append(_ok({"session_id": "s2", "release_id": None}))
+    assert AnalysisClient().session_release("s2", "ws") == ""
+    engine.script.append(_error(404, "SESSION_NOT_FOUND", "会话不存在"))
+    assert AnalysisClient().session_release("s3", "ws") == ""

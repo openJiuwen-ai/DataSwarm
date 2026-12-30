@@ -6,8 +6,8 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/{access/connectors,sql,datasource/access.py}`、`dataswarm/knowledge/engine/analysis/{query_coordinator,query_store}.py`、`dataswarm/knowledge/engine/access/{sql_accounting,sql_dialect_ops}.py` |
-| 最近一次修订日期 | 2026-12-10 |
-| 关联 feature | （暂无） |
+| 最近一次修订日期 | 2026-12-25 |
+| 关联 feature | [F_37](../features/F_37_credential-provider-and-rotation.md)、[F_38](../features/F_38_physical-source-compatibility-and-release-invalidation.md) |
 
 ## 范围 / 边界
 
@@ -19,7 +19,7 @@
 
 1. 业务只读入口统一走 `datasource/access.py` 的 `resolve_source/read`；执行**必须显式传 `source_id`**，服务先校验当前工作空间归属与有效注册，再解析连接。
 2. `db_ref` 只能用于一致性校验，**不能单独授权**；工作空间可有多个接入即归属的源，无默认业务绑定。
-3. 关系库共用 `SQLAlchemyConnector` 的 Engine 缓存；元库/写入仍走 `common/db_connector`，业务读**不失败回退旧池**。
+3. 关系库共用 `SQLAlchemyConnector` 的 Engine 缓存，缓存键含数据源配置版本与凭据版本；凭据轮换建新池并淘汰、排空旧池，元库/写入仍走 `common/db_connector`，业务读**不失败回退旧池**。
 4. 源配置代次和指纹区分连接；SQLite 连接使用 `mode=ro`。
 5. SQL 执行环境由服务端返回 `source_type/engine/sql_dialect/target_sql_dialect/capabilities`；NL2SQL 不再本地解析 ref 决定方言。
 6. 目录/字段使用同一连接器；材料保留 `dataset/sql_identifier/sql_dialect/queryable`；同名 schema 与字面点号不靠裸表名猜测。
@@ -29,6 +29,8 @@
 10. `SQLAdmissionError` 把预算拒绝**原样传回**分析生命周期，不包装成可修 SQL 错误。
 11. SQL 记账走中立钩子：执行层依赖 common 回调，**不向上 import** 分析预算服务。
 12. 只读由 AST 校验强制（回归 `test_readonly_query_ast.py`），不依赖 SQL 文本约定。
+13. 数据源凭据经 `CredentialProvider` 解析：个人版读取工作空间元库既有凭据格式，企业适配器按 `credential_ref` 取当前版本；提供器不可用时返回可重试的 `CREDENTIAL_UNAVAILABLE`，不得退回缓存旧凭据建新连接。凭据与 SQL 参数不进入日志、错误消息和公开响应，只暴露 `credential_ref`/`credential_version`（F_37）。
+14. Release 发布/导入与干跑按当前活源校验引用表列存在性与工作台声明类型兼容；源不可达返回可重试的 `SOURCE_UNAVAILABLE` 且不产生写入/不标 invalid。已确认的表列删除、类型不兼容或源删改址使引用它的 active Release 永久 invalid，单向不恢复（F_38）。
 
 ## 接口契约
 

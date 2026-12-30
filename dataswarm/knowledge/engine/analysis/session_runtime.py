@@ -70,194 +70,206 @@ class AnalysisSession:
 
         def run():
             with self._data_workspace_scope():
-                body = dict(payload)
-                if {"plugin", "plugin_jobs", "grant_id"} & body.keys():
-                    raise ValueError("worker delegation is controlled by the host")
-                # Tool schema unions may populate unused optional properties with null.
-                body = {key: value for key, value in body.items() if value is not None}
-                body = {key: value for key, value in body.items() if value not in ("", {}, [])}
-                if action != "finish" and body.get("summary") == "":
-                    body.pop("summary", None)
-                if action == "start":
-                    if "limits" in body or "analysis_effort" in body:
-                        raise ValueError("分析强度由用户会话选择，不能由模型自行覆盖预算")
-                    body.pop("entry_decision", None)
-                    body["session_id"] = self.session_id
-                    body["analysis_effort"] = self.analysis_effort
-                else:
-                    if not self.analysis_id or body.get("analysis_id", self.analysis_id) != self.analysis_id:
-                        raise PermissionError("分析不属于当前运行会话")
-                    body["analysis_id"] = self.analysis_id
-                if action == "dispatch" and plugin_jobs is None:
-                    return runtime_api.worker_unavailable()
-                if action in {"fetch-prepare", "fetch-step", "fetch-run"}:
-                    # The rail already owns this session and analysis. Resolve
-                    # its current lease server-side; model echoes are optional,
-                    # while an explicitly supplied wrong lease stays rejected.
-                    from dataswarm.knowledge.engine.analysis.recovery import reclaim_expired
+                from ..release import context as release_context
 
-                    with task_store.mutate(self.analysis_id) as current:
-                        reclaim_expired(current)
-                    state = task_store.get(self.analysis_id)
-                    active = {key: task for key, task in state["tasks"].items()
-                              if task["status"] in {"running", "repairing", "interrupted"}}
-                    if (action == "fetch-run" and not active and not body.get("task_id") and state["tasks"]
-                            and not any(t["status"] == "planned" for t in state["tasks"].values())):
-                        from dataswarm.knowledge.engine.analysis.handoff import parent_feedback
-                        from dataswarm.knowledge.engine.analysis.behavior_policy import decision_hint
-
-                        return {"ok": True, "status": "completed", "pending_task_ids": [],
-                                "feedback": parent_feedback(state),
-                                "next_action": ("没有在途任务，不再fetch-run。" + decision_hint(state)
-                                    if state.get("behavior_policy_version") else
-                                    "没有在途任务；综合已有业务结论并finish，不再fetch-run。")}
-                    if not body.get("task_id") and len(active) == 1:
-                        body["task_id"] = next(iter(active))
-                    task = active.get(body.get("task_id"))
-                    completed_task = state["tasks"].get(body.get("task_id"))
-                    if task is None and not body.get("lease") and completed_task is not None:
-                        from dataswarm.knowledge.engine.analysis.evidence import usable
-
-                        if completed_task.get("completion") and completed_task["status"] in {"succeeded", "qualified"}:
-                            return {"ok": True, "status": "completed", "result": completed_task["result"],
-                                    "results": completed_task.get("results", []),
-                                    "completion": completed_task["completion"],
-                                    **({"findings": completed_task.get("findings", [])}
-                                       if completed_task["completion"]["status"] == "partial" else {}),
-                                    "acceptance_result": completed_task.get("acceptance_result"),
-                                    "needs_parent_decision": completed_task["completion"]["status"] == "partial",
-                                    "next_action": "该任务已提交完整或部分结论，不重启子任务；主管审阅缺口后决定补充探索或交付。"}
-                        if usable(completed_task):
-                            return {"ok": True, "status": "completed", "result": completed_task["result"],
-                                    "next_action": "该任务已有合格结果，不再重复执行；按当前状态继续其他任务或finish"}
-                    if task is not None and not body.get("lease"):
-                        body["lease"] = task["lease"]
-                    elif not body.get("lease"):
-                        raise ValueError(
-                            f"指定任务尚未运行或已结束；active_task_ids={list(active)}。"
-                            "按当前状态对活动task_id调用fetch-run继续隔离执行；planned任务先dispatch，完成后finish；不要编造lease"
-                        )
-                spec_path = body.pop("report_spec_path", None)
-                if spec_path and (action != "finish" or body.get("report_spec") is not None):
-                    raise ValueError("report_spec_path仅用于finish，与report_spec二选一")
-                if spec_path:
-                    folder = Path(get_user_workspace_dir()) / "artifact" / "analysis" / self.analysis_id
-                    path = Path(spec_path).resolve()
-                    if not path.is_relative_to(folder.resolve()) or path.suffix.lower() != ".json":
-                        raise ValueError(f"report_spec_path必须为本分析目录内JSON: {folder}")
-                    if path.stat().st_size > 2 * 1024 * 1024:
-                        raise ValueError("report_spec_path超过2MiB")
-                    text = path.read_text(encoding="utf-8-sig")
-                    repaired, parse_error = repair_json_arguments(text)
-                    if repaired is not None:
-                        logger.warning("[AnalysisSession] repaired malformed report_spec_path JSON; path=%s error=%s",
-                                       path, parse_error)
-                        text = repaired
-                    body["report_spec"] = json.loads(text)
-                    if not isinstance(body["report_spec"], dict):
-                        raise ValueError("report_spec必须为JSON对象")
-                report_spec = body.pop("report_spec", None)
-                if report_spec is not None and action != "finish":
-                    raise ValueError("report_spec is supported only on finish")
-                if action == "finish" and isinstance(report_spec, dict):
-                    # 模型提前闭合 report_spec 时，报告字段会落到 payload 顶层；归位到 report_spec，只记 warning。
-                    stray = [key for key in _REPORT_SPEC_ONLY_FIELDS if key in body and key not in report_spec]
-                    if stray:
-                        logger.warning("[AnalysisSession] moved misplaced report fields into report_spec: %s", stray)
-                        for key in stray:
-                            report_spec[key] = body.pop(key)
-                if action == "finish" and report_spec is not None:
-                    from dataswarm.knowledge.engine.analysis.evidence import refresh
-                    from dataswarm.knowledge.engine.analysis.report_recovery import prepare
-
-                    refresh(self.analysis_id)
-                    prepared = prepare(self.analysis_id, report_spec)
-                    if not prepared["ok"]:
-                        return prepared
-                    report_spec, gate = prepared["spec"], prepared["gate"]
-                    report_spec["status"] = gate["status"]
-                    body["report_spec"] = report_spec
-                if action == "finish" and report_spec is not None:
-                    result = runtime_api.handle(action, body, prepare_report=False)
-                elif action == "fetch-run" and plugin_jobs is not None:
-                    return runtime_api.handle(action, body, plugin_jobs=plugin_jobs)
-                elif action == "dispatch" and plugin_jobs is not None:
-                    result = runtime_api.handle(action, body, plugin=True)
-                else:
-                    result = runtime_api.handle(action, body)
-                if result.get("phase") == "closing":
-                    return result
-                if action == "submit-plan":
-                    from dataswarm.knowledge.engine.analysis.contracts import TaskBrief
-
-                    result["tasks"] = [{key: value for key, value in task.items() if key in TaskBrief.model_fields}
-                                       for task in result.get("tasks", [])]
-                if action == "status":
-                    current = task_store.get(self.analysis_id)
-                    result = {"analysis_id": self.analysis_id, "status": current["status"],
-                              "phase": current.get("phase", "exploring"), "closing_reason": current.get("closing_reason", ""),
-                              "planning_stage": current.get("planning_stage", "core"), "core_review": current.get("core_review"),
-                              "tasks": {key: {k: task.get(k) for k in ("spec", "status", "result", "results", "completion")}
-                                        for key, task in current["tasks"].items()},
-                              "usage": current["usage"], "report": current.get("report"),
-                              "perspectives": current.get("perspectives", {})}
-                    if not current["tasks"]:
-                        if current.get("context") is None:
-                            result["next_action"] = "公共召回尚未成功；调用context并提供新的attempt_id重试，成功后再submit-plan"
-                        else:
-                            result["next_action"] = "公共召回已完成；首次submit-plan一并提交intent和计划，保存后不可修改。"
-                            result["context"] = fetch_service.model_materials(current["context"])
-                if action == "start":
-                    self.analysis_id = result["analysis_id"]
-                    with task_store.mutate(self.analysis_id) as current:
-                        current["usage"].update(self._initial_usage)
-                        budget.event(current, "request", "model_usage", **self._initial_usage)
+                release_id = ""
+                if action != "start" and self.analysis_id:
                     try:
-                        result["context"] = fetch_service.model_materials(fetch_service.context({
-                            "analysis_id": self.analysis_id, "attempt_id": "public-initial"}))
-                        # The start receipt already carries these immutable
-                        # rules; do not duplicate them in its nested context.
-                        for key in ("analysis_effort", "behavior_policy_version", "behavior_policy"):
-                            result["context"].pop(key, None)
-                        from dataswarm.knowledge.engine.analysis.handoff import question_anchor
+                        release_id = str(task_store.get(self.analysis_id).get("release_id") or "")
+                    except (KeyError, ValueError, workspace_context.WorkspaceContextError):
+                        release_id = ""
+                with release_context.pinned(release_id):
+                    body = dict(payload)
+                    if {"plugin", "plugin_jobs", "grant_id"} & body.keys():
+                        raise ValueError("worker delegation is controlled by the host")
+                    # Tool schema unions may populate unused optional properties with null.
+                    body = {key: value for key, value in body.items() if value is not None}
+                    body = {key: value for key, value in body.items() if value not in ("", {}, [])}
+                    if action != "finish" and body.get("summary") == "":
+                        body.pop("summary", None)
+                    if action == "start":
+                        if "limits" in body or "analysis_effort" in body:
+                            raise ValueError("分析强度由用户会话选择，不能由模型自行覆盖预算")
+                        body.pop("entry_decision", None)
+                        body["session_id"] = self.session_id
+                        body["analysis_effort"] = self.analysis_effort
+                    else:
+                        if not self.analysis_id or body.get("analysis_id", self.analysis_id) != self.analysis_id:
+                            raise PermissionError("分析不属于当前运行会话")
+                        body["analysis_id"] = self.analysis_id
+                    if action == "dispatch" and plugin_jobs is None:
+                        return runtime_api.worker_unavailable()
+                    if action in {"fetch-prepare", "fetch-step", "fetch-run"}:
+                        # The rail already owns this session and analysis. Resolve
+                        # its current lease server-side; model echoes are optional,
+                        # while an explicitly supplied wrong lease stays rejected.
+                        from dataswarm.knowledge.engine.analysis.recovery import reclaim_expired
 
-                        result["question_anchor"] = question_anchor(task_store.get(self.analysis_id))
-                        if result["context"].get("packs") is not None:
-                            result["next_action"] = "结合公共语义，首次submit-plan一并提交intent与计划；保存后不支持修改意图。"
-                        else:
-                            result.update({key: result["context"][key] for key in (
-                                "ok", "reason", "retryable", "status", "phase", "next_action")
-                                if key in result["context"]})
-                    except (ValueError, RuntimeError, OSError) as exc:
-                        result.update(ok=False, reason="retrieval_failed", detail=str(exc),
-                                      next_action="context: use a new attempt_id to retry public retrieval")
-                elif action == "context":
-                    result = fetch_service.model_materials(result)
-                    if result.get("packs") is not None:
-                        from dataswarm.knowledge.engine.analysis.handoff import question_anchor
+                        with task_store.mutate(self.analysis_id) as current:
+                            reclaim_expired(current)
+                        state = task_store.get(self.analysis_id)
+                        active = {key: task for key, task in state["tasks"].items()
+                                  if task["status"] in {"running", "repairing", "interrupted"}}
+                        if (action == "fetch-run" and not active and not body.get("task_id") and state["tasks"]
+                                and not any(t["status"] == "planned" for t in state["tasks"].values())):
+                            from dataswarm.knowledge.engine.analysis.handoff import parent_feedback
+                            from dataswarm.knowledge.engine.analysis.behavior_policy import decision_hint
 
-                        result["question_anchor"] = question_anchor(task_store.get(self.analysis_id))
-                elif action in {"submit-plan", "dispatch"} or (
-                        action == "fetch-step" and plugin_jobs is not None and result.get("status") == "completed"):
-                    if plugin_jobs is None:
-                        return {**result, **runtime_api.worker_unavailable(), "plan_saved": True}
-                    ready = result if action == "dispatch" else fetch_service.dispatch(
-                        {"analysis_id": self.analysis_id}, plugin=True)
-                    plugin_jobs.extend(item["grant"] for item in ready.get("tasks", []))
-                    if action == "dispatch":
-                        result["tasks"] = [item["task"] for item in ready["tasks"]]
-                    result["goal_coverage"] = {f"g{i+1}": {"goal": g, "task_ids": [k for k,t in
-                        task_store.get(self.analysis_id)["tasks"].items() if f"g{i+1}" in t["spec"]["goal_ids"]]}
-                        for i,g in enumerate(task_store.get(self.analysis_id)["intent"]["goals"])}
-                elif action == "fetch-prepare" and result.get("materials"):
-                    result["materials"] = fetch_service.model_materials(result["materials"])
-                elif action == "finish" and report_spec is not None:
-                    if result.get("status") in {"partial", "failed"}:
-                        report_spec["status"] = "partial"
-                        report_spec["limitations"] = list(report_spec.get("limitations") or []) + [
-                            "尚未完成的目标：" + ", ".join(result.get("missing_goals", []))]
-                    result = fetch_service.render_report(self.analysis_id, report_spec)
-                return result
+                            return {"ok": True, "status": "completed", "pending_task_ids": [],
+                                    "feedback": parent_feedback(state),
+                                    "next_action": ("没有在途任务，不再fetch-run。" + decision_hint(state)
+                                        if state.get("behavior_policy_version") else
+                                        "没有在途任务；综合已有业务结论并finish，不再fetch-run。")}
+                        if not body.get("task_id") and len(active) == 1:
+                            body["task_id"] = next(iter(active))
+                        task = active.get(body.get("task_id"))
+                        completed_task = state["tasks"].get(body.get("task_id"))
+                        if task is None and not body.get("lease") and completed_task is not None:
+                            from dataswarm.knowledge.engine.analysis.evidence import usable
+
+                            if completed_task.get("completion") and completed_task["status"] in {"succeeded", "qualified"}:
+                                return {"ok": True, "status": "completed", "result": completed_task["result"],
+                                        "results": completed_task.get("results", []),
+                                        "completion": completed_task["completion"],
+                                        **({"findings": completed_task.get("findings", [])}
+                                           if completed_task["completion"]["status"] == "partial" else {}),
+                                        "acceptance_result": completed_task.get("acceptance_result"),
+                                        "needs_parent_decision": completed_task["completion"]["status"] == "partial",
+                                        "next_action": "该任务已提交完整或部分结论，不重启子任务；主管审阅缺口后决定补充探索或交付。"}
+                            if usable(completed_task):
+                                return {"ok": True, "status": "completed", "result": completed_task["result"],
+                                        "next_action": "该任务已有合格结果，不再重复执行；按当前状态继续其他任务或finish"}
+                        if task is not None and not body.get("lease"):
+                            body["lease"] = task["lease"]
+                        elif not body.get("lease"):
+                            raise ValueError(
+                                f"指定任务尚未运行或已结束；active_task_ids={list(active)}。"
+                                "按当前状态对活动task_id调用fetch-run继续隔离执行；planned任务先dispatch，完成后finish；不要编造lease"
+                            )
+                    spec_path = body.pop("report_spec_path", None)
+                    if spec_path and (action != "finish" or body.get("report_spec") is not None):
+                        raise ValueError("report_spec_path仅用于finish，与report_spec二选一")
+                    if spec_path:
+                        folder = Path(get_user_workspace_dir()) / "artifact" / "analysis" / self.analysis_id
+                        path = Path(spec_path).resolve()
+                        if not path.is_relative_to(folder.resolve()) or path.suffix.lower() != ".json":
+                            raise ValueError(f"report_spec_path必须为本分析目录内JSON: {folder}")
+                        if path.stat().st_size > 2 * 1024 * 1024:
+                            raise ValueError("report_spec_path超过2MiB")
+                        text = path.read_text(encoding="utf-8-sig")
+                        repaired, parse_error = repair_json_arguments(text)
+                        if repaired is not None:
+                            logger.warning("[AnalysisSession] repaired malformed report_spec_path JSON; path=%s error=%s",
+                                           path, parse_error)
+                            text = repaired
+                        body["report_spec"] = json.loads(text)
+                        if not isinstance(body["report_spec"], dict):
+                            raise ValueError("report_spec必须为JSON对象")
+                    report_spec = body.pop("report_spec", None)
+                    if report_spec is not None and action != "finish":
+                        raise ValueError("report_spec is supported only on finish")
+                    if action == "finish" and isinstance(report_spec, dict):
+                        # 模型提前闭合 report_spec 时，报告字段会落到 payload 顶层；归位到 report_spec，只记 warning。
+                        stray = [key for key in _REPORT_SPEC_ONLY_FIELDS if key in body and key not in report_spec]
+                        if stray:
+                            logger.warning("[AnalysisSession] moved misplaced report fields into report_spec: %s", stray)
+                            for key in stray:
+                                report_spec[key] = body.pop(key)
+                    if action == "finish" and report_spec is not None:
+                        from dataswarm.knowledge.engine.analysis.evidence import refresh
+                        from dataswarm.knowledge.engine.analysis.report_recovery import prepare
+
+                        refresh(self.analysis_id)
+                        prepared = prepare(self.analysis_id, report_spec)
+                        if not prepared["ok"]:
+                            return prepared
+                        report_spec, gate = prepared["spec"], prepared["gate"]
+                        report_spec["status"] = gate["status"]
+                        body["report_spec"] = report_spec
+                    if action == "finish" and report_spec is not None:
+                        result = runtime_api.handle(action, body, prepare_report=False)
+                    elif action == "fetch-run" and plugin_jobs is not None:
+                        return runtime_api.handle(action, body, plugin_jobs=plugin_jobs)
+                    elif action == "dispatch" and plugin_jobs is not None:
+                        result = runtime_api.handle(action, body, plugin=True)
+                    else:
+                        result = runtime_api.handle(action, body)
+                    if result.get("phase") == "closing":
+                        return result
+                    if action == "submit-plan":
+                        from dataswarm.knowledge.engine.analysis.contracts import TaskBrief
+
+                        result["tasks"] = [{key: value for key, value in task.items() if key in TaskBrief.model_fields}
+                                           for task in result.get("tasks", [])]
+                    if action == "status":
+                        current = task_store.get(self.analysis_id)
+                        result = {"analysis_id": self.analysis_id, "status": current["status"],
+                                  "phase": current.get("phase", "exploring"), "closing_reason": current.get("closing_reason", ""),
+                                  "planning_stage": current.get("planning_stage", "core"), "core_review": current.get("core_review"),
+                                  "tasks": {key: {k: task.get(k) for k in ("spec", "status", "result", "results", "completion")}
+                                            for key, task in current["tasks"].items()},
+                                  "usage": current["usage"], "report": current.get("report"),
+                                  "perspectives": current.get("perspectives", {})}
+                        if not current["tasks"]:
+                            if current.get("context") is None:
+                                result["next_action"] = "公共召回尚未成功；调用context并提供新的attempt_id重试，成功后再submit-plan"
+                            else:
+                                result["next_action"] = "公共召回已完成；首次submit-plan一并提交intent和计划，保存后不可修改。"
+                                result["context"] = fetch_service.model_materials(current["context"])
+                    if action == "start":
+                        self.analysis_id = result["analysis_id"]
+                        with task_store.mutate(self.analysis_id) as current:
+                            current["usage"].update(self._initial_usage)
+                            budget.event(current, "request", "model_usage", **self._initial_usage)
+                        from ..release import context as release_context
+
+                        with release_context.pinned(str(result.get("release_id") or "")):
+                            try:
+                                result["context"] = fetch_service.model_materials(fetch_service.context({
+                                    "analysis_id": self.analysis_id, "attempt_id": "public-initial"}))
+                                # The start receipt already carries these immutable
+                                # rules; do not duplicate them in its nested context.
+                                for key in ("analysis_effort", "behavior_policy_version", "behavior_policy"):
+                                    result["context"].pop(key, None)
+                                from dataswarm.knowledge.engine.analysis.handoff import question_anchor
+
+                                result["question_anchor"] = question_anchor(task_store.get(self.analysis_id))
+                                if result["context"].get("packs") is not None:
+                                    result["next_action"] = "结合公共语义，首次submit-plan一并提交intent与计划；保存后不支持修改意图。"
+                                else:
+                                    result.update({key: result["context"][key] for key in (
+                                        "ok", "reason", "retryable", "status", "phase", "next_action")
+                                        if key in result["context"]})
+                            except (ValueError, RuntimeError, OSError) as exc:
+                                result.update(ok=False, reason="retrieval_failed", detail=str(exc),
+                                              next_action="context: use a new attempt_id to retry public retrieval")
+                    elif action == "context":
+                        result = fetch_service.model_materials(result)
+                        if result.get("packs") is not None:
+                            from dataswarm.knowledge.engine.analysis.handoff import question_anchor
+
+                            result["question_anchor"] = question_anchor(task_store.get(self.analysis_id))
+                    elif action in {"submit-plan", "dispatch"} or (
+                            action == "fetch-step" and plugin_jobs is not None and result.get("status") == "completed"):
+                        if plugin_jobs is None:
+                            return {**result, **runtime_api.worker_unavailable(), "plan_saved": True}
+                        ready = result if action == "dispatch" else fetch_service.dispatch(
+                            {"analysis_id": self.analysis_id}, plugin=True)
+                        plugin_jobs.extend(item["grant"] for item in ready.get("tasks", []))
+                        if action == "dispatch":
+                            result["tasks"] = [item["task"] for item in ready["tasks"]]
+                        result["goal_coverage"] = {f"g{i+1}": {"goal": g, "task_ids": [k for k,t in
+                            task_store.get(self.analysis_id)["tasks"].items() if f"g{i+1}" in t["spec"]["goal_ids"]]}
+                            for i,g in enumerate(task_store.get(self.analysis_id)["intent"]["goals"])}
+                    elif action == "fetch-prepare" and result.get("materials"):
+                        result["materials"] = fetch_service.model_materials(result["materials"])
+                    elif action == "finish" and report_spec is not None:
+                        if result.get("status") in {"partial", "failed"}:
+                            report_spec["status"] = "partial"
+                            report_spec["limitations"] = list(report_spec.get("limitations") or []) + [
+                                "尚未完成的目标：" + ", ".join(result.get("missing_goals", []))]
+                        result = fetch_service.render_report(self.analysis_id, report_spec)
+                    return result
         try:
             from dataswarm.knowledge.engine.analysis.handoff import model_feedback, parent_report_feedback
 

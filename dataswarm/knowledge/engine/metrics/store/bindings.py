@@ -65,15 +65,19 @@ def _row_to_binding(row: dict) -> Binding:
 
 
 def list_bindings(revision_id: str, *, conn: Any = None) -> list[Binding]:
-    """列出某修订的绑定。"""
-    c, own = _conn_or(conn)
-    try:
-        rows = _fetch_dicts(
-            c, "SELECT * FROM dw_metric_bindings WHERE revision_id = ?", (revision_id,))
-        return [_row_to_binding(r) for r in rows]
-    finally:
-        if own:
-            c.close()
+    """列出某修订的绑定；Release/live 共用行转换路径。"""
+    from ...release import reader
+
+    def live_rows() -> list[dict]:
+        c, own = _conn_or(conn)
+        try:
+            return _fetch_dicts(c, "SELECT * FROM dw_metric_bindings WHERE revision_id = ?", (revision_id,))
+        finally:
+            if own:
+                c.close()
+
+    return [_row_to_binding(row) for row in reader.current_rows("metric_bindings", live_rows)
+            if str(row.get("revision_id") or "") == revision_id]
 
 
 def update_binding_status(

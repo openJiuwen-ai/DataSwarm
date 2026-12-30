@@ -48,12 +48,14 @@ from dataswarm.knowledge.engine.metrics.errors import (
     TransientError,
 )
 from dataswarm.knowledge.engine.metrics.model import Release
+from dataswarm.knowledge.engine.release import context as pin_context
+from dataswarm.knowledge.engine.release import protocol
 from dataswarm.knowledge.service.v1 import errors, retired
 from dataswarm.knowledge.service.v1.domains import metrics
 from dataswarm.knowledge.service.v1.request import Principal
 from dataswarm.knowledge.service.v1.router import ROUTER
 from dataswarm.knowledge.service.v1.schema import Field
-from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, call_on, data_of
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, call_on, data_of, import_release_package
 
 #: 指标接口的地址模板；调用时把 ``{workspace_id}`` 换成 ``default``
 TEMPLATE = "/v1/workspaces/{workspace_id}/metrics"
@@ -156,6 +158,7 @@ def workspace(tmp_path, monkeypatch) -> str:
     monkeypatch.setattr(workspace_store, "_registry_path", lambda: tmp_path / "workspaces.db")
     for name in ("JIUWENSWARM_DATASOURCE_DB", "JIUWENSWARM_ORCH_DB", "JIUWENSWARM_WORKSPACE_ID"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("JIUWENSWARM_RELEASE_OBJECT_DIR", str(tmp_path / "release-objects"))
     ensure_system_schema(database)
     return database
 
@@ -192,6 +195,14 @@ def _create(key: str = "commerce.gmv", **fields: Any) -> dict:
     status, payload = _write("POST", "", body)
     assert status == 201, payload
     return data_of(payload)
+
+
+def _release(key: str | None = None) -> str:
+    """导入一个只含一条术语的最小 Release，给消费接口（query/explore/context）做 pin。"""
+    package = protocol.new_document(terms=[{"term_id": "term_seed", "name": "成交额", "definition": "成交总额"}])
+    task, _created = import_release_package(package, key=key or f"release-{next(_KEYS)}")
+    assert task["status"] == "succeeded", task
+    return str(task["result_ref"])
 
 
 def _revisions(key: str = "commerce.gmv") -> list:
@@ -325,8 +336,10 @@ def test_every_error_code_the_engine_can_raise_is_registered():
 @pytest.mark.parametrize("failure, status, code, retryable", FAILURES, ids=[row[2] for row in FAILURES])
 def test_metric_failures_are_stable_errors(workspace, monkeypatch, failure, status, code, retryable):
     """指标模块的每一种失败对应一个固定的错误码、状态码和「能否重试」；它的说明原样给调用方。"""
+    release_id = _release()
     monkeypatch.setattr(service, "explore", _refuse(failure))
-    got, payload = call("POST", f"{BASE}:explore", {"question": "各区域的成交额", "source_id": "src"})
+    got, payload = call("POST", f"{BASE}:explore",
+                        {"release_id": release_id, "question": "各区域的成交额", "source_id": "src"})
     assert got == status
     assert payload["error"] == {"code": code, "message": "x", "retryable": retryable}
 
@@ -344,8 +357,9 @@ def test_source_failures_keep_their_meaning(workspace, monkeypatch, failure, sta
 
 
 def test_a_mistake_outside_the_metric_module_is_an_opaque_500(workspace, monkeypatch):
+    release_id = _release()
     monkeypatch.setattr(service, "explore", _refuse(RuntimeError("sqlite:///secret.db is locked")))
-    got, payload = call("POST", f"{BASE}:explore", {"question": "各区域的成交额"})
+    got, payload = call("POST", f"{BASE}:explore", {"release_id": release_id, "question": "各区域的成交额"})
     assert (got, payload["error"]) == (500, {
         "code": "INTERNAL_ERROR", "message": errors.INTERNAL_ERROR.message, "retryable": False})
 
@@ -384,14 +398,16 @@ def test_a_retried_create_writes_one_metric_and_a_changed_request_on_the_same_ke
         "details": {"field": "Idempotency-Key"}})
 
 
-@pytest.mark.parametrize("suffix, body", [
-    (":query", {"metrics": ["a.b"], "source_id": "src"}),
-    (":explore", {"question": "各区域的成交额", "source_id": "src"}),
+@pytest.mark.parametrize("suffix, body, module, name", [
+    (":query", {"metrics": ["a.b"], "source_id": "src"}, service, "query"),
+    (":explore", {"question": "各区域的成交额", "source_id": "src"}, service, "explore"),
 ])
-def test_query_and_explore_are_computations_and_need_no_idempotency_key(workspace, monkeypatch, suffix, body):
+def test_query_and_explore_are_computations_and_need_no_idempotency_key(workspace, monkeypatch, suffix, body,
+                                                                        module, name):
     """取数和探索不改动任何东西（只追加追溯记录），所以不要幂等键。"""
-    monkeypatch.setattr(service, "query" if suffix == ":query" else "explore", _refuse(ReleaseNotFound("没有已发布批次")))
-    got, payload = _write("POST", suffix, body, key="")
+    release_id = _release()
+    monkeypatch.setattr(module, name, _refuse(ReleaseNotFound("没有已发布批次")))
+    got, payload = _write("POST", suffix, {**body, "release_id": release_id}, key="")
     assert (got, payload["error"]["code"]) == (404, "RELEASE_NOT_FOUND")
 
 
@@ -611,11 +627,16 @@ def test_binding_and_unbinding_pass_the_term_to_the_engine(workspace, monkeypatc
             assert payload["error"]["message"] == expected
 
 
-def test_context_needs_a_published_batch(workspace):
+def test_context_of_an_unpublished_metric_is_empty_live_and_pinned(workspace):
+    """没有已发布修订的指标：实时读与按 release_id 固定读取都取不到上下文；未知版本 404。"""
     _create()
     got, payload = call("GET", f"{BASE}/commerce.gmv/context")
-    assert (got, payload["error"]) == (409, {
-        "code": "PROJECTION_REQUIRED", "message": "没有已发布批次，先 publish", "retryable": False})
+    assert (got, payload["error"]["code"]) == (400, "SEMANTIC_CONTEXT_EMPTY")
+    release_id = _release()
+    got, payload = call("GET", _url("/commerce.gmv/context", release_id=release_id))
+    assert (got, payload["error"]["code"]) == (400, "SEMANTIC_CONTEXT_EMPTY")
+    got, payload = call("GET", _url("/commerce.gmv/context", release_id="rel_none"))
+    assert (got, payload["error"]["code"]) == (404, "RELEASE_NOT_FOUND")
 
 
 # ---------------------------------------------------------------------------
@@ -748,7 +769,7 @@ def test_releases_are_paged_from_the_newest_with_their_member_counts(workspace):
         "unknown_filter_field", "unknown_order_field", "string_time", "unknown_time_field"])
 def test_query_rejects_what_it_does_not_declare(workspace, body, where):
     """调用方只能给结构化的规格：SQL 由服务端编译，请求体里带 SQL 或没声明的字段都被拒绝。"""
-    got, payload = call("POST", f"{BASE}:query", body)
+    got, payload = call("POST", f"{BASE}:query", {**body, "release_id": "rel-any"})
     assert (got, payload["error"]["code"], _issue(payload)) == (422, "VALIDATION_FAILED", where)
 
 
@@ -764,22 +785,30 @@ def test_query_rejects_what_it_does_not_declare(workspace, body, where):
 ], ids=["empty_metrics", "negative_limit", "limit_over_max", "top_n_without_order", "bad_direction", "reversed_time",
         "half_time"])
 def test_an_invalid_spec_keeps_the_engine_s_explanation(workspace, body, text):
-    got, payload = call("POST", f"{BASE}:query", body)
+    release_id = _release()
+    got, payload = call("POST", f"{BASE}:query", {**body, "release_id": release_id})
     assert (got, payload["error"]["code"]) == (422, "QUERY_PLAN_INVALID")
     assert text in payload["error"]["message"]
 
 
 def test_query_takes_the_spec_apart_from_the_execution_options(workspace, monkeypatch):
     seen: list[tuple] = []
-    monkeypatch.setattr(service, "query", lambda spec, ws, **k: seen.append(("query", spec, ws, k)) or _result())
-    monkeypatch.setattr(service, "compile_only",
-                        lambda spec, ws, **k: seen.append(("compile", spec, ws, k)) or _answer())
-    body = {"metrics": ["a.b"], "group_by": ["region"], "release": "rel-1", "session_id": "s1", "source_id": "src",
-            "time": {"dimension": "orders.paid_at", "start": "2026-08-01", "end": "2026-09-01", "grain": "month"},
+    pin = _release()
+    sess, sess_payload = call("POST", "/v1/workspaces/default/sessions",
+                              {"session_id": "s1", "release_id": pin}, {"Idempotency-Key": "sess-s1"})
+    assert sess == 201, sess_payload
+    monkeypatch.setattr(service, "query",
+                        lambda spec, ws, **k: seen.append(("query", spec, ws, pin_context.current_id(), k)) or _result())
+    monkeypatch.setattr(
+        service, "compile_only",
+        lambda spec, ws, **k: seen.append(("compile", spec, ws, pin_context.current_id(), k)) or _answer())
+    body = {"release_id": pin, "metrics": ["a.b"], "group_by": ["region"], "release": "rel-1",
+            "session_id": "s1", "source_id": "src",
+            "time": {"dimension": "orders.paid_at", "start": "2026-08-01", "end_exclusive": "2026-09-01", "grain": "month"},
             "filters": [{"field": "region", "value": "east"}], "order_by": [{"field": "region"}], "top_n": 3, "limit": 20}
     result = data_of(_write("POST", ":query", body)[1])
-    ((kind, spec, ws, options),) = seen
-    assert (kind, ws, options) == ("query", "default", {"session_id": "s1", "source_id": "src"})
+    ((kind, spec, ws, release_id, options),) = seen
+    assert (kind, ws, release_id, options) == ("query", "default", pin, {"session_id": "s1", "source_id": "src"})
     assert spec.to_dict() == {
         "metrics": ["a.b"], "group_by": ["region"], "filters": [{"field": "region", "op": "=", "value": "east"}],
         "time": {"dimension": "orders.paid_at", "start": "2026-08-01", "end_exclusive": "2026-09-01", "grain": "month",
@@ -788,10 +817,11 @@ def test_query_takes_the_spec_apart_from_the_execution_options(workspace, monkey
     _assert_declared(_operation("POST", ":query").response, result)
 
     seen.clear()
-    answer = data_of(_write("POST", ":query", {"metrics": ["a.b"], "compile_only": True, "time": None, "top_n": None})[1])
-    ((kind, spec, ws, options),) = seen
-    assert (kind, spec.release, spec.limit, spec.group_by, spec.time, spec.top_n) == (
-        "compile", "active", 500, (), None, None)
+    answer = data_of(_write("POST", ":query", {"release_id": pin, "metrics": ["a.b"], "compile_only": True,
+                                               "time": None, "top_n": None})[1])
+    ((kind, spec, ws, release_id, options),) = seen
+    assert (kind, release_id, spec.release, spec.limit, spec.group_by, spec.time, spec.top_n) == (
+        "compile", pin, "active", 500, (), None, None)
     assert options == {"session_id": "", "source_id": ""}
     _assert_declared(_operation("POST", ":query").response, answer)
     # 技能脚本按这些字段名读取数和编译的结果
@@ -808,20 +838,28 @@ def test_query_takes_the_spec_apart_from_the_execution_options(workspace, monkey
 
 def test_explore_passes_the_question_scope_and_source_to_the_engine(workspace, monkeypatch):
     seen: list[tuple] = []
-    monkeypatch.setattr(service, "explore", lambda *a, **k: seen.append((a, k)) or _answer("exploratory", False))
+    pin = _release()
+    def explore(*args, **kwargs):
+        assert pin_context.current_id() == kwargs["release_id"]
+        seen.append((args, kwargs))
+        return _answer("exploratory", False)
+
+    monkeypatch.setattr(service, "explore", explore)
     scope = {"tables": [{"name": "orders"}], "columns": [{"logical": "orders.region"}]}
-    explored = data_of(_write("POST", ":explore", {"question": " 各区域的订单数 ", "subgraph_scope": scope,
-                                                   "source_id": "src"})[1])
-    assert seen == [(("各区域的订单数", "default"), {"subgraph_scope": scope, "source_id": "src"})]
+    explored = data_of(_write("POST", ":explore", {"release_id": pin, "question": " 各区域的订单数 ",
+                                                   "subgraph_scope": scope, "source_id": "src"})[1])
+    assert seen == [(("各区域的订单数", "default"),
+                     {"subgraph_scope": scope, "source_id": "src", "release_id": pin})]
     assert (explored["path"], explored["authoritative"], explored["sql_executable"]) == ("exploratory", False, "SELECT 1")
     _assert_declared(_operation("POST", ":explore").response, explored)
-    data_of(_write("POST", ":explore", {"question": "订单数", "subgraph_scope": None})[1])
-    assert seen[-1][1] == {"subgraph_scope": None, "source_id": ""}
+    data_of(_write("POST", ":explore", {"release_id": pin, "question": "订单数", "subgraph_scope": None})[1])
+    assert seen[-1][1] == {"subgraph_scope": None, "source_id": "", "release_id": pin}
     got, payload = call("POST", f"{BASE}:explore", {})
-    assert (got, _issue(payload)) == (422, ("body.question", "missing"))
-    got, payload = call("POST", f"{BASE}:explore", {"question": " \t"})
+    assert (got, payload["error"]["code"]) == (422, "VALIDATION_FAILED")
+    assert {field["name"] for field in payload["error"]["details"]["fields"]} == {"body.question"}
+    got, payload = call("POST", f"{BASE}:explore", {"release_id": pin, "question": " \t"})
     assert (got, payload["error"]["message"]) == (422, "question 必填")
-    got, payload = call("POST", f"{BASE}:explore", {"question": "订单数", "scope": scope})
+    got, payload = call("POST", f"{BASE}:explore", {"release_id": pin, "question": "订单数", "scope": scope})
     assert (got, _issue(payload)) == (422, ("body.scope", "unknown_field"))
 
 
@@ -911,43 +949,55 @@ def _recall_stub(monkeypatch, candidates: list[dict]) -> None:
 def test_recall_bounds_the_number_of_candidates(workspace, monkeypatch):
     candidates = [{"metric_key": f"m{index}", "revision_id": f"r{index}"} for index in range(12)]
     _recall_stub(monkeypatch, candidates)
-    default = data_of(call("GET", _url("/recall", q="成交额"))[1])
+    release_id = _release()
+    default = data_of(call("GET", _url("/recall", q="成交额", release_id=release_id))[1])
     assert default["candidates"] == candidates[:5]
     assert (default["query"], default["channel_status"], default["warnings"]) == (
         "成交额", "ok", ["路途告警", "metric_not_published:x"])
-    assert data_of(call("GET", _url("/recall", q="成交额", limit=50))[1])["candidates"] == candidates[:10]
-    assert data_of(call("GET", _url("/recall", q="成交额", limit=2))[1])["candidates"] == candidates[:2]
-    got, payload = call("GET", _url("/recall", q="成交额", limit=0))
+    assert default["release_id"] == release_id
+    assert data_of(call("GET", _url("/recall", q="成交额", release_id=release_id, limit=50))[1])["candidates"] == candidates[:10]
+    assert data_of(call("GET", _url("/recall", q="成交额", release_id=release_id, limit=2))[1])["candidates"] == candidates[:2]
+    got, payload = call("GET", _url("/recall", q="成交额", release_id=release_id, limit=0))
     assert (got, _issue(payload)) == (422, ("limit", "range"))
+    # 不带版本按活表召回（F_44）：release_id 为空，候选与警告同源
+    live = data_of(call("GET", _url("/recall", q="成交额"))[1])
+    assert live["release_id"] == "" and live["candidates"] == candidates[:5]
+    assert live["warnings"] == ["路途告警", "metric_not_published:x"]
+    got, payload = call("GET", _url("/recall", q="成交额", release_id="rel_missing"))
+    assert (got, payload["error"]["code"]) == (404, "RELEASE_NOT_FOUND")
 
 
 def test_recall_rejects_a_question_that_is_missing_or_blank(workspace):
-    got, payload = call("GET", f"{BASE}/recall")
+    release_id = _release()
+    got, payload = call("GET", _url("/recall", release_id=release_id))
     assert (got, _issue(payload)) == (422, ("q", "missing"))
-    got, payload = call("GET", _url("/recall", q="  "))
+    got, payload = call("GET", _url("/recall", q="  ", release_id=release_id))
     assert (got, payload["error"]["message"]) == (422, "q 必填")
-    assert call("GET", _url("/recall", q="成交额", source="src"))[0] == 422
+    assert call("GET", _url("/recall", q="成交额", release_id=release_id, source="src"))[0] == 422
 
 
 def test_recall_says_so_when_the_registry_cannot_be_read(workspace, monkeypatch):
     """注册源读不到时召回通道标成 unavailable，而不是「没有指标」。"""
+    release_id = _release()
     monkeypatch.setattr(semantic_link, "resolve_source_map", _refuse(semantic_link.SourceMapUnavailable("offline")))
-    got, payload = call("GET", _url("/recall", q="成交额"))
+    got, payload = call("GET", _url("/recall", q="成交额", release_id=release_id))
     assert (got, data_of(payload)) == (200, {
         "query": "成交额", "candidates": [], "channel_status": "unavailable",
-        "warnings": ["metric_source_map_unavailable"], "workspace_id": "default"})
+        "warnings": ["metric_source_map_unavailable"], "workspace_id": "default",
+        "release_id": release_id})
 
 
 def test_recall_names_the_source_it_was_told_to_use(workspace, monkeypatch):
     seen: list[tuple] = []
+    release_id = _release()
     monkeypatch.setattr(semantic_link, "resolve_source_map", lambda ws, *, strict: _SOURCE_MAP)
     monkeypatch.setattr(recall, "recall_all",
                         lambda *a, **k: seen.append((a, k)) or {"metrics": RoadResult("metric", (), "ok")})
     monkeypatch.setattr(context_pack, "metric_candidates", lambda hits, ws, **k: seen.append((ws, k)) or ([], []))
     monkeypatch.setattr(metrics, "resolve_source", lambda source_id, **k: seen.append((source_id, k)) or SimpleNamespace(
         row={"db_ref": "sqlite:///shop.db"}))
-    call("GET", _url("/recall", q="成交额", source_id="src"))
-    call("GET", _url("/recall", q="成交额"))
+    call("GET", _url("/recall", q="成交额", release_id=release_id, source_id="src"))
+    call("GET", _url("/recall", q="成交额", release_id=release_id))
     assert seen == [
         ("src", {"workspace_id": "default"}),
         (("成交额", "default"), {"roads": ("terms", "metrics")}),
@@ -958,6 +1008,154 @@ def test_recall_names_the_source_it_was_told_to_use(workspace, monkeypatch):
 
 
 def test_recall_refuses_a_source_that_is_not_registered_before_retrieving(workspace, monkeypatch):
+    release_id = _release()
     monkeypatch.setattr(recall, "recall_all", _refuse(AssertionError("指定了数据源却先做了召回")))
-    got, payload = call("GET", _url("/recall", q="成交额", source_id="not-registered"))
+    got, payload = call("GET", _url("/recall", q="成交额", release_id=release_id, source_id="not-registered"))
     assert (got, payload["error"]["code"]) == (404, "SOURCE_NOT_FOUND")
+
+
+# ---------------------------------------------------------------------------
+# 消费接口的 Release 固定版本（G5）
+# ---------------------------------------------------------------------------
+
+
+def _sqlite_source(tmp_path: Path) -> str:
+    """登记一个带临时 sqlite 业务库的数据源 ``src``，返回它的 db_ref。"""
+    import sqlite3
+
+    from dataswarm.knowledge.engine.common.meta_db import _connect, _exec
+
+    business_db = tmp_path / "business.db"
+    with sqlite3.connect(business_db) as conn:
+        conn.execute(
+            "CREATE TABLE orders(order_id TEXT PRIMARY KEY, paid_at TEXT, region TEXT, amount_cny NUMERIC)")
+        conn.executemany("INSERT INTO orders VALUES (?,?,?,?)", [
+            ("o1", "2026-08-05", "east", 100), ("o2", "2026-08-06", "north", 200)])
+    ref = f"sqlite://{business_db}".replace("\\", "/")
+    conn = _connect()
+    try:
+        _exec(
+            conn,
+            "INSERT INTO dw_datasources (source_id, workspace_id, source_type, name, description, config, db_ref,"
+            " engine, enabled, config_version, created_at, updated_at)"
+            " VALUES ('src','default','sqlite','src','',?,?,'sqlalchemy',1,1,'t0','t0')",
+            (json.dumps({"path": str(business_db)}), ref),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return ref
+
+
+def _release_with_metric(tmp_path: Path) -> tuple[str, str]:
+    """造一个含单条已发布口径的 Release：把活表的定义/修订/绑定行做成包导入，返回 (release_id, metric_key)。"""
+    from dataswarm.knowledge.engine.common.meta_db import _connect, _fetch_dicts
+
+    _sqlite_source(tmp_path)
+    created = _create(binding={"datasource_alias": "src", "source_table": "orders"})
+    revision_id = created["revision"]["revision_id"]
+    metric_id = created["metric"]["metric_id"]
+    conn = _connect()
+    try:
+        definition = dict(_fetch_dicts(conn, "SELECT * FROM dw_metric_defs WHERE metric_id=?", (metric_id,))[0])
+        revision = dict(_fetch_dicts(conn, "SELECT * FROM dw_metric_revisions WHERE revision_id=?",
+                                     (revision_id,))[0])
+        binding = dict(_fetch_dicts(conn, "SELECT * FROM dw_metric_bindings WHERE revision_id=?",
+                                    (revision_id,))[0])
+    finally:
+        conn.close()
+    # 快照里的口径是「已发布」状态：指标身份的当前修订指向它
+    definition["current_revision_id"] = revision_id
+    definition["status"] = "active"
+    revision["status"] = "published"
+    from dataswarm.knowledge.engine.semantic import repository
+    from dataswarm.knowledge.engine.semantic.model import ColumnMeta, DataSourceMeta, MetadataSnapshot, TableMeta
+    snapshot = MetadataSnapshot(snapshot_id="ss-orders", run_id="run-orders",
+                                source=DataSourceMeta("src", "sqlite", binding["datasource_ref"]),
+                                tables=[TableMeta("src", "sqlite", "main", "orders", columns=[
+                                    ColumnMeta("src", "sqlite", "main", "orders", col, data_type=kind)
+                                    for col, kind in (("order_id", "TEXT"), ("region", "TEXT"), ("paid_at", "TEXT"),
+                                                      ("amount_cny", "NUMERIC"))])])
+    repository.save_snapshot(snapshot, "published")
+    package = protocol.from_rows({"metric_defs": [definition], "metric_revisions": [revision], "metric_bindings": [binding]})
+    task, _created = import_release_package(package, key=f"metric-release-{next(_KEYS)}")
+    assert task["status"] == "succeeded", task
+    return str(task["result_ref"]), "commerce.gmv"
+
+
+def test_release_pinned_query_compiles_from_release_content(workspace, tmp_path):
+    """metrics:query 必须带 release_id：编译口径来自 Release 内容，响应回显实际生效的版本。"""
+    release_id, metric_key = _release_with_metric(tmp_path)
+    # 不带 release_id：按活表读（F_44）；这个环境没有生效的指标发布批次，按无批次拒绝
+    got, payload = call("POST", f"{BASE}:query", {"metrics": [metric_key], "compile_only": True})
+    assert (got, payload["error"]["code"]) == (404, "RELEASE_NOT_FOUND")
+    # 未知版本：404 RELEASE_NOT_FOUND（pin 解析阶段拒绝，不进入编译）
+    got, payload = call("POST", f"{BASE}:query", {"release_id": "rel_none", "metrics": [metric_key],
+                                                  "compile_only": True})
+    assert (got, payload["error"]["code"]) == (404, "RELEASE_NOT_FOUND")
+    # 固定版本编译：口径来自 Release 内容
+    status, payload = call("POST", f"{BASE}:query", {
+        "release_id": release_id, "metrics": [metric_key], "compile_only": True, "source_id": "src",
+    })
+    assert status == 200, payload
+    answer = data_of(payload)
+    assert answer["release_id"] == release_id
+    assert answer["authoritative"] is True and answer["metric_keys"] == [metric_key]
+    assert "SUM" in answer["sql"].upper() and "orders" in answer["sql"]
+    _assert_declared(_operation("POST", ":query").response, answer)
+    # 不在固定版本里的指标：编译前拒绝（不是「没有候选」）
+    got, payload = call("POST", f"{BASE}:query", {
+        "release_id": release_id, "metrics": ["commerce.ghost"], "compile_only": True, "source_id": "src",
+    })
+    assert (got, payload["error"]["code"]) == (404, "METRIC_NOT_FOUND")
+    # 固定版本模式下不能再指定指标发布批次：口径版本由 release_id 决定
+    got, payload = call("POST", f"{BASE}:query", {
+        "release_id": release_id, "metrics": [metric_key], "release": "some-batch", "compile_only": True,
+        "source_id": "src",
+    })
+    assert (got, payload["error"]["code"]) == (422, "QUERY_PLAN_INVALID")
+    # 执行通路：服务端连业务库返回数据行（release_id 同样固定）
+    status, payload = call("POST", f"{BASE}:query", {
+        "release_id": release_id, "metrics": [metric_key], "source_id": "src",
+    })
+    assert status == 200, payload
+    result = data_of(payload)
+    assert result["release_id"] == release_id and result["row_count"] == 1
+    assert result["rows"][0]["commerce_gmv"] == 300
+
+
+def test_release_pinned_context_reads_release_content(workspace, tmp_path):
+    """metrics/{key}/context 按 release_id 读取：口径/绑定/映射来自 Release 内容。"""
+    release_id, metric_key = _release_with_metric(tmp_path)
+    got, payload = call("GET", _url(f"/{metric_key}/context", release_id=release_id))
+    assert got == 200, payload
+    data = data_of(payload)
+    assert data["release_id"] == release_id
+    context = data["context"]
+    assert context["metric_key"] == metric_key and context["operator"].lower() == "sum"
+    assert context["definition_ref"]
+    assert data["context_digest"]
+    _assert_declared(_operation("GET", "/{metric_key}/context").response, data)
+    # 不在版本里 / 版本不存在 / 缺版本
+    got, payload = call("GET", _url("/commerce.ghost/context", release_id=release_id))
+    assert (got, payload["error"]["code"]) == (400, "SEMANTIC_CONTEXT_EMPTY")
+    got, payload = call("GET", _url(f"/{metric_key}/context", release_id="rel_none"))
+    assert (got, payload["error"]["code"]) == (404, "RELEASE_NOT_FOUND")
+    # 不带版本按活表读（F_44）：活表没有生效的指标发布批次，上下文为空
+    got_live, payload_live = call("GET", _url(f"/{metric_key}/context"))
+    assert (got_live, payload_live["error"]["code"]) == (400, "SEMANTIC_CONTEXT_EMPTY")
+
+
+def test_recall_reads_the_pinned_release_metrics(workspace, tmp_path):
+    """metrics:recall 切 Release 固定内容：只召回版本里的已发布指标，不混入活表。"""
+    release_id, metric_key = _release_with_metric(tmp_path)
+    _create("commerce.extra", name="额外指标")
+    got, payload = call("GET", _url("/recall", q="成交额", release_id=release_id, source_id="src"))
+    assert got == 200, payload
+    data = data_of(payload)
+    assert data["release_id"] == release_id
+    assert [item["metric_key"] for item in data["candidates"]] == [metric_key]
+    _assert_declared(_operation("GET", "/recall").response, data)
+    got, payload = call("GET", _url("/recall", q="成交额", release_id=release_id))
+    assert got == 200, payload
+    assert [item["metric_key"] for item in data_of(payload)["candidates"]] == [metric_key]

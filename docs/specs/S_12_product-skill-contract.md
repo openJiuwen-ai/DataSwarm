@@ -6,7 +6,7 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/skills/`、`dataswarm/skill_runtime.py`、`_dw_common/scripts/dw_paths.py` |
-| 最近一次修订日期 | 2026-12-17 |
+| 最近一次修订日期 | 2026-12-30 |
 | 关联 feature | [F_03](../features/F_03_standalone-dwcli.md)、[F_13](../features/F_13_backend-system-extensions.md) |
 
 ## 范围 / 边界
@@ -33,6 +33,8 @@
 14. **行为声明对着实际存在的东西写**：命令、参数、输出字段先核实再用，禁止想当然写不存在的字段。
 
 ## dwcli 安装与调用
+
+- 消费命令沿用宿主按产品会话注入的 `DATASWARM_RELEASE_ID`，而非重新查询 active。`dw-metrics` 的 `query`（含 `--compile-only`）和 `explore` 必须指定 `--source-id`，两者职责独立。物理探查与指标编辑仍不属于固定版本消费。
 
 - `packages/dwcli/` 是 CLI 唯一实现，独立发行包 `dataswarm-cli` 仅依赖标准库；产品整包包含同一份源码。
 - 技能调用 `dwcli` / `python -m dwcli`，共享命令定位入口在 `_dw_common/scripts/dw_cli.py`；旧基座转发模块已移除。

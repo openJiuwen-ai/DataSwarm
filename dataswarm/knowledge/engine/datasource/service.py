@@ -18,13 +18,14 @@ from typing import Any
 from ..common import db as _da_db
 from . import registry as _registry
 from . import store as _store
-from ..access.connectors.errors import ConnectorError
+from ..access.connectors.errors import ConnectorError, CredentialUnavailableError
 
 logger = logging.getLogger(__name__)
 
 db_connector = _da_db.db_connector
 
 _SOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")
+_CREDENTIAL_REF_RE = re.compile(r"^[A-Za-z0-9_./:@-]{1,255}$")
 
 # 编辑态密码留空时前端携带的哨兵值（列表回显脱敏为空串，无法区分"没改"）
 _SECRET_KEEP_SENTINEL = "__KEEP__"
@@ -157,6 +158,30 @@ def _probe_blocked(adapter, config: dict) -> dict | None:
     return {"ok": False, "error_code": _classify_test_error(error), "error": error}
 
 
+def _provider_credential_config(adapter, config: dict, *, workspace_id: str, source_id: str,
+                                credential_ref: str) -> dict:
+    """Overlay provider-resolved secret fields when the source uses an external credential ref."""
+    if not credential_ref:
+        return config
+    from . import credentials
+
+    credential = credentials.get_credential_provider().get_credential(workspace_id, source_id, credential_ref)
+    merged = dict(config)
+    merged.update(dict(credential.values))
+    return merged
+
+
+def _credential_ref_error(value: str) -> str:
+    if value and not _CREDENTIAL_REF_RE.match(value):
+        return "credential_ref must be 1-255 chars of letters, digits, _ . / : @ -"
+    return ""
+
+
+def _has_inline_secrets(adapter, config: dict) -> bool:
+    secret_keys = adapter.secret_keys()
+    return any(str(config.get(key) or "").strip() for key in secret_keys)
+
+
 def _unavailable_error(adapter) -> dict | None:
     """``available=False`` 的类型（未发布/缺驱动）统一服务端拒绝，可用时返回 None。
 
@@ -221,7 +246,17 @@ def _merge_saved_secrets(adapter, params: dict) -> dict:
     source = _find_local_source(source_id, workspace_id=workspace_id) if source_id else None
     if not source:
         return params
-    saved_config = source.get("config", {})
+    saved_config = dict(source.get("config", {}))
+    if str(source.get("credential_ref") or ""):
+        from . import credentials
+
+        try:
+            credential = credentials.get_credential_provider().get_credential(
+                str(source.get("workspace_id") or ""), source_id, str(source.get("credential_ref") or ""),
+            )
+            saved_config.update(dict(credential.values))
+        except CredentialUnavailableError:
+            pass
     merged = dict(params)
     for k in secret_keys:
         if str(merged.get(k) or "").strip() == _SECRET_KEEP_SENTINEL:
@@ -347,27 +382,42 @@ def create_source(params: dict) -> dict:
     description = str(params.get("description", "")).strip()
     if len(description) > 500:
         return {"ok": False, "error": "description must be at most 500 characters"}
+    credential_ref = str(params.get("credential_ref") or "").strip()
+    if error := _credential_ref_error(credential_ref):
+        return {"ok": False, "error": error}
     config = {
-        k: v for k, v in params.items() if k not in ("source_id", "workspace_id", "type", "rebind", "description")
+        k: v for k, v in params.items()
+        if k not in ("source_id", "workspace_id", "type", "rebind", "description", "credential_ref")
     }
     # 行为开关显式落盘（缺省=开）：派生任务与前端回显都读 config，不留隐式默认
     for flag in _BEHAVIOR_FLAGS:
         config[flag] = _behavior_flag(config.get(flag))
+    if credential_ref and _has_inline_secrets(adapter, config):
+        return {"ok": False, "error_code": "CREDENTIAL_REF_CONFLICT",
+                "error": "credential_ref cannot be combined with inline secret fields"}
     db_ref = adapter.build_ref(config)
 
-    blocked = _probe_blocked(adapter, config)
+    try:
+        probe_config = _provider_credential_config(
+            adapter, config, workspace_id=workspace_id, source_id=source_id, credential_ref=credential_ref
+        )
+    except CredentialUnavailableError as exc:
+        return {"ok": False, "error_code": "CREDENTIAL_UNAVAILABLE", "error": str(exc)}
+    blocked = _probe_blocked(adapter, probe_config)
     if blocked:
         return blocked
 
     try:
+        insert_kwargs = {"workspace_id": workspace_id, "description": description}
+        if credential_ref:
+            insert_kwargs["credential_ref"] = credential_ref
         row = _store.insert_source(
             source_id,
             source_type,
             source_id,
             config,
             db_ref,
-            workspace_id=workspace_id,
-            description=description,
+            **insert_kwargs,
         )
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
@@ -466,13 +516,28 @@ def update_source(params: dict) -> dict:
     description = str(params.get("description") or "").strip()
     if len(description) > 500:
         return {"ok": False, "error": "description must be at most 500 characters"}
+    credential_supplied = "credential_ref" in params
+    credential_ref = str(params.get("credential_ref") or "").strip() if credential_supplied else ""
+    if credential_supplied and (error := _credential_ref_error(credential_ref)):
+        return {"ok": False, "error": error}
+    effective_ref = credential_ref if credential_supplied else str(existing.get("credential_ref") or "")
+    if effective_ref and _has_inline_secrets(adapter, merged):
+        return {"ok": False, "error_code": "CREDENTIAL_REF_CONFLICT",
+                "error": "credential_ref cannot be combined with inline secret fields"}
     try:
         adapter.validate(merged)
     except (ValueError, ConnectorError) as exc:
         return {"ok": False, "error": str(exc)}
     db_ref = adapter.build_ref(merged)
     readdress = not _same_physical_ref(db_ref, str(existing.get("db_ref") or ""))
-    blocked = _probe_blocked(adapter, merged)
+    try:
+        probe_config = _provider_credential_config(
+            adapter, merged, workspace_id=workspace_id or existing["workspace_id"],
+            source_id=source_id, credential_ref=effective_ref,
+        )
+    except CredentialUnavailableError as exc:
+        return {"ok": False, "error_code": "CREDENTIAL_UNAVAILABLE", "error": str(exc)}
+    blocked = _probe_blocked(adapter, probe_config)
     if blocked:
         return blocked
     if readdress:
@@ -487,14 +552,16 @@ def update_source(params: dict) -> dict:
         _invalidate_creds_cache()
         return {**result, "db_ref": db_ref, "workspace_id": workspace_id or existing["workspace_id"]}
     try:
+        update_kwargs: dict[str, Any] = {"workspace_id": workspace_id, "description": description}
+        if credential_supplied:
+            update_kwargs["credential_ref"] = credential_ref
         row = _store.update_source_row(
             source_id,
             source_type,
             source_id,
             merged,
             db_ref,
-            workspace_id=workspace_id,
-            description=description,
+            **update_kwargs,
         )
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
@@ -613,6 +680,8 @@ def list_datasources(workspace_id: str | None = None) -> dict:
                 flag: bool((source.get("config") or {}).get(flag, True))
                 for flag in _BEHAVIOR_FLAGS
             },
+            "credential_ref": str(source.get("credential_ref") or ""),
+            "credential_version": int(source.get("credential_version") or 1),
             "created_at": source.get("created_at", ""),
             "updated_at": source.get("updated_at", ""),
         }

@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -30,6 +30,7 @@ def recorded(monkeypatch):
         calls.append(("leave", wc._current_workspace_id.get()))
         wc._current_workspace_id.reset(token)
 
+    monkeypatch.setattr(jobs.release_binding_jobs, "tick", lambda ws: calls.append(("binding", ws)))
     monkeypatch.setattr(wc, "list_workspaces", lambda: workspaces)
     monkeypatch.setattr(wc, "set_current", fake_set_current)
     monkeypatch.setattr(wc, "reset", fake_reset)
@@ -42,11 +43,20 @@ def recorded(monkeypatch):
     monkeypatch.setattr(
         jobs.glossary_sync, "reconcile_tick", lambda: calls.append(("glossary", wc._current_workspace_id.get()))
     )
+    monkeypatch.setattr(
+        jobs.task_worker, "tick",
+        lambda workspace_id=None, now=None: calls.append(("tasks", wc._current_workspace_id.get())),
+    )
+    monkeypatch.setattr(
+        jobs.task_maintenance, "expire_artifacts",
+        lambda now=None: calls.append(("artifacts", wc._current_workspace_id.get())),
+    )
+    monkeypatch.setattr(jobs.task_maintenance, "cleanup_orphan_objects", lambda: calls.append(("orphans",)))
     return calls
 
 
 def test_tick_drives_all_three_jobs_in_each_workspace(recorded):
-    now = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
 
     jobs.tick(now)
 
@@ -55,12 +65,19 @@ def test_tick_drives_all_three_jobs_in_each_workspace(recorded):
         ("daily", "ecommerce"),
         ("cleanup", "ecommerce", "ecommerce"),
         ("glossary", "ecommerce"),
+        ("tasks", "ecommerce"),
+        ("binding", "ecommerce"),
+        ("artifacts", "ecommerce"),
         ("leave", "ecommerce"),
         ("enter", "bank"),
         ("daily", "bank"),
         ("cleanup", "bank", "bank"),
         ("glossary", "bank"),
+        ("tasks", "bank"),
+        ("binding", "bank"),
+        ("artifacts", "bank"),
         ("leave", "bank"),
+        ("orphans",),
     ]
     assert wc._current_workspace_id.get() is None  # 一轮结束后不残留上下文
 
@@ -79,12 +96,16 @@ def test_tick_resets_context_even_when_a_workspace_fails(recorded, monkeypatch):
 
     assert recorded == [
         ("enter", "ecommerce"),
-        ("leave", "ecommerce"),  # 失败：跳过后续两个任务，上下文照常恢复
+        ("leave", "ecommerce"),  # 失败：跳过同工作空间的后续任务，上下文照常恢复
         ("enter", "bank"),
         ("daily", "bank"),
         ("cleanup", "bank", "bank"),
         ("glossary", "bank"),
+        ("tasks", "bank"),
+        ("binding", "bank"),
+        ("artifacts", "bank"),
         ("leave", "bank"),
+        ("orphans",),
     ]
     assert wc._current_workspace_id.get() is None
 

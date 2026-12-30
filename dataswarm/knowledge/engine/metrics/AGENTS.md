@@ -12,6 +12,7 @@
 | `semantic_link/` | 指标和物理语义层之间的读取：从语义快照取表和列、校验绑定、组装指标的语义上下文 |
 | `compiler.py`、`guard.py` | 把查询规格确定性地编译成 SQL，不调用模型；对编译结果依次做只读、对象范围、口径三项校验 |
 | `service.py` | 查询的编排：`query`、`compile_only`、`explore`、`record_feedback` |
+| `release_view.py` | 仅供管理面版本图组装指标 `Bundle`；不提供独立的查询或编译实现 |
 | 接口 | HTTP 路由在 `../../service/v1/domains/metrics.py`：指标、修订、发布批次、术语绑定、查询、召回、健康检查、查询记录与反馈 |
 | `intent.py`、`context.py` | 把自然语言问题解析成查询规格（需要调用模型）；给模型准备候选指标的目录 |
 | `generator.py` | 确定性编译覆盖不到时，由模型生成 SQL 的备用通路 |
@@ -54,6 +55,8 @@ service.query / compile_only
 - 新的口径通过 `versioning/` 的 `create_revision` 创建。发布的条件在 `versioning/publish.py`：修订属于当前工作空间，没有过时，绑定已经通过校验，依赖的指标都已发布并且没有循环依赖。
 - 发布时图投影失败不影响发布，发布批次记为「投影失败」，可以重新投影。只有人工确认过的业务映射才进入正式投影。
 - 查询目前不能跨数据源，涉及的修订必须绑定在同一个数据源上；跨表的口径用衍生指标表达。
+- `/v1` 消费接口（`metrics:query`、`metrics:explore`、`metrics:getContext`、`metrics:recall`）：请求带 `release_id` 时经 `store/` 的 `reader.current_rows` 读该版本定义与口径，复用 `service.py`，不从活表回退；不带时按 Working Copy 实时消费（`service.py` 的活读编排，口径取当前生效的指标发布批次，草稿修订不上业务库；实例开启 `DATASWARM_REQUIRE_RELEASE` 时这种请求被拒，见 [F44](../../../../docs/features/F_44_clear-active-and-unbound-live-consumption.md)）。管理接口（列表/详情/修订/发布批次/术语绑定/查询记录/反馈）仍读写 Working Copy。查询日志的 `release_id` 记 ontology Release 编号，活读时为空。
+- 分析链固定版本时（`engine/release/context.py` 的 `pinned` 上下文），`store/` 的读入口（defs/revisions/bindings/concept_maps/verified_sql/releases）与 `service._resolve_release` 透明改从 Release 内容取数；新增 store 读函数若要被分析链消费，需要同样接入固定上下文分支。
 - 由模型生成 SQL 的备用通路在 `generator.py`，`explore` 也使用它。
 - `llm.py` 的 `call_llm_sync` 在模型没有配置、调用失败或超时时返回空字符串，不抛出异常，由调用方按「无法回答」处理，不能编造结果。模型配置读取引擎自己的 `knowledge.yaml`。
 
@@ -62,6 +65,7 @@ service.query / compile_only
 | 改动 | 主要验证位置 |
 |---|---|
 | 查询、编译、校验 | `tests/unit_tests/web/test_metrics_v2_e2e.py`、`test_metrics_v4_routing.py` |
+| Release 固定版本消费（`service.py`、`store/`） | `tests/unit_tests/knowledge_engine/v1/test_edke_v1_metrics.py`、`tests/unit_tests/web/test_analysis_release_pin.py` |
 | 接口 | `tests/unit_tests/knowledge_engine/v1/test_edke_v1_metrics.py`、`tests/unit_tests/web/test_metrics_v2_api.py` |
 | 意图解析、候选指标目录 | `tests/unit_tests/web/test_metrics_v3_llm.py` |
 | 绑定与发布 | `tests/unit_tests/dataagent/test_metric_binding_generation_guard.py`、`test_semantic_availability.py` |

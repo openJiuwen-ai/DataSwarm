@@ -65,7 +65,8 @@ def _ensure_table(meta_ref: str) -> None:
             conn = _connect(meta_ref)
             try:
                 _fetch_dicts(conn, f"SELECT description, workspace_id, physical_key, "
-                             f"binding_generation, current_snapshot_id FROM {_TABLE} LIMIT 1")
+                             f"binding_generation, current_snapshot_id, credential_ref, credential_version "
+                             f"FROM {_TABLE} LIMIT 1")
                 return
             except Exception:
                 _initialized_refs.discard(meta_ref)
@@ -80,7 +81,8 @@ def _ensure_table(meta_ref: str) -> None:
         conn = _connect(meta_ref)
         try:
             _fetch_dicts(conn, f"SELECT description, workspace_id, physical_key, "
-                         f"binding_generation, current_snapshot_id FROM {_TABLE} LIMIT 1")
+                         f"binding_generation, current_snapshot_id, credential_ref, credential_version "
+                         f"FROM {_TABLE} LIMIT 1")
         except Exception as exc:
             raise RuntimeError(f"metadata schema missing {_TABLE}: {exc}") from exc
         finally:
@@ -104,6 +106,8 @@ def _ensure_source_columns(meta_ref: str) -> None:
         "physical_key": "TEXT NOT NULL DEFAULT ''" if is_sqlite else "VARCHAR(73) NOT NULL DEFAULT ''",
         "binding_generation": "INTEGER NOT NULL DEFAULT 1" if is_sqlite else "BIGINT NOT NULL DEFAULT 1",
         "current_snapshot_id": "TEXT NOT NULL DEFAULT ''" if is_sqlite else "VARCHAR(200) NOT NULL DEFAULT ''",
+        "credential_ref": "TEXT NOT NULL DEFAULT ''" if is_sqlite else "VARCHAR(255) NOT NULL DEFAULT ''",
+        "credential_version": "INTEGER NOT NULL DEFAULT 1" if is_sqlite else "BIGINT NOT NULL DEFAULT 1",
     }
     conn = _connect(meta_ref)
     try:
@@ -141,6 +145,8 @@ def _row_to_source(row: dict) -> dict:
         "db_ref": row.get("db_ref", ""),
         "enabled": bool(row.get("enabled", True)),
         "config_version": int(row.get("config_version") or 1),
+        "credential_ref": str(row.get("credential_ref") or ""),
+        "credential_version": int(row.get("credential_version") or 1),
         "created_at": row.get("created_at", ""),
         "updated_at": row.get("updated_at", ""),
     }
@@ -233,7 +239,7 @@ def find_local_source(source_id: str, workspace_id: str | None = None) -> dict |
 
 def insert_source(source_id: str, source_type: str, name: str,
                   config: dict, db_ref: str, workspace_id: str | None = None,
-                  description: str = "") -> dict:
+                  description: str = "", credential_ref: str = "") -> dict:
     """插入数据源。source_id 已存在时抛 ValueError（service 层转错误 dict）。"""
     meta_ref = _resolve_db_ref(workspace_id)
     _ensure_table(meta_ref)
@@ -261,9 +267,9 @@ def insert_source(source_id: str, source_type: str, name: str,
         _exec(
             conn,
             f"INSERT INTO {_TABLE} (source_id, workspace_id, physical_key, source_type, name, description, "
-            "config, db_ref, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "config, db_ref, credential_ref, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (source_id, owner, physical_key, source_type, name, str(description or ""),
-             json.dumps(config, ensure_ascii=False), db_ref, now, now),
+             json.dumps(config, ensure_ascii=False), db_ref, str(credential_ref or ""), now, now),
         )
         conn.commit()
         return {"source_id": source_id, "db_ref": db_ref, "created_at": now}
@@ -271,10 +277,32 @@ def insert_source(source_id: str, source_type: str, name: str,
         conn.close()
 
 
+def _credentials_changed(source_type: str, old_raw, new_config: dict) -> bool:
+    """Compare secret fields only, so a pure credential rotation is distinguishable from config edits."""
+    try:
+        from . import registry
+
+        secret_keys = registry.get_source_type(source_type).secret_keys()
+    except ValueError:
+        return False
+    if not secret_keys:
+        return False
+    try:
+        old_config = _saved_config({"config": old_raw})
+    except _SavedSourceConfigError:
+        old_config = {}
+    return any(str(old_config.get(key) or "") != str(new_config.get(key) or "") for key in secret_keys)
+
+
 def update_source_row(source_id: str, source_type: str, name: str,
                       config: dict, db_ref: str, workspace_id: str | None = None,
-                      description: str = "") -> dict:
-    """整行更新（config 由 service 层完成密码保留合并后传入）。"""
+                      description: str = "", credential_ref: str | None = None) -> dict:
+    """整行更新（config 由 service 层完成密码保留合并后传入）。
+
+    Secret field changes (credential rotation) advance ``credential_version``; plain
+    credential rotation does not change ``binding_generation`` or trigger impact propagation.
+    ``credential_ref`` is only replaced when explicitly supplied.
+    """
     meta_ref = _resolve_db_ref(workspace_id)
     _ensure_table(meta_ref)
     from dataswarm.knowledge.engine.knowledge.lifecycle import source_key
@@ -283,21 +311,26 @@ def update_source_row(source_id: str, source_type: str, name: str,
     conn = _connect(meta_ref)
     try:
         existing = _fetch_one_dict(
-            conn, f"SELECT source_id, physical_key FROM {_TABLE} WHERE source_id = ?", (source_id,)
+            conn, f"SELECT source_id, physical_key, source_type, config, credential_ref, credential_version "
+            f"FROM {_TABLE} WHERE source_id = ?", (source_id,)
         )
         if not existing:
             raise ValueError(f"source not found: {source_id}")
         if existing["physical_key"] != source_key(db_ref):
             raise ValueError("physical address change requires impact propagation")
+        version = int(existing.get("credential_version") or 1)
+        if _credentials_changed(str(existing.get("source_type") or source_type), existing.get("config"), config):
+            version += 1
+        ref = str(existing.get("credential_ref") or "") if credential_ref is None else str(credential_ref or "")
         _exec(
             conn,
             f"UPDATE {_TABLE} SET source_type = ?, name = ?, description = ?, config = ?, "
-            "db_ref = ?, updated_at = ? WHERE source_id = ?",
+            "db_ref = ?, credential_ref = ?, credential_version = ?, updated_at = ? WHERE source_id = ?",
             (source_type, name, str(description or ""), json.dumps(config, ensure_ascii=False),
-             db_ref, now, source_id),
+             db_ref, ref, version, now, source_id),
         )
         conn.commit()
-        return {"source_id": source_id, "db_ref": db_ref, "updated_at": now}
+        return {"source_id": source_id, "db_ref": db_ref, "credential_version": version, "updated_at": now}
     finally:
         conn.close()
 

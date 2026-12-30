@@ -350,3 +350,15 @@ export function physicalLayer(items: BusinessItem[], data: WorkbenchData): Physi
     bindings,
   };
 }
+
+/**
+ * 工作台首载的初始选中：深链 focus 命中列表时定位该条目；focus 不在列表里
+ * （链接来自历史版本、指向草稿中已删除的知识）时置空并带回缺失标记——由界面
+ * 显式说明「不在当前草稿」，不静默换成列表第一项（那会让跳转显示成别的知识）；
+ * 无 focus 时保持选中第一项的既有惯例。
+ */
+export function resolveInitialSelection(ids: readonly string[], focus: string): { selected: string; missingFocus: string } {
+  if (!focus) return { selected: ids[0] || '', missingFocus: '' };
+  if (ids.includes(focus)) return { selected: focus, missingFocus: '' };
+  return { selected: '', missingFocus: focus };
+}

@@ -69,6 +69,22 @@ def handle(action: str, body: dict, *, prepare_report: bool = True, plugin: bool
         raise ValueError("fetch-step requires proposal or compile=true")
     if action == "fetch-step" and body.get("compile") and "proposal" in body:
         raise ValueError("fetch-step accepts compile or proposal, not both")
+    from ..common import workspace_context
+    from ..release import context as release_context
+
+    release_id = ""
+    if action != "start":
+        try:
+            release_id = str(task_store.get(str(body["analysis_id"])).get("release_id") or "")
+        except workspace_context.WorkspaceContextError:
+            release_id = ""
+    with release_context.pinned(release_id):
+        return _run_action(action, body, prepare_report=prepare_report, plugin=plugin, plugin_jobs=plugin_jobs)
+
+
+def _run_action(action: str, body: dict, *, prepare_report: bool = True, plugin: bool = False,
+                plugin_jobs: list[dict] | None = None) -> dict:
+    """Execute one validated analysis action inside its pinned Release context."""
     if action in {"submit-plan", "dispatch", "context", "fetch-prepare", "review-core"}:
         state = lifecycle.refresh(body["analysis_id"])
         if state.get("phase") == "closing":

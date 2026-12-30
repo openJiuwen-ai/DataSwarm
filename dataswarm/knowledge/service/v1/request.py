@@ -85,6 +85,8 @@ class V1Request:
         params: 查询参数和路径参数，按声明校验并填好缺省值。
         body: 请求体，按声明校验并填好缺省值。
         workspace_id: 路径里的工作空间；不属于某个工作空间的接口为空。
+        release_id: ``release="required"`` 的接口在通过解析与 pin 核验后填入的权威语义版本；
+            其余接口为空字符串。处理函数只读这个值，不自行解析 active。
         pager: 列表接口的分页器。
         response_status: 处理函数给这一次响应指定的成功状态码；``None`` 表示用接口声明的那个。
             接口有时同步完成、有时转后台时用它区分，例如 200 和 202。
@@ -105,6 +107,7 @@ class V1Request:
     params: dict[str, Any] = field(default_factory=dict)
     body: Any = field(default_factory=dict)
     workspace_id: str = ""
+    release_id: str = ""
     pager: Any = None
     response_status: int | None = None
 

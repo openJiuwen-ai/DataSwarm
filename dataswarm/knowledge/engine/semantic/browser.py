@@ -13,7 +13,8 @@ from ..analysis import evidence, task_store
 from ..analysis.trace_view import sanitize
 from ..datasource import store as source_store
 from ..glossary import db as glossary_store
-from ..knowledge import selection, store as knowledge_store
+from ..knowledge import selection
+from ..knowledge import store as knowledge_store
 from ..metrics import store as metric_store
 from . import repository
 
@@ -34,7 +35,7 @@ def _page(items: list, page: int, size: int) -> dict:
     return {"items": items[(page - 1) * size : page * size], "total": total, "page": page, "page_size": size}
 
 
-def _catalog(source_id: str = "") -> tuple[dict, dict, list[str]]:
+def _catalog(source_id: str = "", *, join_overlays: dict | None = None) -> tuple[dict, dict, list[str]]:
     workspace = workspace_context.current_workspace().workspace_id or "default"
     registered = {
         str(row["source_id"]): row for row in source_store.list_sources_readonly(workspace) if row.get("enabled", True)
@@ -45,7 +46,8 @@ def _catalog(source_id: str = "") -> tuple[dict, dict, list[str]]:
     warnings: list[str] = []
     snapshots = {}
     for sid in allowed:
-        snapshot = repository.latest_published_snapshot(sid)
+        snapshot = (repository.latest_published_snapshot(sid) if join_overlays is None else
+                    repository.latest_published_snapshot(sid, join_overlay_rows=join_overlays.get(sid, [])))
         if snapshot is not None:
             snapshots[sid] = snapshot
         else:

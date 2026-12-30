@@ -3,10 +3,10 @@
   "schemaVersion": 1,
   "package": {
     "id": "dataswarm.iframe.pages",
-    "version": "1.2.0",
+    "version": "1.5.0",
     "domain": "agentserver",
     "displayName": "DataSwarm 业务页面",
-    "description": "在宿主侧栏提供 6 个 DataSwarm 业务页面入口，主区通过受管 Iframe 加载知识引擎服务同源托管的业务页面，侧栏底部提供工作空间切换与管理。"
+    "description": "在宿主侧栏提供 7 个 DataSwarm 业务页面入口（含语义版本页），主区通过受管 Iframe 加载知识引擎服务同源托管的业务页面，侧栏底部提供工作空间切换与管理，任务对话区标题栏显示该任务绑定的语义版本（未绑定时显示实时语义）。"
   },
   "extensions": [
     {
@@ -41,6 +41,15 @@
         "type": "web.slot.contribution",
         "slot": "application.sidebar.footer",
         "order": 20,
+        "renderer": {
+          "kind": "webui-tree"
+        }
+      },
+      {
+        "id": "dataswarm.iframe.session-release",
+        "type": "web.slot.contribution",
+        "slot": "conversation.header.title.after",
+        "order": 10,
         "renderer": {
           "kind": "webui-tree"
         }

@@ -259,6 +259,14 @@ def _cross_edges(
         "metric_to_columns": [(col_node_id, edge_type)...]}``。
     """
     adapter = None
+    from ..release import context as release_context
+
+    if release_context.is_pinned():
+        # 固定版本只认 Release 内容与当前快照的元数据推导；外部图投影跟随 Working Copy，
+        # 跨版本复用会污染归因（版本内图属 G7 存储适配）。
+        expansion.graph_status = "not_required"
+        expansion.graph_path = "metadata_fallback"
+        return _cross_edges_from_metadata(workspace_id, term_ids, metric_keys, column_ids)
     try:
         adapter = from_environment()
     except Exception:  # noqa: BLE001 —— Neo4j 未配置/不可达：推导路接管

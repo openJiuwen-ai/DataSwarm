@@ -14,11 +14,17 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from dataswarm.knowledge.engine.common.schema.ensure import ensure_system_schema
 from dataswarm.knowledge.engine.metrics import embedding
 from dataswarm.knowledge.engine.semantic import repository, service, vector_docs, vector_store
-from dataswarm.knowledge.engine.semantic.model import ColumnMeta, DatabaseMeta, DataSourceMeta, MetadataSnapshot, TableMeta
+from dataswarm.knowledge.engine.semantic.model import (
+    ColumnMeta,
+    DatabaseMeta,
+    DataSourceMeta,
+    MetadataSnapshot,
+    TableMeta,
+)
 from dataswarm.knowledge.engine.semantic.semantica import InMemorySemanticaAdapter
-from dataswarm.knowledge.engine.common.schema.ensure import ensure_system_schema
 
 
 # ==========================================================================
@@ -261,7 +267,7 @@ def test_sync_backup_failure_leaves_index_unchanged(vector_env, monkeypatch, mis
 
     def unavailable_vector(doc_id):
         if missing_backup:
-            return None
+            return
         raise RuntimeError("injected reconstruction failure")
 
     monkeypatch.setattr(store, "get_vector", unavailable_vector)
@@ -516,8 +522,8 @@ def test_sync_migrates_v1_stale_vectors_once_for_current_source(vector_env, monk
     for doc_id in orders_ids:
         assert store.index.metadata[doc_id]["doc_version"] == vector_docs.DOC_VERSION == "2"
         assert np.array_equal(store.vectors[doc_id], [0., 1., 0., 0.])
-    for doc_id in other_metadata:
-        assert store.index.metadata[doc_id] == other_metadata[doc_id]
+    for doc_id, metadata in other_metadata.items():
+        assert store.index.metadata[doc_id] == metadata
         assert store.index.metadata[doc_id]["doc_version"] == "1"
         assert np.array_equal(store.vectors[doc_id], other_vectors[doc_id])
     assert vector_store.sync_workspace_vectors("ws", "orders", changed)["reembedded"] == 0
@@ -798,6 +804,22 @@ def test_recall_degradation_matrix(vector_env, monkeypatch):
     assert result["warnings"] == ["emb_failed:RuntimeError"]
 
 
+def test_pinned_recall_shares_only_current_physical_schema_index(vector_env, monkeypatch):
+    from dataswarm.knowledge.engine.release import context as release_context
+
+    _prime_ledger(vector_env.store)
+    monkeypatch.setattr(embedding, "query_vectors", _fake_query_vectors([(1, 0, 0, 0)], ("金额",)))
+    vector_env.store.search_batches = [[_hit(_AMOUNT_COMMENT, 0.9, column="amount")]] * 2
+    live = vector_store.recall("ws", "orders", "金额")
+    assert live["tables"] and not live["warnings"]
+    monkeypatch.setattr(release_context, "current", lambda: ("ws", "rel-1"))
+    assert vector_store.recall("ws", "orders", "金额") == live
+
+    monkeypatch.setattr(release_context, "current", lambda: ("other-ws", "rel-1"))
+    result = vector_store.recall("ws", "orders", "问题")
+    assert result["warnings"] == [vector_store.WARN_RELEASE_SCOPE_MISMATCH]
+
+
 # ==========================================================================
 # 归一化（inner_product → cosine 的前提）
 # ==========================================================================
@@ -850,7 +872,11 @@ def test_service_hook_reports_non_ok_without_raising(monkeypatch):
     assert any("embedding_not_configured" in m for m in spy.messages)
 
 
-def test_vector_recall_validates_arguments(vector_env):
+def test_vector_recall_validates_arguments(vector_env, monkeypatch):
+    monkeypatch.setattr(service.workspace_context, "current_workspace", lambda: SimpleNamespace(workspace_id="ws"))
+    monkeypatch.setattr(service, "_authorized_source", lambda sid, ws: {"enabled": True} if sid == "orders" else None)
+    with pytest.raises(PermissionError):
+        service.vector_recall("unknown", "问题")
     with pytest.raises(ValueError):
         service.vector_recall("", "问题")
     with pytest.raises(ValueError):

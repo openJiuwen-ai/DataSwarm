@@ -51,7 +51,7 @@ python $S health                                  # 语义层健康与能力
 python $S queries --limit 20                      # 查询追溯（含 path/authoritative/错误码）
 
 # 取数（path-mode CSV）
-python $S query --key commerce.aov --group-by orders.region \
+python $S query --source-id <source_id> --key commerce.aov --group-by orders.region \
   --time-dimension orders.paid_at --start 2026-08-01 --end 2026-09-01 [--grain month] \
   [--filters "orders.region=east"]
 
@@ -63,6 +63,8 @@ python $S feedback --query-id mq_xxx --feedback verified --by user   # 权威 SQ
 ```
 
 ## 工作流
+
+**取数和探索**：`query`（包括 `--compile-only`）与 `explore` 必须用 `--source-id` 指定当前工作空间已登记的数据源。用 `dwcli datasource current` 查看可用来源。消费命令沿用会话注入的版本，不自行选择或切换版本。
 
 **指标问答**：`list`/`get` 找到指标 → 从问题抽参数（时间范围/维度/粒度，必须在该指标声明范围内）→ `query` 取数 → 按 CSV 路径回答（主 Agent 自行从问题抽参数产 QuerySpec，服务端零 LLM 确定性编译）。指标体系覆盖不到的裸表诉求走 `nl2sql`（见 M5）。
 

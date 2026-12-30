@@ -74,6 +74,10 @@ class ConnectorManager:
         source_type = str(row.get("source_type") or "")
         engine = str(row.get("engine") or _declared_engine(source_type))
         config = _backfill_duckdb_file_config(config, str(row.get("db_ref") or ""))
+        from ...datasource import credentials
+
+        credential = credentials.resolve_source_credential(row)
+        config.update(dict(credential.values))
         return SourceDefinition(
             source_id=str(row.get("source_id") or source_id),
             source_type=source_type,
@@ -82,6 +86,9 @@ class ConnectorManager:
             config=config,
             enabled=True,
             config_version=int(row.get("config_version") or 1),
+            workspace_id=str(row.get("workspace_id") or ""),
+            credential_ref=str(row.get("credential_ref") or ""),
+            credential_version=credential.version,
         )
 
     def get(self, source_id: str) -> Connector:

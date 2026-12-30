@@ -29,7 +29,7 @@ except ImportError:  # pragma: no cover - exercised in minimal installations
     URL = Engine = Any
 
 
-_ENGINE_CACHE: dict[tuple[str, int, str], Any] = {}
+_ENGINE_CACHE: dict[tuple[str, int, str, str], Any] = {}
 _ENGINE_LOCK = RLock()
 
 
@@ -118,10 +118,14 @@ class SQLAlchemyConnector(Connector):
         fingerprint = hashlib.sha256(
             json.dumps([self.source.source_type, self.source.config], sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()
-        key = (self.source.source_id, self.source.config_version, fingerprint)
+        key = (self.source.source_id, self.source.config_version, self.source.credential_version, fingerprint)
         with _ENGINE_LOCK:
             cached = _ENGINE_CACHE.get(key)
             if cached is None:
+                # 新代次/新凭据建立新池；旧池立即停止分配新请求，已借出的连接在归还后排空。
+                for old_key in [item for item in _ENGINE_CACHE if item[0] == self.source.source_id and item != key]:
+                    old = _ENGINE_CACHE.pop(old_key)
+                    old.dispose()
                 kwargs: dict[str, Any] = {"pool_pre_ping": True, "pool_recycle": 1800}
                 for name, option in (("JIUWENSWARM_DB_POOL_SIZE", "pool_size"),
                                      ("JIUWENSWARM_DB_MAX_OVERFLOW", "max_overflow")):

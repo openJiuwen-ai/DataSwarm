@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 from . import graph_config
-from .graph import GraphEdge, GraphProjection
+from .graph import GraphEdge, GraphProjection, stamp_scope
 
 
 @dataclass(frozen=True)
@@ -65,6 +65,9 @@ class SemanticaAdapter(ABC):
         edge_types: list[str] | None = None,
         direction: str = "both",
         limit: int = 200,
+        *,
+        workspace_id: str | None = None,
+        release_id: str | None = None,
     ) -> list[dict]:
         """读取节点的邻边与对端节点属性（L2 图补全的读侧原语）。
 
@@ -80,6 +83,9 @@ class SemanticaAdapter(ABC):
             direction: ``out``（node_ids 为 source 端）/ ``in``（为 target 端）/
                 ``both``（任一端命中）。
             limit: 返回边数上限。
+            workspace_id: 非空时只返回两端节点都标记该 workspace_id 的边。
+            release_id: 非 ``None`` 时只返回两端节点都标记该 release_id 的边
+                （Working Copy 图为空串；绝不跨 Release/Workspace 回退）。
 
         Returns:
             ``[{source, target, type, edge_properties, node_properties,
@@ -120,9 +126,10 @@ class InMemorySemanticaAdapter(SemanticaAdapter):
     def publish(self, stage_id: str) -> PublishResult:
         self.validate(stage_id)
         namespace, version, projection = self.stages[stage_id]
+        scoped = stamp_scope(projection)
         self.published[namespace] = version
-        self.published_graphs[namespace] = projection
-        return PublishResult(version, len(projection.nodes), len(projection.edges))
+        self.published_graphs[namespace] = scoped
+        return PublishResult(version, len(scoped.nodes), len(scoped.edges))
 
     def delete_graph_nodes(self, namespace: str, node_ids: list[str] | None = None) -> int:
         self.delete_calls.append((namespace, node_ids))
@@ -149,6 +156,9 @@ class InMemorySemanticaAdapter(SemanticaAdapter):
         edge_types: list[str] | None = None,
         direction: str = "both",
         limit: int = 200,
+        *,
+        workspace_id: str | None = None,
+        release_id: str | None = None,
     ) -> list[dict]:
         if direction not in ("out", "in", "both"):
             raise ValueError(f"direction 只允许 out/in/both，收到 {direction!r}")
@@ -169,10 +179,15 @@ class InMemorySemanticaAdapter(SemanticaAdapter):
                 continue
             if not (source_hit or target_hit):
                 continue
+            source_props = node_props.get(edge.source, {})
+            target_props = node_props.get(edge.target, {})
+            if not _in_scope(source_props, workspace_id, release_id) or not _in_scope(
+                    target_props, workspace_id, release_id):
+                continue
             if direction == "out" or (direction == "both" and source_hit):
-                other_props, hit_dir = node_props.get(edge.target, {}), "out"
+                other_props, hit_dir = target_props, "out"
             else:
-                other_props, hit_dir = node_props.get(edge.source, {}), "in"
+                other_props, hit_dir = source_props, "in"
             records.append({
                 "source": edge.source,
                 "target": edge.target,
@@ -226,7 +241,8 @@ class GraphBuilderSemanticaAdapter(SemanticaAdapter):
 
     def publish(self, stage_id: str) -> PublishResult:
         self.validate(stage_id)
-        namespace, version, projection = self._stages[stage_id]
+        namespace, version, raw = self._stages[stage_id]
+        projection = stamp_scope(raw)
         payload = {
             "entities": [
                 {
@@ -310,13 +326,29 @@ class GraphBuilderSemanticaAdapter(SemanticaAdapter):
         for edge in edges:
             if not re.fullmatch(r"[A-Za-z0-9_]+", edge.type):
                 raise ValueError(f"illegal relationship type: {edge.type!r}")
-            query = (
-                "MATCH (a {namespace: $ns, id: $src}), (b {id: $tgt}) "
-                f"WHERE b.namespace IS NULL OR b.namespace <> $ns "
-                f"CREATE (a)-[:{edge.type}]->(b) RETURN 1 AS ok"
-            )
             parameters: dict[str, object] = {
                 "ns": namespace, "src": edge.source, "tgt": edge.target}
+            set_parts: list[str] = []
+            for key, value in (edge.properties or {}).items():
+                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(key)):
+                    continue
+                if not isinstance(value, (str, int, float, bool)):
+                    continue
+                param = f"prop_{key}"
+                parameters[param] = value
+                set_parts.append(f"r.{key} = ${param}")
+            if set_parts:
+                query = (
+                    "MATCH (a {namespace: $ns, id: $src}), (b {id: $tgt}) "
+                    f"WHERE b.namespace IS NULL OR b.namespace <> $ns "
+                    f"CREATE (a)-[r:{edge.type}]->(b) SET {', '.join(set_parts)} RETURN 1 AS ok"
+                )
+            else:
+                query = (
+                    "MATCH (a {namespace: $ns, id: $src}), (b {id: $tgt}) "
+                    f"WHERE b.namespace IS NULL OR b.namespace <> $ns "
+                    f"CREATE (a)-[:{edge.type}]->(b) RETURN 1 AS ok"
+                )
             try:
                 outcome = self._store.execute_query(query, parameters)
                 records = outcome.get("records") or []
@@ -336,6 +368,9 @@ class GraphBuilderSemanticaAdapter(SemanticaAdapter):
         edge_types: list[str] | None = None,
         direction: str = "both",
         limit: int = 200,
+        *,
+        workspace_id: str | None = None,
+        release_id: str | None = None,
     ) -> list[dict]:
         """Neo4j 读侧：MATCH 全库边（跨 namespace 端点按全局 id 命中）。
 
@@ -355,9 +390,13 @@ class GraphBuilderSemanticaAdapter(SemanticaAdapter):
                     raise ValueError(f"illegal relationship type: {edge_type!r}")
         if not node_ids:
             return []
+        scope_conditions, scope_params = _cypher_scope(workspace_id, release_id)
+        where = "a.id IN $ids OR b.id IN $ids"
+        if scope_conditions:
+            where = f"({where}) AND " + " AND ".join(scope_conditions)
         query = (
             "MATCH (a)-[r]->(b) "
-            "WHERE a.id IN $ids OR b.id IN $ids "
+            f"WHERE {where} "
             "RETURN a.id AS source, b.id AS target, type(r) AS rel_type, "
             "properties(r) AS edge_properties, "
             "properties(a) AS source_properties, properties(b) AS target_properties "
@@ -365,7 +404,7 @@ class GraphBuilderSemanticaAdapter(SemanticaAdapter):
         )
         # 上取 limit（两倍）以补偿 Python 侧方向/边型过滤的裁剪
         parameters: dict[str, object] = {
-            "ids": list(node_ids), "cap": max(1, min(limit, 1000)) * 2}
+            "ids": list(node_ids), "cap": max(1, min(limit, 1000)) * 2, **scope_params}
         try:
             outcome = self._store.execute_query(query, parameters)
         except Exception as exc:  # noqa: BLE001 - semantica ProcessingError 等，统一转 RuntimeError
@@ -379,6 +418,9 @@ class GraphBuilderSemanticaAdapter(SemanticaAdapter):
                 continue
             source = str(row.get("source") or "")
             target = str(row.get("target") or "")
+            if not _in_scope(row.get("source_properties") or {}, workspace_id, release_id) or not _in_scope(
+                    row.get("target_properties") or {}, workspace_id, release_id):
+                continue
             source_hit = source in seeds
             target_hit = target in seeds
             if direction == "out" and not source_hit:
@@ -418,6 +460,26 @@ def from_environment() -> SemanticaAdapter:
         raise ValueError("graph projection is disabled")
     return GraphBuilderSemanticaAdapter(uri=config.uri, username=config.username, password=config.password,
                                         database=config.database)
+
+
+def _in_scope(properties: dict, workspace_id: str | None, release_id: str | None) -> bool:
+    """Explicit scope validation for graph reads; unstamped nodes never match a scoped read."""
+    if workspace_id is not None and str(properties.get("workspace_id") or "") != str(workspace_id):
+        return False
+    return release_id is None or str(properties.get("release_id") or "") == str(release_id)
+
+
+def _cypher_scope(workspace_id: str | None, release_id: str | None) -> tuple[list[str], dict[str, object]]:
+    """Build endpoint scope predicates for Neo4j reads (both ends must belong to the scope)."""
+    conditions: list[str] = []
+    params: dict[str, object] = {}
+    if workspace_id is not None:
+        conditions.append("a.workspace_id = $ws AND b.workspace_id = $ws")
+        params["ws"] = workspace_id
+    if release_id is not None:
+        conditions.append("a.release_id = $rel AND b.release_id = $rel")
+        params["rel"] = release_id
+    return conditions, params
 
 
 def _validate_projection(projection: GraphProjection) -> None:

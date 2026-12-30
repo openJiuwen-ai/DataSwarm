@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from ....engine.release import context as release_context
 from ....engine.semantic import service
 from ....engine.semantic import workbench_actions as actions
 from ....engine.semantic.browser import browse, sanitize
@@ -566,9 +567,11 @@ def get_run(req: V1Request) -> dict:
 
 @route(
     "GET", "/v1/workspaces/{workspace_id}/semantic/joins", operation_id="listSemanticJoins",
-    summary="列出数据源最新已发布快照里的表关联（含人工确认的结果）",
+    summary="列出数据源最新已发布快照里的表关联（含人工确认的结果；Release 固定版本或实时）",
     tags=(TAG,), scope="workspace", capability=CAP_READ, listed=True, page_size=(100, 500),
+    release="optional",
     query={
+        "release_id": Str(default="", description="固定读取的语义版本；人工确认状态取发布时内容；缺省时确认状态读实时（个人实例默认活读）"),
         "source_id": Str(required=True),
         "status": Str(default=None, nullable=True, enum=("verified", "candidate"),
                       description="verified 人工确认过；candidate 待确认。不传表示全部"),
@@ -580,14 +583,20 @@ def get_run(req: V1Request) -> dict:
         "total": Int(description="符合筛选条件的关联数"),
         "snapshot_id": Str(nullable=True, description="关联所属的快照；数据源还没有已发布快照时为 null"),
         "workspace_id": Str(),
+        "release_id": Str(),
     }, additional=False),
+    errors=("RELEASE_REQUIRED_STRICT", "OBJECT_STORAGE_UNAVAILABLE"),
     legacy=("GET /api/dataagent/semantic/joins",),
 )
 def list_joins(req: V1Request) -> dict:
-    """分页列出一个数据源最新快照里的表关联。"""
+    """分页列出表关联（边来自当前快照；release_id 在场时确认状态固定在 Release，缺省读实时）。"""
     params = req.params
-    result = _call(service.list_joins, params["source_id"], status=params["status"], level=params["level"])
-    return paginate(result["joins"], req.pager, snapshot_id=result["snapshot_id"])
+    source_id = params["source_id"]
+    with release_context.pinned(req.release_id, workspace_id=req.workspace_id):
+        result = _call(service.list_joins, source_id, status=params["status"], level=params["level"])
+    page = paginate(result["joins"], req.pager, snapshot_id=result["snapshot_id"])
+    page["release_id"] = req.release_id
+    return page
 
 
 @route(

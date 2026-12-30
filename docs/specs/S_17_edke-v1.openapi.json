@@ -12,6 +12,99 @@
     }
   ],
   "paths": {
+    "/v1/artifacts/{artifact_id}": {
+      "get": {
+        "operationId": "getArtifact",
+        "summary": "读取导出制品元数据并获取短期受控下载凭证",
+        "description": "需要单独的 release:export 能力，不因知识消费权自动获得导出权。过期制品返回 410 ARTIFACT_EXPIRED；下载凭证短期有效，不暴露对象存储地址或凭据。",
+        "tags": [
+          "tasks"
+        ],
+        "parameters": [
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "description": "资源编号 `artifact_id`",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GetArtifactData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "ARTIFACT_NOT_FOUND、NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "410": {
+            "description": "ARTIFACT_EXPIRED",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:export",
+        "x-scope": "none",
+        "x-release": "none",
+        "x-idempotency": "none",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
     "/v1/data-source-types": {
       "get": {
         "operationId": "listDataSourceTypes",
@@ -77,6 +170,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -159,6 +253,7 @@
         },
         "x-capability": "settings:manage",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16384,
         "x-legacy-routes": [
@@ -247,6 +342,7 @@
         },
         "x-capability": "settings:manage",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16384,
         "x-legacy-routes": [
@@ -347,6 +443,7 @@
         },
         "x-capability": "settings:manage",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16384,
         "x-legacy-routes": [
@@ -439,6 +536,7 @@
         },
         "x-capability": "settings:manage",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16384,
         "x-legacy-routes": [
@@ -527,6 +625,7 @@
         },
         "x-capability": "settings:manage",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16384,
         "x-legacy-routes": [
@@ -627,6 +726,7 @@
         },
         "x-capability": "settings:manage",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16384,
         "x-legacy-routes": [
@@ -715,6 +815,7 @@
         },
         "x-capability": "settings:manage",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -791,6 +892,7 @@
         },
         "x-capability": "settings:manage",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -875,6 +977,7 @@
         },
         "x-capability": "settings:manage",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -971,6 +1074,7 @@
         },
         "x-capability": "settings:manage",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [],
@@ -980,6 +1084,337 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/TestKnowledgeExtractionSettingsRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/tasks/{task_id}": {
+      "get": {
+        "operationId": "getTask",
+        "summary": "查询导入、导出等通用异步任务的权威状态",
+        "description": "任务状态与 result_ref/error 以持久化记录为准；progress 只是提示。",
+        "tags": [
+          "tasks"
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "description": "资源编号 `task_id`",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GetTaskData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、TASK_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:read",
+        "x-scope": "none",
+        "x-release": "none",
+        "x-idempotency": "none",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/tasks/{task_id}:finalize": {
+      "post": {
+        "operationId": "finalizeTask",
+        "summary": "finalize 已上传的 Release 包：校验对象与 ZIP 结构后转 queued",
+        "description": "只允许 awaiting_upload 状态的导入任务；校验上传对象大小、摘要、ZIP 安全边界与内容逻辑 digest 后进入 queued，由持久化 worker 执行目标侧物理兼容校验与原子导入。校验失败任务置 failed，修正后必须创建新的导入任务。",
+        "tags": [
+          "tasks"
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "description": "资源编号 `task_id`",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/FinalizeTaskData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST、IDEMPOTENCY_KEY_REQUIRED、INVALID_JSON",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、TASK_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT、IDEMPOTENCY_IN_PROGRESS、TASK_NOT_FINALIZABLE",
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "OBJECT_STORAGE_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:import",
+        "x-scope": "none",
+        "x-release": "none",
+        "x-idempotency": "required",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinalizeTaskRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/tasks/{task_id}:upload": {
+      "post": {
+        "operationId": "uploadTaskPackage",
+        "summary": "把 Release ZIP 包上传到任务绑定的受控 staging 对象",
+        "description": "上传目标凭证只绑定当前 Task 且短期有效；仍需调用方具备 release:import 能力。上传成功后调用 finalize 触发校验与导入；未 finalize 前可重复上传覆盖 staging 对象。响应附 package_manifest（包内溯源元数据）：用户在 finalize 前确认「这是哪个版本导出的包」；结构不可读时为 null，严格校验仍以 finalize 为准。",
+        "tags": [
+          "tasks"
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "description": "资源编号 `task_id`",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "description": "创建导入任务时返回的上传目标凭证",
+            "schema": {
+              "type": "string",
+              "description": "创建导入任务时返回的上传目标凭证",
+              "maxLength": 512
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/UploadTaskPackageData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST、IDEMPOTENCY_KEY_REQUIRED",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、TASK_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT、IDEMPOTENCY_IN_PROGRESS、TASK_NOT_FINALIZABLE",
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "OBJECT_STORAGE_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:import",
+        "x-scope": "none",
+        "x-release": "none",
+        "x-idempotency": "required",
+        "x-max-body-bytes": 67108864,
+        "x-legacy-routes": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/zip": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
               }
             }
           }
@@ -1080,6 +1515,7 @@
         },
         "x-capability": "workspace:read",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -1168,6 +1604,7 @@
         },
         "x-capability": "workspace:admin",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -1272,6 +1709,7 @@
         },
         "x-capability": "workspace:admin",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -1372,6 +1810,7 @@
         },
         "x-capability": "workspace:admin",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -1505,6 +1944,7 @@
         },
         "x-capability": "analysis:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -1601,6 +2041,7 @@
         },
         "x-capability": "analysis:run",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -1712,6 +2153,7 @@
         },
         "x-capability": "analysis:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -1822,6 +2264,7 @@
         },
         "x-capability": "analysis:run",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -1941,6 +2384,7 @@
         },
         "x-capability": "analysis:run",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -2060,6 +2504,7 @@
         },
         "x-capability": "analysis:run",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -2179,6 +2624,7 @@
         },
         "x-capability": "analysis:run",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -2298,6 +2744,7 @@
         },
         "x-capability": "analysis:run",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -2417,6 +2864,7 @@
         },
         "x-capability": "analysis:run",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -2536,6 +2984,7 @@
         },
         "x-capability": "analysis:run",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -2655,6 +3104,7 @@
         },
         "x-capability": "analysis:run",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -2774,6 +3224,7 @@
         },
         "x-capability": "analysis:run",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -2893,6 +3344,7 @@
         },
         "x-capability": "analysis:run",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -2987,6 +3439,7 @@
         },
         "x-capability": "analysis:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [],
@@ -3098,6 +3551,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -3220,6 +3674,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -3342,6 +3797,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -3464,6 +3920,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -3586,6 +4043,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -3708,6 +4166,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -3830,6 +4289,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -3952,6 +4412,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -4074,6 +4535,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -4196,6 +4658,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -4318,6 +4781,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -4440,6 +4904,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -4562,6 +5027,7 @@
         },
         "x-capability": "analysis:host",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 16777216,
         "x-legacy-routes": [
@@ -4710,6 +5176,7 @@
         },
         "x-capability": "dashboard:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -4810,6 +5277,7 @@
         },
         "x-capability": "dashboard:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -4921,6 +5389,7 @@
         },
         "x-capability": "dashboard:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -5020,6 +5489,7 @@
         },
         "x-capability": "dashboard:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -5127,6 +5597,7 @@
         },
         "x-capability": "dashboard:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -5238,6 +5709,7 @@
         },
         "x-capability": "dashboard:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -5349,6 +5821,7 @@
         },
         "x-capability": "dashboard:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -5471,6 +5944,7 @@
         },
         "x-capability": "dashboard:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -5589,6 +6063,7 @@
         },
         "x-capability": "dashboard:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -5719,6 +6194,7 @@
         },
         "x-capability": "dashboard:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -5842,6 +6318,7 @@
         },
         "x-capability": "dashboard:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -5961,6 +6438,7 @@
         },
         "x-capability": "dashboard:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -6073,6 +6551,7 @@
         },
         "x-capability": "dashboard:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -6195,6 +6674,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -6257,7 +6737,7 @@
             }
           },
           "400": {
-            "description": "BAD_REQUEST、DB_NOT_FOUND、IDEMPOTENCY_KEY_REQUIRED、INVALID_JSON、SOURCE_TYPE_UNAVAILABLE、TEST_FAILED",
+            "description": "BAD_REQUEST、CREDENTIAL_REF_CONFLICT、DB_NOT_FOUND、IDEMPOTENCY_KEY_REQUIRED、INVALID_JSON、SOURCE_TYPE_UNAVAILABLE、TEST_FAILED",
             "$ref": "#/components/responses/Error"
           },
           "403": {
@@ -6291,10 +6771,15 @@
           "500": {
             "description": "INTERNAL_ERROR",
             "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "CREDENTIAL_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
           }
         },
         "x-capability": "source:configure",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -6410,6 +6895,7 @@
         },
         "x-capability": "source:configure",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -6509,6 +6995,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -6582,7 +7069,7 @@
             }
           },
           "400": {
-            "description": "BAD_REQUEST、DB_NOT_FOUND、INVALID_JSON、SOURCE_TYPE_UNAVAILABLE、TEST_FAILED、WORKSPACE_CONTEXT_ERROR",
+            "description": "BAD_REQUEST、CREDENTIAL_REF_CONFLICT、DB_NOT_FOUND、INVALID_JSON、SOURCE_TYPE_UNAVAILABLE、TEST_FAILED、WORKSPACE_CONTEXT_ERROR",
             "$ref": "#/components/responses/Error"
           },
           "403": {
@@ -6616,10 +7103,15 @@
           "500": {
             "description": "INTERNAL_ERROR",
             "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "CREDENTIAL_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
           }
         },
         "x-capability": "source:configure",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -6731,6 +7223,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -6833,6 +7326,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -6956,6 +7450,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -7079,6 +7574,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -7191,6 +7687,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -7313,6 +7810,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -7430,6 +7928,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -7567,6 +8066,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -7695,6 +8195,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -7835,6 +8336,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -7948,6 +8450,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -8085,6 +8588,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -8212,6 +8716,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -8329,6 +8834,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -8454,6 +8960,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -8566,6 +9073,7 @@
         },
         "x-capability": "source:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -8664,6 +9172,7 @@
         },
         "x-capability": "source:configure",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -8772,6 +9281,7 @@
         },
         "x-capability": "source:configure",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -8894,6 +9404,7 @@
         },
         "x-capability": "dashboard:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -8994,6 +9505,7 @@
         },
         "x-capability": "dashboard:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -9105,6 +9617,7 @@
         },
         "x-capability": "dashboard:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -9204,6 +9717,7 @@
         },
         "x-capability": "dashboard:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -9311,6 +9825,7 @@
         },
         "x-capability": "dashboard:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -9422,6 +9937,7 @@
         },
         "x-capability": "dashboard:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -9584,6 +10100,7 @@
         },
         "x-capability": "glossary:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -9688,6 +10205,7 @@
         },
         "x-capability": "glossary:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -9799,6 +10317,7 @@
         },
         "x-capability": "glossary:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -9898,6 +10417,7 @@
         },
         "x-capability": "glossary:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -10005,6 +10525,7 @@
         },
         "x-capability": "glossary:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -10117,6 +10638,7 @@
         },
         "x-capability": "glossary:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -10229,6 +10751,7 @@
         },
         "x-capability": "glossary:admin",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -10256,7 +10779,7 @@
       "get": {
         "operationId": "resolveGlossary",
         "summary": "检索术语：精确别名、向量相似、名称与定义的模糊匹配三路一起查",
-        "description": "只返回生效中的术语。向量通道没有跑成时 matches 仍然可用，degraded 为 true 并给出 warnings。\n\n取代的旧地址：\n- `GET /api/dataagent/glossary/resolve`",
+        "description": "只返回生效中的术语。向量通道没有跑成时 matches 仍然可用，degraded 为 true 并给出 warnings。固定版本模式只读取该 Release 自己的向量索引；索引缺失、损坏或维度漂移时降级为词法通道，绝不回退 Working Copy 或其他版本索引。Release 内容对象不可用返回 503。不带 release_id 时按 Working Copy 实时检索（F_44）：会话未绑定版本时默认活读，此时向量走术语表的实时索引。\n\n取代的旧地址：\n- `GET /api/dataagent/glossary/resolve`",
         "tags": [
           "glossary"
         ],
@@ -10292,6 +10815,17 @@
             "schema": {
               "type": "string",
               "description": "自然语言的问题或文本"
+            }
+          },
+          {
+            "name": "release_id",
+            "in": "query",
+            "required": false,
+            "description": "固定读取的语义版本；缺省时实时读 Working Copy（个人实例默认活读；企业实例 DATASWARM_REQUIRE_RELEASE 拒绝无版本请求）",
+            "schema": {
+              "type": "string",
+              "description": "固定读取的语义版本；缺省时实时读 Working Copy（个人实例默认活读；企业实例 DATASWARM_REQUIRE_RELEASE 拒绝无版本请求）",
+              "default": ""
             }
           }
         ],
@@ -10329,15 +10863,19 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
-            "description": "ACCESS_DENIED",
+            "description": "ACCESS_DENIED、RELEASE_REQUIRED_STRICT",
             "$ref": "#/components/responses/Error"
           },
           "404": {
-            "description": "NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、WORKSPACE_NOT_FOUND",
             "$ref": "#/components/responses/Error"
           },
           "405": {
             "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "RELEASE_BINDING_UNAVAILABLE",
             "$ref": "#/components/responses/Error"
           },
           "422": {
@@ -10347,10 +10885,15 @@
           "500": {
             "description": "INTERNAL_ERROR",
             "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "OBJECT_STORAGE_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
           }
         },
         "x-capability": "glossary:read",
         "x-scope": "workspace",
+        "x-release": "optional",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -10487,6 +11030,7 @@
         },
         "x-capability": "inspection:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -10598,6 +11142,7 @@
         },
         "x-capability": "inspection:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -10708,6 +11253,7 @@
         },
         "x-capability": "inspection:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -10819,6 +11365,7 @@
         },
         "x-capability": "inspection:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -10932,6 +11479,7 @@
         },
         "x-capability": "inspection:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -11051,6 +11599,7 @@
         },
         "x-capability": "inspection:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -11163,6 +11712,7 @@
         },
         "x-capability": "inspection:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -11275,6 +11825,7 @@
         },
         "x-capability": "inspection:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -11397,6 +11948,7 @@
         },
         "x-capability": "inspection:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -11512,6 +12064,7 @@
         },
         "x-capability": "inspection:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -11634,6 +12187,7 @@
         },
         "x-capability": "inspection:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -11735,6 +12289,7 @@
         },
         "x-capability": "inspection:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -11836,6 +12391,7 @@
         },
         "x-capability": "inspection:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -11949,6 +12505,7 @@
         },
         "x-capability": "inspection:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -12072,6 +12629,7 @@
         },
         "x-capability": "inspection:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -12195,6 +12753,7 @@
         },
         "x-capability": "inspection:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -12372,6 +12931,7 @@
         },
         "x-capability": "knowledge:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -12473,6 +13033,7 @@
         },
         "x-capability": "knowledge:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -12584,6 +13145,7 @@
         },
         "x-capability": "knowledge:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -12691,6 +13253,7 @@
         },
         "x-capability": "knowledge:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -12814,6 +13377,7 @@
         },
         "x-capability": "knowledge:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -12937,6 +13501,7 @@
         },
         "x-capability": "knowledge:publish",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -13059,6 +13624,7 @@
         },
         "x-capability": "knowledge:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -13160,6 +13726,7 @@
         },
         "x-capability": "knowledge:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -13261,6 +13828,7 @@
         },
         "x-capability": "knowledge:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -13374,6 +13942,7 @@
         },
         "x-capability": "knowledge:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -13486,6 +14055,7 @@
         },
         "x-capability": "knowledge:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -13598,6 +14168,7 @@
         },
         "x-capability": "knowledge:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -13710,6 +14281,7 @@
         },
         "x-capability": "knowledge:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 44040192,
         "x-legacy-routes": [
@@ -13832,6 +14404,7 @@
         },
         "x-capability": "knowledge:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -13934,6 +14507,7 @@
         },
         "x-capability": "knowledge:admin",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -14046,6 +14620,7 @@
         },
         "x-capability": "knowledge:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -14186,6 +14761,7 @@
         },
         "x-capability": "knowledge:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -14298,6 +14874,7 @@
         },
         "x-capability": "workspace:metadata-read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -14410,6 +14987,7 @@
         },
         "x-capability": "workspace:metadata-read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -14592,6 +15170,7 @@
         },
         "x-capability": "metrics:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -14692,6 +15271,7 @@
         },
         "x-capability": "metrics:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -14815,6 +15395,7 @@
         },
         "x-capability": "metrics:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -14915,6 +15496,7 @@
         },
         "x-capability": "metrics:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -15039,6 +15621,7 @@
         },
         "x-capability": "metrics:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -15152,6 +15735,7 @@
         },
         "x-capability": "metrics:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -15179,7 +15763,7 @@
       "get": {
         "operationId": "recallMetrics",
         "summary": "按问题召回已发布的指标定义",
-        "description": "召回只读指标定义，不读业务库。没有发布的修订不会出现在候选里。\n\n取代的旧地址：\n- `GET /api/dataagent/metrics/v2/recall`",
+        "description": "召回读 Release 固定版本里的指标定义，不读业务库。没有发布的修订不会出现在候选里。不带 release_id 时按 Working Copy 实时召回（F_44）：候选取当前生效的指标发布批次。\n\n取代的旧地址：\n- `GET /api/dataagent/metrics/v2/recall`",
         "tags": [
           "metrics"
         ],
@@ -15215,6 +15799,17 @@
             "schema": {
               "type": "string",
               "description": "用户的问题"
+            }
+          },
+          {
+            "name": "release_id",
+            "in": "query",
+            "required": false,
+            "description": "固定的语义版本（Release）编号；召回读该版本的内容；缺省时实时召回（个人实例默认活读）",
+            "schema": {
+              "type": "string",
+              "description": "固定的语义版本（Release）编号；召回读该版本的内容；缺省时实时召回（个人实例默认活读）",
+              "default": ""
             }
           },
           {
@@ -15263,15 +15858,19 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
-            "description": "ACCESS_DENIED、SOURCE_DISABLED",
+            "description": "ACCESS_DENIED、RELEASE_REQUIRED_STRICT、SOURCE_DISABLED",
             "$ref": "#/components/responses/Error"
           },
           "404": {
-            "description": "NOT_FOUND、SOURCE_NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、SOURCE_NOT_FOUND、WORKSPACE_NOT_FOUND",
             "$ref": "#/components/responses/Error"
           },
           "405": {
             "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "RELEASE_BINDING_UNAVAILABLE",
             "$ref": "#/components/responses/Error"
           },
           "422": {
@@ -15281,10 +15880,15 @@
           "500": {
             "description": "INTERNAL_ERROR",
             "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "OBJECT_STORAGE_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
           }
         },
         "x-capability": "metrics:read",
         "x-scope": "workspace",
+        "x-release": "optional",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -15397,6 +16001,7 @@
         },
         "x-capability": "metrics:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -15499,6 +16104,7 @@
         },
         "x-capability": "metrics:publish",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -15621,6 +16227,7 @@
         },
         "x-capability": "metrics:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -15720,6 +16327,7 @@
         },
         "x-capability": "metrics:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -15827,6 +16435,7 @@
         },
         "x-capability": "metrics:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -15853,8 +16462,8 @@
     "/v1/workspaces/{workspace_id}/metrics/{metric_key}/context": {
       "get": {
         "operationId": "getMetricContext",
-        "summary": "读取指标的语义上下文：口径、依赖和涉及的表结构",
-        "description": "按当前生效的发布批次读取；指标不在这个批次里时返回 400 SEMANTIC_CONTEXT_EMPTY。\n\n取代的旧地址：\n- `GET /api/dataagent/metrics/v2/metrics/{key}/context`",
+        "summary": "读取指标的语义上下文：口径、依赖和涉及的表结构（Release 固定版本或当前生效批次）",
+        "description": "按 release_id 指向的 Release 内容读取；指标不在这个版本的已发布修订里时返回 400 SEMANTIC_CONTEXT_EMPTY。不带 release_id 时按 Working Copy 实时组装（F_44，当前生效批次）。\n\n取代的旧地址：\n- `GET /api/dataagent/metrics/v2/metrics/{key}/context`",
         "tags": [
           "metrics"
         ],
@@ -15879,6 +16488,17 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 256
+            }
+          },
+          {
+            "name": "release_id",
+            "in": "query",
+            "required": false,
+            "description": "固定读取的语义版本；缺省时实时读当前生效批次（个人实例默认活读）",
+            "schema": {
+              "type": "string",
+              "description": "固定读取的语义版本；缺省时实时读当前生效批次（个人实例默认活读）",
+              "default": ""
             }
           }
         ],
@@ -15916,11 +16536,11 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
-            "description": "ACCESS_DENIED",
+            "description": "ACCESS_DENIED、RELEASE_REQUIRED_STRICT",
             "$ref": "#/components/responses/Error"
           },
           "404": {
-            "description": "NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、WORKSPACE_NOT_FOUND",
             "$ref": "#/components/responses/Error"
           },
           "405": {
@@ -15928,7 +16548,7 @@
             "$ref": "#/components/responses/Error"
           },
           "409": {
-            "description": "PROJECTION_REQUIRED",
+            "description": "RELEASE_BINDING_UNAVAILABLE",
             "$ref": "#/components/responses/Error"
           },
           "422": {
@@ -15938,10 +16558,15 @@
           "500": {
             "description": "INTERNAL_ERROR",
             "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "OBJECT_STORAGE_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
           }
         },
         "x-capability": "metrics:read",
         "x-scope": "workspace",
+        "x-release": "optional",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -16055,6 +16680,7 @@
         },
         "x-capability": "metrics:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -16166,6 +16792,7 @@
         },
         "x-capability": "metrics:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -16279,6 +16906,7 @@
         },
         "x-capability": "metrics:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -16402,6 +17030,7 @@
         },
         "x-capability": "metrics:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -16480,15 +17109,19 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
-            "description": "ACCESS_DENIED、PERMISSION_DENIED",
+            "description": "ACCESS_DENIED、PERMISSION_DENIED、RELEASE_REQUIRED_STRICT",
             "$ref": "#/components/responses/Error"
           },
           "404": {
-            "description": "NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、WORKSPACE_NOT_FOUND",
             "$ref": "#/components/responses/Error"
           },
           "405": {
             "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "RELEASE_BINDING_UNAVAILABLE",
             "$ref": "#/components/responses/Error"
           },
           "413": {
@@ -16508,12 +17141,13 @@
             "$ref": "#/components/responses/Error"
           },
           "503": {
-            "description": "LLM_UNAVAILABLE",
+            "description": "LLM_UNAVAILABLE、OBJECT_STORAGE_UNAVAILABLE",
             "$ref": "#/components/responses/Error"
           }
         },
         "x-capability": "metrics:read",
         "x-scope": "workspace",
+        "x-release": "optional",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -16626,6 +17260,7 @@
         },
         "x-capability": "metrics:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 8388608,
         "x-legacy-routes": [
@@ -16652,8 +17287,8 @@
     "/v1/workspaces/{workspace_id}/metrics:query": {
       "post": {
         "operationId": "queryMetrics",
-        "summary": "按结构化的查询规格取数：确定性地编译成 SQL，校验之后执行（或者只编译）",
-        "description": "这是计算类接口，不要求 Idempotency-Key。compile_only 为 true 时只返回编译出的 SQL，由调用方自己执行；否则服务端连业务库执行并返回数据行。规格不合法、维度不在指标允许的范围内，或者要查的指标不在生效批次里，都在连业务库之前拒绝。\n\n取代的旧地址：\n- `POST /api/dataagent/metrics/v2/query`",
+        "summary": "按结构化的查询规格取数：确定性地编译成 SQL，校验之后执行（或者只编译）；口径取自 Release 固定版本或当前生效批次",
+        "description": "这是计算类接口，不要求 Idempotency-Key。compile_only 为 true 时只返回编译出的 SQL，由调用方自己执行；否则服务端连业务库执行并返回数据行。规格不合法、维度不在指标允许的范围内，或者要查的指标不在固定版本的已发布修订里，都在连业务库之前拒绝。不带 release_id 时按 Working Copy 实时消费（F_44）：口径取当前生效的指标发布批次，修订准入不变（草稿修订不上业务库）。\n\n取代的旧地址：\n- `POST /api/dataagent/metrics/v2/query`",
         "tags": [
           "metrics"
         ],
@@ -16704,7 +17339,7 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
-            "description": "ACCESS_DENIED、PERMISSION_DENIED",
+            "description": "ACCESS_DENIED、PERMISSION_DENIED、RELEASE_REQUIRED_STRICT",
             "$ref": "#/components/responses/Error"
           },
           "404": {
@@ -16716,7 +17351,7 @@
             "$ref": "#/components/responses/Error"
           },
           "409": {
-            "description": "SCHEMA_CHANGED",
+            "description": "RELEASE_BINDING_UNAVAILABLE、SCHEMA_CHANGED",
             "$ref": "#/components/responses/Error"
           },
           "413": {
@@ -16734,10 +17369,15 @@
           "500": {
             "description": "INTERNAL_ERROR",
             "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "OBJECT_STORAGE_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
           }
         },
         "x-capability": "metrics:read",
         "x-scope": "workspace",
+        "x-release": "optional",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -16749,6 +17389,1145 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/QueryMetricsRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/releases": {
+      "get": {
+        "operationId": "listReleases",
+        "summary": "列出工作空间的 Release（新者优先）",
+        "description": "列出工作空间的 Release（新者优先）",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "description": "每页条数；超过上限时按上限（100）处理",
+            "schema": {
+              "type": "integer",
+              "description": "每页条数；超过上限时按上限（100）处理",
+              "minimum": 1,
+              "default": 20
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "description": "上一页响应里的 next_page_token；第一页不传",
+            "schema": {
+              "type": "string",
+              "description": "上一页响应里的 next_page_token；第一页不传"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "status",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ready",
+                "unbound"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ListReleasesData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:read",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "none",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/releases/active:clear": {
+      "post": {
+        "operationId": "clearActiveRelease",
+        "summary": "清空工作空间的生效版本（active 指针）",
+        "description": "清空后新开的会话不再自动绑定版本：未绑定的会话按 Working Copy 实时消费（个人实例默认活读）。已经绑定版本的会话不受影响；清空幂等（已空也成功）。企业实例（DATASWARM_REQUIRE_RELEASE）拒绝清空：那里的会话必须固定语义版本。与发布、切换生效版本使用同一能力；企业普通用户在服务端被拒绝。",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ClearActiveReleaseData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST、IDEMPOTENCY_KEY_REQUIRED、INVALID_JSON",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED、RELEASE_REQUIRED_STRICT",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT、IDEMPOTENCY_IN_PROGRESS",
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:publish",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "required",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearActiveReleaseRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/releases/{release_id}": {
+      "get": {
+        "operationId": "getRelease",
+        "summary": "读取一个 Release 的元数据",
+        "description": "读取一个 Release 的元数据",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "release_id",
+            "in": "path",
+            "required": true,
+            "description": "资源编号 `release_id`",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GetReleaseData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:read",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "none",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/releases/{release_id}/graph": {
+      "get": {
+        "operationId": "getReleaseGraph",
+        "summary": "读取 Release 的版本图：业务内容读 Release 分节，物理底座读当前发布快照",
+        "description": "版本图是 Release 业务内容与当前物理底座的组合视图，供 Release 页的图预览复用本体工作台的渲染组件：术语、实体、指标口径和知识只来自该 Release 的内容分节——发布之后新增的资产不出现在旧版本图里，不回退活表；物理表和列来自当前发布快照，只返回 Release 引用到的底座，引用对象缺失的表以 missing 幽灵条目返回（断端可视化，不悄悄丢边）；实体映射按当前快照标 current/unbound/stale；join 的人工确认状态取 Release 内容的覆盖层。只读，不执行业务 SQL。",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "release_id",
+            "in": "path",
+            "required": true,
+            "description": "资源编号 `release_id`",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GetReleaseGraphData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "OBJECT_STORAGE_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:read",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "none",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/releases/{release_id}/validation": {
+      "get": {
+        "operationId": "getReleaseValidation",
+        "summary": "读取 Release 的校验与绑定摘要",
+        "description": "读取 Release 的校验与绑定摘要",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "release_id",
+            "in": "path",
+            "required": true,
+            "description": "资源编号 `release_id`",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GetReleaseValidationData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:read",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "none",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/releases/{release_id}:activate": {
+      "post": {
+        "operationId": "activateRelease",
+        "summary": "把一个已有的 Release 设为工作空间的生效版本（active 指针）",
+        "description": "只移动 active 指针：不创建或修改 Release 内容，也不重新校验物理引用（无法绑定的 Release 不能被切换）。之后新开的会话按新的 active 绑定，已经绑定版本的会话不受影响。与发布使用同一能力，企业普通用户在服务端被拒绝。",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "release_id",
+            "in": "path",
+            "required": true,
+            "description": "资源编号 `release_id`",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ActivateReleaseData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST、IDEMPOTENCY_KEY_REQUIRED、INVALID_JSON",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT、IDEMPOTENCY_IN_PROGRESS、RELEASE_BINDING_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:publish",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "required",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivateReleaseRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/releases/{release_id}:bind": {
+      "post": {
+        "operationId": "bindRelease",
+        "summary": "重新解析并绑定 Release 到当前 Workspace 的物理环境",
+        "description": "重新解析并绑定 Release 到当前 Workspace 的物理环境",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "release_id",
+            "in": "path",
+            "required": true,
+            "description": "资源编号 `release_id`",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BindReleaseData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST、IDEMPOTENCY_KEY_REQUIRED、INVALID_JSON",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT、IDEMPOTENCY_IN_PROGRESS、RELEASE_BINDING_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "OBJECT_STORAGE_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:publish",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "required",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindReleaseRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/releases/{release_id}:export": {
+      "post": {
+        "operationId": "exportRelease",
+        "summary": "把一个 Release 打包为 ZIP 导出任务，成功后产出短期制品",
+        "description": "异步导出：worker 认领任务后生成 manifest.json + content.json 的 ZIP 制品，任务 succeeded 的 result_ref 是 artifact_id；制品默认 24 小时后过期。导出需要单独的 release:export 能力，不因知识消费权自动获得。",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "release_id",
+            "in": "path",
+            "required": true,
+            "description": "资源编号 `release_id`",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ExportReleaseData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST、IDEMPOTENCY_KEY_REQUIRED、INVALID_JSON",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT、IDEMPOTENCY_IN_PROGRESS",
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "OBJECT_STORAGE_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:export",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "required",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportReleaseRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/releases:import": {
+      "post": {
+        "operationId": "importRelease",
+        "summary": "创建 Release ZIP 包的持久化导入任务并返回绑定 Task 的受控上传目标",
+        "description": "不再用单个大 JSON 请求承载整包：创建任务后用返回的短期上传目标上传 ZIP，再调用 POST /v1/tasks/{task_id}:finalize 触发校验。finalize/worker 校验 ZIP 安全边界、逻辑 digest 和物理契约；合法内容安装并尝试本地绑定，无法绑定也将任务置 succeeded，不切换 active 指针。失败任务置 failed，修正后须新建任务重试。",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ImportReleaseData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST、IDEMPOTENCY_KEY_REQUIRED、INVALID_JSON",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT、IDEMPOTENCY_IN_PROGRESS",
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:import",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "required",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportReleaseRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/releases:publish": {
+      "post": {
+        "operationId": "publishRelease",
+        "summary": "把 Working Copy 的正式语义资产发布为不可变 Release，仅绑定就绪时原子切换 active 指针",
+        "description": "相同内容重复发布幂等返回既有 Release。发布不清空 Working Copy，后续编辑不影响已发布版本。个人模式的能力；企业普通用户在服务端被拒绝（缺少 release:publish 能力）。",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PublishReleaseData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST、IDEMPOTENCY_KEY_REQUIRED、INVALID_JSON",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT、IDEMPOTENCY_IN_PROGRESS",
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "OBJECT_STORAGE_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:publish",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "required",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishReleaseRequest"
               }
             }
           }
@@ -16961,6 +18740,7 @@
         },
         "x-capability": "semantic:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -17059,6 +18839,7 @@
         },
         "x-capability": "semantic:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -17085,8 +18866,8 @@
     "/v1/workspaces/{workspace_id}/semantic/joins": {
       "get": {
         "operationId": "listSemanticJoins",
-        "summary": "列出数据源最新已发布快照里的表关联（含人工确认的结果）",
-        "description": "列出数据源最新已发布快照里的表关联（含人工确认的结果）\n\n取代的旧地址：\n- `GET /api/dataagent/semantic/joins`",
+        "summary": "列出数据源最新已发布快照里的表关联（含人工确认的结果；Release 固定版本或实时）",
+        "description": "列出数据源最新已发布快照里的表关联（含人工确认的结果；Release 固定版本或实时）\n\n取代的旧地址：\n- `GET /api/dataagent/semantic/joins`",
         "tags": [
           "semantic"
         ],
@@ -17141,6 +18922,17 @@
             "schema": {
               "type": "string",
               "description": "上一页响应里的 next_page_token；第一页不传"
+            }
+          },
+          {
+            "name": "release_id",
+            "in": "query",
+            "required": false,
+            "description": "固定读取的语义版本；人工确认状态取发布时内容；缺省时确认状态读实时（个人实例默认活读）",
+            "schema": {
+              "type": "string",
+              "description": "固定读取的语义版本；人工确认状态取发布时内容；缺省时确认状态读实时（个人实例默认活读）",
+              "default": ""
             }
           },
           {
@@ -17205,15 +18997,19 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
-            "description": "ACCESS_DENIED",
+            "description": "ACCESS_DENIED、RELEASE_REQUIRED_STRICT",
             "$ref": "#/components/responses/Error"
           },
           "404": {
-            "description": "NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、WORKSPACE_NOT_FOUND",
             "$ref": "#/components/responses/Error"
           },
           "405": {
             "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "RELEASE_BINDING_UNAVAILABLE",
             "$ref": "#/components/responses/Error"
           },
           "422": {
@@ -17223,10 +19019,15 @@
           "500": {
             "description": "INTERNAL_ERROR",
             "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "OBJECT_STORAGE_UNAVAILABLE",
+            "$ref": "#/components/responses/Error"
           }
         },
         "x-capability": "semantic:read",
         "x-scope": "workspace",
+        "x-release": "optional",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -17340,6 +19141,7 @@
         },
         "x-capability": "semantic:curate",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -17473,6 +19275,7 @@
         },
         "x-capability": "semantic:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -17601,6 +19404,7 @@
         },
         "x-capability": "semantic:collect",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "required",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -17712,6 +19516,7 @@
         },
         "x-capability": "semantic:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -17833,6 +19638,7 @@
         },
         "x-capability": "semantic:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -17954,6 +19760,7 @@
         },
         "x-capability": "semantic:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -18044,6 +19851,7 @@
         },
         "x-capability": "semantic:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -18144,6 +19952,7 @@
         },
         "x-capability": "working-copy:write",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -18255,6 +20064,7 @@
         },
         "x-capability": "semantic:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -18353,6 +20163,7 @@
         },
         "x-capability": "semantic:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -18463,11 +20274,569 @@
         },
         "x-capability": "semantic:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
           "POST /api/dataagent/semantic/workbench"
         ],
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/sessions": {
+      "post": {
+        "operationId": "createSession",
+        "summary": "创建产品会话；可同时固定 Release，或留给未绑定会话一次性补绑",
+        "description": "同 ID 已存在且绑定一致时幂等返回原会话（200）；未绑定会话带 release_id 时完成一次性补绑。已关闭的同 ID 会话返回 409 SESSION_CLOSED——墓碑不复活。",
+        "tags": [
+          "sessions"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CreateSessionData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "成功：处理函数在这一次响应里改用的状态码（见接口说明）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CreateSessionData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST、IDEMPOTENCY_KEY_REQUIRED、INVALID_JSON",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、RELEASE_NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT、IDEMPOTENCY_IN_PROGRESS、RELEASE_BINDING_MISMATCH、RELEASE_BINDING_UNAVAILABLE、SESSION_CLOSED",
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "session:manage",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "required",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSessionRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/sessions/{session_id}": {
+      "get": {
+        "operationId": "getSession",
+        "summary": "读取会话的权威绑定状态",
+        "description": "读取会话的权威绑定状态",
+        "tags": [
+          "sessions"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "description": "资源编号 `session_id`",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GetSessionData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、SESSION_NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "session:read",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "none",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/sessions/{session_id}:close": {
+      "post": {
+        "operationId": "closeSession",
+        "summary": "关闭会话（幂等，保留墓碑）",
+        "description": "关闭后的会话不能复活或重绑；知识消费请求命中墓碑按 SESSION_CLOSED 拒绝。",
+        "tags": [
+          "sessions"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "description": "资源编号 `session_id`",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CloseSessionData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST、IDEMPOTENCY_KEY_REQUIRED、INVALID_JSON",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、SESSION_NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT、IDEMPOTENCY_IN_PROGRESS",
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "session:manage",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "required",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseSessionRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/working-copy": {
+      "get": {
+        "operationId": "getWorkingCopy",
+        "summary": "读取工作空间 Working Copy 的摘要：各分节资产计数、最后修改时间和 active Release",
+        "description": "读取工作空间 Working Copy 的摘要：各分节资产计数、最后修改时间和 active Release",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GetWorkingCopyData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:read",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "none",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "security": [
+          {
+            "executionGrant": []
+          },
+          {}
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/working-copy:validate": {
+      "post": {
+        "operationId": "validateWorkingCopy",
+        "summary": "发布前验证：干跑发布校验，不创建 Release",
+        "description": "发布前验证：干跑发布校验，不创建 Release",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "EDKE 工作空间编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request_id",
+                    "trace_id",
+                    "data"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "description": "这次请求的编号，排查问题时提供给维护者"
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "description": "链路编号"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ValidateWorkingCopyData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST、INVALID_JSON",
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "description": "ACCESS_DENIED",
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "description": "NOT_FOUND、WORKSPACE_NOT_FOUND",
+            "$ref": "#/components/responses/Error"
+          },
+          "405": {
+            "description": "METHOD_NOT_ALLOWED",
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-capability": "release:publish",
+        "x-scope": "workspace",
+        "x-release": "none",
+        "x-idempotency": "none",
+        "x-max-body-bytes": 1048576,
+        "x-legacy-routes": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateWorkingCopyRequest"
+              }
+            }
+          }
+        },
         "security": [
           {
             "executionGrant": []
@@ -18564,6 +20933,7 @@
         },
         "x-capability": "workspace:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -18655,6 +21025,7 @@
         },
         "x-capability": "workspace:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -18753,6 +21124,7 @@
         },
         "x-capability": "workspace:read",
         "x-scope": "workspace",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -18853,6 +21225,7 @@
         },
         "x-capability": "workspace:read",
         "x-scope": "none",
+        "x-release": "none",
         "x-idempotency": "none",
         "x-max-body-bytes": 1048576,
         "x-legacy-routes": [
@@ -18870,6 +21243,70 @@
   },
   "components": {
     "schemas": {
+      "ActivateReleaseData": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "content_digest": {
+            "type": "string",
+            "description": "内容的 SHA-256 逻辑摘要；相同内容在本工作空间幂等"
+          },
+          "status": {
+            "type": "string",
+            "description": "当前 Workspace 的 Binding 状态",
+            "enum": [
+              "ready",
+              "unbound"
+            ]
+          },
+          "binding_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "binding_reason_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "binding_reason_detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "是否是本工作空间当前的生效版本（由发布或手动切换 activate 设置）；无法绑定时仍保留选择"
+          },
+          "asset_counts": {
+            "type": "object",
+            "description": "各内容分节的行数，另加 physical_sources 数据源引用数",
+            "additionalProperties": true
+          },
+          "content_bytes": {
+            "type": "integer"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ActivateReleaseRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
       "AnalysisWorkerClosingData": {
         "type": "object",
         "properties": {
@@ -19019,6 +21456,11 @@
           "analysis_id": {
             "type": "string",
             "description": "宿主当前持有的分析编号；没有则为空"
+          },
+          "forked_from": {
+            "type": "string",
+            "description": "fork 出的会话的来源会话编号；建立版本绑定时接管来源的绑定（含未绑定）",
+            "default": ""
           }
         },
         "additionalProperties": false
@@ -19170,6 +21612,35 @@
         "required": [
           "term_id"
         ],
+        "additionalProperties": false
+      },
+      "BindReleaseData": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "release_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "unbound"
+            ]
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "reason_detail": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BindReleaseRequest": {
+        "type": "object",
         "additionalProperties": false
       },
       "BrowseSemanticData": {
@@ -19343,6 +21814,26 @@
         },
         "additionalProperties": false
       },
+      "ClearActiveReleaseData": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "active_release_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "清空后为 null"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClearActiveReleaseRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
       "ClearKnowledgeExtractionSettingsData": {
         "type": "object",
         "properties": {
@@ -19463,6 +21954,55 @@
             "default": ""
           }
         },
+        "additionalProperties": false
+      },
+      "CloseSessionData": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "上游（宿主/BFF）生成的稳定产品会话编号"
+          },
+          "release_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "固定的语义版本；null 表示尚未绑定（纯对话会话）"
+          },
+          "status": {
+            "type": "string",
+            "description": "closed 是终态墓碑：不复活、不重绑",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_metadata": {
+            "type": "object",
+            "description": "调用方展示性元数据；不参与授权",
+            "additionalProperties": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CloseSessionRequest": {
+        "type": "object",
         "additionalProperties": false
       },
       "ComputeResultsAnalysisData": {
@@ -19720,6 +22260,14 @@
           },
           "config_version": {
             "type": "integer"
+          },
+          "credential_ref": {
+            "type": "string",
+            "description": "外部凭据引用；本地凭据为空串"
+          },
+          "credential_version": {
+            "type": "string",
+            "description": "凭据版本；变化后必须换新连接池"
           },
           "database": {
             "type": "string"
@@ -20243,6 +22791,14 @@
             "type": "string",
             "maxLength": 500,
             "default": ""
+          },
+          "credential_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "外部凭据引用（企业 Secret 引用）；与内联敏感字段不能同时提供",
+            "maxLength": 255
           },
           "rebind": {
             "type": "boolean",
@@ -21795,6 +24351,77 @@
         },
         "additionalProperties": false
       },
+      "CreateSessionData": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "上游（宿主/BFF）生成的稳定产品会话编号"
+          },
+          "release_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "固定的语义版本；null 表示尚未绑定（纯对话会话）"
+          },
+          "status": {
+            "type": "string",
+            "description": "closed 是终态墓碑：不复活、不重绑",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_metadata": {
+            "type": "object",
+            "description": "调用方展示性元数据；不参与授权",
+            "additionalProperties": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateSessionRequest": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "上游生成的稳定会话编号；同 ID 同绑定幂等，换绑定是冲突",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "release_id": {
+            "type": "string",
+            "description": "要固定的 Release；空表示创建未绑定会话。个人版上游可先读 working-copy 的 active_release_id 再传入，EDKE 不做缺省回退",
+            "maxLength": 100,
+            "default": ""
+          },
+          "client_metadata": {
+            "type": "object",
+            "description": "展示性元数据（如 channel）；必须是纯 JSON 且不用于授权",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      },
       "CreateWorkspaceData": {
         "type": "object",
         "properties": {
@@ -22234,6 +24861,11 @@
               "message": "数据源返回了错误"
             },
             {
+              "code": "CREDENTIAL_REF_CONFLICT",
+              "retryable": false,
+              "message": "外部凭据引用不能和表单里的内联敏感字段同时提供"
+            },
+            {
               "code": "DB_NOT_FOUND",
               "retryable": false,
               "message": "数据库不存在"
@@ -22304,6 +24936,11 @@
               "message": "指标处理失败"
             },
             {
+              "code": "RELEASE_REQUIRED",
+              "retryable": false,
+              "message": "知识消费请求必须显式携带 release_id"
+            },
+            {
               "code": "SEMANTIC_CONTEXT_EMPTY",
               "retryable": false,
               "message": "检索不到可用的语义上下文"
@@ -22368,6 +25005,11 @@
               "message": "查询涉及的数据源不在这个工作空间的授权范围内"
             },
             {
+              "code": "RELEASE_REQUIRED_STRICT",
+              "retryable": false,
+              "message": "本实例已开启 DATASWARM_REQUIRE_RELEASE：无版本的活读消费被禁止，请求必须携带 release_id"
+            },
+            {
               "code": "SOURCE_DISABLED",
               "retryable": false,
               "message": "数据源已经停用"
@@ -22378,6 +25020,11 @@
               "code": "ANALYSIS_NOT_FOUND",
               "retryable": false,
               "message": "分析不存在或不属于这个工作空间"
+            },
+            {
+              "code": "ARTIFACT_NOT_FOUND",
+              "retryable": false,
+              "message": "制品不存在或不在可见范围内"
             },
             {
               "code": "INSPECTION_ARTIFACT_NOT_FOUND",
@@ -22428,6 +25075,11 @@
               "code": "SOURCE_NOT_FOUND",
               "retryable": false,
               "message": "数据源不存在或不属于这个工作空间"
+            },
+            {
+              "code": "TASK_NOT_FOUND",
+              "retryable": false,
+              "message": "任务不存在或不在可见范围内"
             },
             {
               "code": "WORKSPACE_NOT_FOUND",
@@ -22521,9 +25173,9 @@
               "message": "请求的语义版本与会话固定版本不一致"
             },
             {
-              "code": "RELEASE_INVALID",
+              "code": "RELEASE_BINDING_UNAVAILABLE",
               "retryable": false,
-              "message": "Release 引用的物理对象已经失效，需要新的 Release"
+              "message": "Release 当前无法绑定目标 Workspace 的物理环境"
             },
             {
               "code": "RESOURCE_ID_CONFLICT",
@@ -22544,6 +25196,11 @@
               "code": "SESSION_CLOSED",
               "retryable": false,
               "message": "会话已经关闭"
+            },
+            {
+              "code": "SESSION_RELEASE_UNBOUND",
+              "retryable": false,
+              "message": "会话未固定语义版本，不能消费知识"
             },
             {
               "code": "SOURCE_ALREADY_BOUND",
@@ -22936,6 +25593,14 @@
           "config_version": {
             "type": "integer"
           },
+          "credential_ref": {
+            "type": "string",
+            "description": "外部凭据引用；本地凭据为空串"
+          },
+          "credential_version": {
+            "type": "string",
+            "description": "凭据版本；变化后必须换新连接池"
+          },
           "database": {
             "type": "string"
           },
@@ -23086,6 +25751,11 @@
       "ExploreMetricsRequest": {
         "type": "object",
         "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "固定人工关联覆盖层和查询追溯；物理结构始终取当前快照",
+            "default": ""
+          },
           "question": {
             "type": "string",
             "description": "要探索的问题"
@@ -23107,6 +25777,103 @@
         "required": [
           "question"
         ],
+        "additionalProperties": false
+      },
+      "ExportReleaseData": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "task_type": {
+            "type": "string",
+            "description": "release_import 导入上传任务；release_export 导出任务",
+            "enum": [
+              "release_import",
+              "release_export"
+            ]
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "awaiting_upload → queued → running → succeeded/failed/expired",
+            "enum": [
+              "awaiting_upload",
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "expired"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "progress": {
+            "type": "object",
+            "description": "可选进度提示；终态以 status/result_ref/error 为准",
+            "additionalProperties": true
+          },
+          "result_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "结果引用：Release 编号或 Artifact 编号"
+          },
+          "result_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "result_ref 指向的资源类型",
+            "enum": [
+              "release",
+              "artifact"
+            ]
+          },
+          "error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "失败后的脱敏错误摘要；成功时为 null",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "principal_id": {
+            "type": "string"
+          },
+          "input_bytes": {
+            "type": "integer"
+          },
+          "declared_bytes": {
+            "type": "integer"
+          },
+          "upload_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "导入上传目标的失效时间；finalize 后为 null"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExportReleaseRequest": {
+        "type": "object",
         "additionalProperties": false
       },
       "ExtractKnowledgeDocumentData": {
@@ -23293,6 +26060,103 @@
         },
         "additionalProperties": true
       },
+      "FinalizeTaskData": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "task_type": {
+            "type": "string",
+            "description": "release_import 导入上传任务；release_export 导出任务",
+            "enum": [
+              "release_import",
+              "release_export"
+            ]
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "awaiting_upload → queued → running → succeeded/failed/expired",
+            "enum": [
+              "awaiting_upload",
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "expired"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "progress": {
+            "type": "object",
+            "description": "可选进度提示；终态以 status/result_ref/error 为准",
+            "additionalProperties": true
+          },
+          "result_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "结果引用：Release 编号或 Artifact 编号"
+          },
+          "result_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "result_ref 指向的资源类型",
+            "enum": [
+              "release",
+              "artifact"
+            ]
+          },
+          "error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "失败后的脱敏错误摘要；成功时为 null",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "principal_id": {
+            "type": "string"
+          },
+          "input_bytes": {
+            "type": "integer"
+          },
+          "declared_bytes": {
+            "type": "integer"
+          },
+          "upload_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "导入上传目标的失效时间；finalize 后为 null"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FinalizeTaskRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
       "FinishAnalysisData": {
         "type": "object",
         "properties": {
@@ -23452,6 +26316,80 @@
           "analysis_id": {
             "type": "string",
             "description": "宿主当前持有的分析编号；没有则为空"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GetArtifactData": {
+        "type": "object",
+        "properties": {
+          "artifact_id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "expired"
+            ]
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "expired_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "download": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "短期受控下载凭证，由服务代理/内部下载接口校验"
+              },
+              "expires_at": {
+                "type": "string"
+              },
+              "content_type": {
+                "type": "string"
+              },
+              "size_bytes": {
+                "type": "integer"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -23692,6 +26630,14 @@
           "config_version": {
             "type": "integer"
           },
+          "credential_ref": {
+            "type": "string",
+            "description": "外部凭据引用；本地凭据为空串"
+          },
+          "credential_version": {
+            "type": "string",
+            "description": "凭据版本；变化后必须换新连接池"
+          },
           "database": {
             "type": "string"
           },
@@ -23799,6 +26745,14 @@
           },
           "config_version": {
             "type": "integer"
+          },
+          "credential_ref": {
+            "type": "string",
+            "description": "外部凭据引用；本地凭据为空串"
+          },
+          "credential_version": {
+            "type": "string",
+            "description": "凭据版本；变化后必须换新连接池"
           },
           "database": {
             "type": "string"
@@ -24420,7 +27374,7 @@
           },
           "release_id": {
             "type": "string",
-            "description": "语义上下文取自哪个发布批次"
+            "description": "语义上下文取自哪个 Release；空表示实时读"
           },
           "context_digest": {
             "type": "string",
@@ -24721,6 +27675,349 @@
             "description": "当前生效批次的图投影状态；没有生效批次时为 null"
           },
           "workspace_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GetReleaseData": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "content_digest": {
+            "type": "string",
+            "description": "内容的 SHA-256 逻辑摘要；相同内容在本工作空间幂等"
+          },
+          "status": {
+            "type": "string",
+            "description": "当前 Workspace 的 Binding 状态",
+            "enum": [
+              "ready",
+              "unbound"
+            ]
+          },
+          "binding_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "binding_reason_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "binding_reason_detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "是否是本工作空间当前的生效版本（由发布或手动切换 activate 设置）；无法绑定时仍保留选择"
+          },
+          "asset_counts": {
+            "type": "object",
+            "description": "各内容分节的行数，另加 physical_sources 数据源引用数",
+            "additionalProperties": true
+          },
+          "content_bytes": {
+            "type": "integer"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GetReleaseGraphData": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "当前 Workspace 的 Binding 状态",
+            "enum": [
+              "ready",
+              "unbound"
+            ]
+          },
+          "binding_reason_detail": {
+            "type": "string"
+          },
+          "content_digest": {
+            "type": "string",
+            "description": "内容的 SHA-256 逻辑摘要"
+          },
+          "items": {
+            "type": "array",
+            "description": "业务节点：严格来自该 Release 的内容分节，不回退活表",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "term",
+                    "entity",
+                    "metric",
+                    "rule",
+                    "mapping",
+                    "example"
+                  ]
+                },
+                "kind_label": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "details": {
+                  "type": "object",
+                  "description": "随类型不同：适用范围、实体结构与映射状态、口径定义等",
+                  "additionalProperties": true
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "edges": {
+            "type": "array",
+            "description": "业务边：概念映射、指标依赖、知识适用范围和手动关系",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "basis": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "cardinality": {
+                  "type": "string"
+                },
+                "relation_type": {
+                  "type": "string"
+                },
+                "usage": {
+                  "type": "string"
+                },
+                "editable": {
+                  "type": "boolean",
+                  "description": "版本图只读：手动关系也只展示"
+                },
+                "implementation_status": {
+                  "type": "string"
+                },
+                "consumption": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "tables": {
+            "type": "array",
+            "description": "当前快照里被 Release 引用到的物理表；引用缺失的表以幽灵条目返回",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "source_id": {
+                  "type": "string"
+                },
+                "source_name": {
+                  "type": "string"
+                },
+                "snapshot_id": {
+                  "type": "string"
+                },
+                "binding_generation": {
+                  "type": "integer"
+                },
+                "missing": {
+                  "type": "boolean",
+                  "description": "幽灵表：Release 引用的表在当前快照中缺失，按断端展示",
+                  "default": false
+                },
+                "sql_parts": {
+                  "type": "array",
+                  "description": "表名按数据库、表拆开的各个部分",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "columns": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "data_type": {
+                        "type": "string"
+                      },
+                      "sensitive": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "views": {
+            "type": "array",
+            "description": "发布时保存的领域视图，仅投影该版本的成员",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "members": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "positions": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "unavailable_count": {
+                  "type": "integer",
+                  "description": "已经不在该版本内容里的成员数量"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "description": "源无快照、引用缺失等提示",
+            "items": {
+              "type": "string"
+            }
+          },
+          "relation_types": {
+            "type": "object",
+            "description": "可选的关系类型及其适用两端",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "GetReleaseValidationData": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "release_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "unbound"
+            ]
+          },
+          "binding_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "binding_reason_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "binding_reason_detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "asset_counts": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "content_digest": {
             "type": "string"
           }
         },
@@ -25030,6 +28327,51 @@
         },
         "additionalProperties": false
       },
+      "GetSessionData": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "上游（宿主/BFF）生成的稳定产品会话编号"
+          },
+          "release_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "固定的语义版本；null 表示尚未绑定（纯对话会话）"
+          },
+          "status": {
+            "type": "string",
+            "description": "closed 是终态墓碑：不复活、不重绑",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_metadata": {
+            "type": "object",
+            "description": "调用方展示性元数据；不参与授权",
+            "additionalProperties": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "GetSourceColumnsData": {
         "type": "object",
         "properties": {
@@ -25060,6 +28402,14 @@
           },
           "config_version": {
             "type": "integer"
+          },
+          "credential_ref": {
+            "type": "string",
+            "description": "外部凭据引用；本地凭据为空串"
+          },
+          "credential_version": {
+            "type": "string",
+            "description": "凭据版本；变化后必须换新连接池"
           },
           "database": {
             "type": "string"
@@ -25134,6 +28484,14 @@
           },
           "config_version": {
             "type": "integer"
+          },
+          "credential_ref": {
+            "type": "string",
+            "description": "外部凭据引用；本地凭据为空串"
+          },
+          "credential_version": {
+            "type": "string",
+            "description": "凭据版本；变化后必须换新连接池"
           },
           "database": {
             "type": "string"
@@ -25243,6 +28601,14 @@
           "config_version": {
             "type": "integer"
           },
+          "credential_ref": {
+            "type": "string",
+            "description": "外部凭据引用；本地凭据为空串"
+          },
+          "credential_version": {
+            "type": "string",
+            "description": "凭据版本；变化后必须换新连接池"
+          },
           "database": {
             "type": "string"
           },
@@ -25307,6 +28673,123 @@
           }
         },
         "additionalProperties": true
+      },
+      "GetTaskData": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "task_type": {
+            "type": "string",
+            "description": "release_import 导入上传任务；release_export 导出任务",
+            "enum": [
+              "release_import",
+              "release_export"
+            ]
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "awaiting_upload → queued → running → succeeded/failed/expired",
+            "enum": [
+              "awaiting_upload",
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "expired"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "progress": {
+            "type": "object",
+            "description": "可选进度提示；终态以 status/result_ref/error 为准",
+            "additionalProperties": true
+          },
+          "result_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "结果引用：Release 编号或 Artifact 编号"
+          },
+          "result_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "result_ref 指向的资源类型",
+            "enum": [
+              "release",
+              "artifact"
+            ]
+          },
+          "error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "失败后的脱敏错误摘要；成功时为 null",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "principal_id": {
+            "type": "string"
+          },
+          "input_bytes": {
+            "type": "integer"
+          },
+          "declared_bytes": {
+            "type": "integer"
+          },
+          "upload_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "导入上传目标的失效时间；finalize 后为 null"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GetWorkingCopyData": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "asset_counts": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "last_modified": {
+            "type": "string",
+            "description": "正式资产最后修改时间；空表示还没有资产"
+          },
+          "active_release_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "当前的生效版本；没有生效版本时为 null（还没有发布过或已清空；无法绑定时仍返回所选版本）"
+          }
+        },
+        "additionalProperties": false
       },
       "GetWorkspaceContextData": {
         "type": "object",
@@ -25710,6 +29193,153 @@
         },
         "required": [
           "content"
+        ],
+        "additionalProperties": false
+      },
+      "ImportReleaseData": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "task": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "type": "string"
+              },
+              "task_type": {
+                "type": "string",
+                "description": "release_import 导入上传任务；release_export 导出任务",
+                "enum": [
+                  "release_import",
+                  "release_export"
+                ]
+              },
+              "workspace_id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "description": "awaiting_upload → queued → running → succeeded/failed/expired",
+                "enum": [
+                  "awaiting_upload",
+                  "queued",
+                  "running",
+                  "succeeded",
+                  "failed",
+                  "expired"
+                ]
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "progress": {
+                "type": "object",
+                "description": "可选进度提示；终态以 status/result_ref/error 为准",
+                "additionalProperties": true
+              },
+              "result_ref": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "结果引用：Release 编号或 Artifact 编号"
+              },
+              "result_kind": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "result_ref 指向的资源类型",
+                "enum": [
+                  "release",
+                  "artifact"
+                ]
+              },
+              "error": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "失败后的脱敏错误摘要；成功时为 null",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "principal_id": {
+                "type": "string"
+              },
+              "input_bytes": {
+                "type": "integer"
+              },
+              "declared_bytes": {
+                "type": "integer"
+              },
+              "upload_expires_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "导入上传目标的失效时间；finalize 后为 null"
+              }
+            },
+            "additionalProperties": false
+          },
+          "upload": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string",
+                "description": "绑定了当前 Task 的受控上传地址"
+              },
+              "token": {
+                "type": "string",
+                "description": "上传目标凭证；只用于上传绑定，不能替代 EDKE 授权"
+              },
+              "expires_at": {
+                "type": "string"
+              },
+              "max_bytes": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImportReleaseRequest": {
+        "type": "object",
+        "properties": {
+          "size_bytes": {
+            "type": "integer",
+            "description": "声明的 ZIP 包大小（字节）；finalize 时校验一致性",
+            "minimum": 1,
+            "maximum": 67108864
+          },
+          "content_digest": {
+            "type": "string",
+            "description": "可选：声明的内容逻辑摘要；提供时必须与包内容重算一致",
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]*$",
+            "default": ""
+          }
+        },
+        "required": [
+          "size_bytes"
         ],
         "additionalProperties": false
       },
@@ -28865,6 +32495,14 @@
                 "derive_entities": {
                   "type": "boolean"
                 },
+                "credential_ref": {
+                  "type": "string",
+                  "description": "外部凭据引用；本地凭据为空串"
+                },
+                "credential_version": {
+                  "type": "integer",
+                  "description": "凭据版本，轮换时递增；从不返回凭据明文"
+                },
                 "created_at": {
                   "type": "string"
                 },
@@ -29753,6 +33391,84 @@
         },
         "additionalProperties": false
       },
+      "ListReleasesData": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "release_id": {
+                  "type": "string"
+                },
+                "workspace_id": {
+                  "type": "string"
+                },
+                "content_digest": {
+                  "type": "string",
+                  "description": "内容的 SHA-256 逻辑摘要；相同内容在本工作空间幂等"
+                },
+                "status": {
+                  "type": "string",
+                  "description": "当前 Workspace 的 Binding 状态",
+                  "enum": [
+                    "ready",
+                    "unbound"
+                  ]
+                },
+                "binding_status": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "binding_reason_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "binding_reason_detail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "is_active": {
+                  "type": "boolean",
+                  "description": "是否是本工作空间当前的生效版本（由发布或手动切换 activate 设置）；无法绑定时仍保留选择"
+                },
+                "asset_counts": {
+                  "type": "object",
+                  "description": "各内容分节的行数，另加 physical_sources 数据源引用数",
+                  "additionalProperties": true
+                },
+                "content_bytes": {
+                  "type": "integer"
+                },
+                "created_by": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "next_page_token": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "ListRetiredKnowledgeSourcesData": {
         "type": "object",
         "properties": {
@@ -29850,6 +33566,9 @@
             "description": "关联所属的快照；数据源还没有已发布快照时为 null"
           },
           "workspace_id": {
+            "type": "string"
+          },
+          "release_id": {
             "type": "string"
           }
         },
@@ -30332,6 +34051,14 @@
           "config_version": {
             "type": "integer"
           },
+          "credential_ref": {
+            "type": "string",
+            "description": "外部凭据引用；本地凭据为空串"
+          },
+          "credential_version": {
+            "type": "string",
+            "description": "凭据版本；变化后必须换新连接池"
+          },
           "database": {
             "type": "string"
           },
@@ -30467,6 +34194,14 @@
           "config_version": {
             "type": "integer"
           },
+          "credential_ref": {
+            "type": "string",
+            "description": "外部凭据引用；本地凭据为空串"
+          },
+          "credential_version": {
+            "type": "string",
+            "description": "凭据版本；变化后必须换新连接池"
+          },
           "database": {
             "type": "string"
           },
@@ -30562,6 +34297,14 @@
           },
           "config_version": {
             "type": "integer"
+          },
+          "credential_ref": {
+            "type": "string",
+            "description": "外部凭据引用；本地凭据为空串"
+          },
+          "credential_version": {
+            "type": "string",
+            "description": "凭据版本；变化后必须换新连接池"
           },
           "database": {
             "type": "string"
@@ -30788,6 +34531,70 @@
         ],
         "additionalProperties": false
       },
+      "PublishReleaseData": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "content_digest": {
+            "type": "string",
+            "description": "内容的 SHA-256 逻辑摘要；相同内容在本工作空间幂等"
+          },
+          "status": {
+            "type": "string",
+            "description": "当前 Workspace 的 Binding 状态",
+            "enum": [
+              "ready",
+              "unbound"
+            ]
+          },
+          "binding_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "binding_reason_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "binding_reason_detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "是否是本工作空间当前的生效版本（由发布或手动切换 activate 设置）；无法绑定时仍保留选择"
+          },
+          "asset_counts": {
+            "type": "object",
+            "description": "各内容分节的行数，另加 physical_sources 数据源引用数",
+            "additionalProperties": true
+          },
+          "content_bytes": {
+            "type": "integer"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublishReleaseRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
       "PurgeRetiredKnowledgeAssetsData": {
         "type": "object",
         "properties": {
@@ -30924,6 +34731,11 @@
       "QueryMetricsRequest": {
         "type": "object",
         "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "固定读取的语义版本（Release）；缺省时实时读当前生效的指标发布批次（个人实例默认活读；企业实例 DATASWARM_REQUIRE_RELEASE 拒绝无版本请求）",
+            "default": ""
+          },
           "metrics": {
             "type": "array",
             "description": "要查询的指标编号，至少一个",
@@ -31287,6 +35099,9 @@
             }
           },
           "workspace_id": {
+            "type": "string"
+          },
+          "release_id": {
             "type": "string"
           }
         },
@@ -33656,6 +37471,14 @@
             "description": "不传则沿用原值",
             "maxLength": 500
           },
+          "credential_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "外部凭据引用；不传沿用原值，空串清除；与内联敏感字段不能同时提供",
+            "maxLength": 255
+          },
           "auto_enrich": {
             "type": "boolean",
             "description": "登记后是否自动做这项处理；不传表示沿用原值（登记时默认开启）"
@@ -35365,6 +39188,149 @@
         ],
         "additionalProperties": false
       },
+      "UploadTaskPackageData": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "task_type": {
+            "type": "string",
+            "description": "release_import 导入上传任务；release_export 导出任务",
+            "enum": [
+              "release_import",
+              "release_export"
+            ]
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "awaiting_upload → queued → running → succeeded/failed/expired",
+            "enum": [
+              "awaiting_upload",
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "expired"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "progress": {
+            "type": "object",
+            "description": "可选进度提示；终态以 status/result_ref/error 为准",
+            "additionalProperties": true
+          },
+          "result_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "结果引用：Release 编号或 Artifact 编号"
+          },
+          "result_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "result_ref 指向的资源类型",
+            "enum": [
+              "release",
+              "artifact"
+            ]
+          },
+          "error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "失败后的脱敏错误摘要；成功时为 null",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "principal_id": {
+            "type": "string"
+          },
+          "input_bytes": {
+            "type": "integer"
+          },
+          "declared_bytes": {
+            "type": "integer"
+          },
+          "upload_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "导入上传目标的失效时间；finalize 后为 null"
+          },
+          "package_manifest": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "包内 manifest.json 的元数据预览；结构不可读时为 null（严格校验在 finalize 执行）",
+            "properties": {
+              "format_version": {
+                "type": "integer"
+              },
+              "package_kind": {
+                "type": "string"
+              },
+              "content_digest": {
+                "type": "string",
+                "description": "包内 manifest 声明的内容逻辑摘要；finalize 时与重算值核对"
+              },
+              "release_id": {
+                "type": "string",
+                "description": "由内容摘要派生的 Release 编号"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "ValidateWorkingCopyData": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "asset_counts": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "ValidateWorkingCopyRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
       "ValidationIssue": {
         "type": "object",
         "required": [
@@ -35455,8 +39421,16 @@
       "description": "metrics 相关的接口"
     },
     {
+      "name": "releases",
+      "description": "releases 相关的接口"
+    },
+    {
       "name": "semantic",
       "description": "semantic 相关的接口"
+    },
+    {
+      "name": "sessions",
+      "description": "sessions 相关的接口"
     },
     {
       "name": "settings",
@@ -35465,6 +39439,10 @@
     {
       "name": "sql",
       "description": "sql 相关的接口"
+    },
+    {
+      "name": "tasks",
+      "description": "tasks 相关的接口"
     },
     {
       "name": "workspaces",

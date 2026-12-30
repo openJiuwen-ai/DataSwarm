@@ -97,9 +97,7 @@ def resolve(workspace_id: str, kind: str, asset_id: str, *, source_ids: list[str
                 return Eligibility(False, reason='upstream_metric_outdated')
     conn = store._connect()
     try:
-        invalid = store._fetch_one_dict(conn, "SELECT association_id FROM dw_physical_associations "
-                                       "WHERE workspace_id=? AND asset_kind='knowledge' AND asset_id=? "
-                                       "AND status='invalid'", (workspace_id, asset_id))
+        invalid = associations.has_invalid(workspace_id, 'knowledge', asset_id, conn=conn)
         declared_physical = any(asset['scope'].get(key) for key in ('physical_associations', 'column_ids', 'table_ids'))
         if invalid and declared_physical and asset['asset_type'] in {'mapping', 'rule'}:
             return Eligibility(False, reason='physical_dependency_invalid')

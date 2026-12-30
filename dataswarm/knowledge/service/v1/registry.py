@@ -16,6 +16,9 @@ DOMAINS = (
     "workspaces",
     "settings",
     "data_sources",
+    "releases",
+    "tasks",
+    "sessions",
     "semantic",
     "knowledge",
     "metrics",
@@ -26,11 +29,23 @@ DOMAINS = (
 )
 
 
+def _ensure_declared_capabilities(router: Router) -> Router:
+    """Fail closed when a production operation does not declare the capability it needs."""
+    missing = [operation.operation_id for operation in router.operations() if not operation.capability]
+    if missing:
+        raise ValueError(f"operations must declare a capability: {', '.join(missing)}")
+    return router
+
+
 def load() -> Router:
-    """Import every domain module and return the router that holds all registered operations."""
+    """Import every domain module and return the router that holds all registered operations.
+
+    Raises:
+        ValueError: If any registered operation does not declare a capability.
+    """
     for name in DOMAINS:
         import_module(f"{__package__}.domains.{name}")
-    return ROUTER
+    return _ensure_declared_capabilities(ROUTER)
 
 
 __all__ = ["DOMAINS", "ROUTER", "load"]

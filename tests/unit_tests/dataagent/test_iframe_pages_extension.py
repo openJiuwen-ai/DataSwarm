@@ -13,15 +13,16 @@ SOURCE = ROOT / "dataswarm/extension/iframe_pages"
 PACKAGE = "dataswarm.iframe.pages"
 
 
-def _event(slot_id: str, instance_key: str = "", payload: dict | None = None) -> SimpleNamespace:
+def _event(slot_id: str, instance_key: str = "", payload: dict | None = None,
+           session_id: str = "") -> SimpleNamespace:
     from jiuwenswarm.extensions_v2.webui.models import RenderTarget, UiActionInput
 
     target = RenderTarget(
-        session_id="",
+        session_id=session_id,
         slot_id=slot_id,
         package_id=PACKAGE,
         instance_key=instance_key,
-        scope="application",
+        scope="session" if session_id else "application",
         connection_id="browser",
     )
     return SimpleNamespace(event_input=UiActionInput("ui.ready", target, payload or {}))
@@ -49,7 +50,7 @@ def _accept():
     return AsyncMock(return_value=UiActionOutput(accepted=True, status="ok"))
 
 
-def test_manifest_loads_three_slot_contributions():
+def test_manifest_loads_four_slot_contributions():
     from jiuwenswarm.extensions_v2.webui.contributions import load_package_ui
 
     record = SimpleNamespace(root=SOURCE, package_id=PACKAGE)
@@ -58,8 +59,107 @@ def test_manifest_loads_three_slot_contributions():
         "application.menu",
         "application.menu.main",
         "application.sidebar.footer",
+        "conversation.header.title.after",
     ]
     assert all(item.renderer == {"kind": "webui-tree"} for item in items)
+
+
+@pytest.mark.asyncio
+async def test_task_header_shows_the_release_the_task_pinned(monkeypatch):
+    from dataswarm.extension.iframe_pages import entry
+    from dataswarm.extension.iframe_pages.workspaces import EngineRejected, WorkspaceError
+    from jiuwenswarm.extensions_v2.webui.schema import validate_request
+
+    # 版本文字的三种内容：绑定的版本（短号与语义版本页同一口径）、未绑定（实时语义）、绑定的版本已失效
+    assert entry._short_release("rel_82b6ee8f643e") == "rel_82b6ee8f64…"
+    assert entry._short_release("rel_1") == "rel_1"
+    pinned = entry.session_badge_root({"release_id": "rel_82b6ee8f643e", "status": "active"})
+    assert (pinned.component, pinned.props["type"]) == ("Text", "secondary")
+    assert pinned.props["value"] == {"zh": "版本 rel_82b6ee8f64…", "en": "Release rel_82b6ee8f64…"}
+    unbound = entry.session_badge_root({"release_id": None, "status": None})
+    # 未绑定是有效的终态：按 Working Copy 实时消费，文字说明这一点而不是提示「缺失」（F_44）
+    assert unbound.props["value"] == {"zh": "实时语义", "en": "Live semantics"}
+    assert (unbound.component, unbound.props["type"]) == ("Text", "secondary")
+    invalid = entry.session_badge_root({"release_id": "rel_82b6ee8f643e", "status": "invalid"})
+    assert (invalid.props["value"]["zh"], invalid.props["type"]) == ("版本已失效", "danger")
+
+    extension = entry.create_extension()
+    monkeypatch.setattr(entry, "_BADGE_RETRY_DELAY", 0)
+    monkeypatch.setattr(entry, "get_session_metadata",
+                        lambda session_id: {"workspace_id": "ws-1", "work_mode": "work"})
+    monkeypatch.setattr(entry, "is_npc_session", lambda metadata: False)
+
+    async def header():
+        ops, renders = _ops()
+        receipt = await extension._make_ready(entry.SLOT_HEADER)(
+            _event(entry.SLOT_HEADER, session_id="task-1"), ops, _accept())
+        return receipt, renders
+
+    release = AsyncMock(return_value={"release_id": "rel_82b6ee8f643e", "status": "active"})
+    monkeypatch.setattr(extension._api, "session_release", release)
+    receipt, renders = await header()
+    assert receipt.accepted and len(renders) == 1
+    assert renders[0].root.props["value"]["zh"] == "版本 rel_82b6ee8f64…"
+    # 版本文字只读：不带任何点击动作；渲染目标仍是发起这次就绪通知的那个任务
+    assert renders[0].root.events is None
+    assert renders[0].target.session_id == "task-1"
+    assert validate_request(renders[0]).ok
+    release.assert_awaited_once_with("ws-1", "task-1")
+
+    monkeypatch.setattr(extension._api, "session_release", AsyncMock(return_value={"release_id": None, "status": None}))
+    _, renders = await header()
+    assert [request.root.props["value"]["zh"] for request in renders] == ["实时语义"]
+
+    monkeypatch.setattr(extension._api, "session_release",
+                        AsyncMock(return_value={"release_id": "rel_82b6ee8f643e", "status": "invalid"}))
+    _, renders = await header()
+    assert [(request.root.props["value"]["zh"], request.root.props["type"]) for request in renders] == [
+        ("版本已失效", "danger")]
+
+    # 任务的第一轮对话开始时才建立绑定：引擎里还没有它的产品会话时重查，查到后显示
+    late = AsyncMock(side_effect=[EngineRejected("SESSION_NOT_FOUND", "missing"),
+                                  {"release_id": "rel_1", "status": "active"}])
+    monkeypatch.setattr(extension._api, "session_release", late)
+    _, renders = await header()
+    assert [request.root.props["value"]["zh"] for request in renders] == ["版本 rel_1"]
+    assert late.await_count == 2
+
+    # 不属于任何工作空间的任务、不建立绑定的会话类型、引擎不可达：不显示标签
+    monkeypatch.setattr(extension._api, "session_release", release)
+    monkeypatch.setattr(entry, "get_session_metadata", lambda session_id: {"work_mode": "work"})
+    _, renders = await header()
+    assert renders == []
+    monkeypatch.setattr(entry, "get_session_metadata",
+                        lambda session_id: {"workspace_id": "ws-1", "work_mode": "work"})
+    monkeypatch.setattr(entry, "is_npc_session", lambda metadata: True)
+    _, renders = await header()
+    assert renders == []
+    monkeypatch.setattr(entry, "is_npc_session", lambda metadata: False)
+    monkeypatch.setattr(extension._api, "session_release", AsyncMock(side_effect=WorkspaceError({"zh": "x", "en": "x"})))
+    _, renders = await header()
+    assert renders == []
+
+    # fork 出的新任务在第一轮对话开始前还没有绑定行：显示它届时将继承的来源绑定
+    monkeypatch.setattr(entry, "get_session_metadata",
+                        lambda session_id: {"workspace_id": "ws-1", "work_mode": "work", "forked_from": "source-9"})
+    fresh = AsyncMock(side_effect=[EngineRejected("SESSION_NOT_FOUND", "missing"),
+                                   {"release_id": "rel_82b6ee8f643e", "status": "active"}])
+    monkeypatch.setattr(extension._api, "session_release", fresh)
+    _, renders = await header()
+    assert [request.root.props["value"]["zh"] for request in renders] == ["版本 rel_82b6ee8f64…"]
+    assert [args for args, _ in fresh.await_args_list] == [("ws-1", "task-1"), ("ws-1", "source-9")]
+
+    # 来源也未绑定时，fork 显示的也是「实时语义」——与它第一轮对话时实际接管的绑定一致
+    monkeypatch.setattr(extension._api, "session_release", AsyncMock(
+        side_effect=[EngineRejected("SESSION_NOT_FOUND", "missing"), {"release_id": None, "status": None}]))
+    _, renders = await header()
+    assert [request.root.props["value"]["zh"] for request in renders] == ["实时语义"]
+
+    # 来源也没有产品会话（早期的链式 fork 等）：不显示
+    monkeypatch.setattr(extension._api, "session_release",
+                        AsyncMock(side_effect=EngineRejected("SESSION_NOT_FOUND", "missing")))
+    _, renders = await header()
+    assert renders == []
 
 
 @pytest.mark.asyncio
@@ -115,7 +215,7 @@ async def test_menu_main_footer_render_and_workspace_change(monkeypatch):
     assert {request.root.component for request in renders} == {"MenuItem"}
     assert all(validate_request(request).ok for request in renders)
     assert [request.root.props["title"]["zh"] for request in renders] == [
-        "数据资产", "数据接入", "指标语义", "业务术语", "业务知识", "本体工作台",
+        "数据资产", "数据接入", "指标语义", "业务术语", "业务知识", "本体工作台", "语义版本",
     ]
     orders = [request.root.props["order"] for request in renders]
     assert orders == sorted(set(orders)) and 100 < orders[0] and orders[-1] < 200

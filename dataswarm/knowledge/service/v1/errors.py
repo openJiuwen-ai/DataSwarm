@@ -92,10 +92,18 @@ REQUEST_TIMEOUT = define("REQUEST_TIMEOUT", 408, "请求超时", retryable=True)
 IDEMPOTENCY_CONFLICT = define("IDEMPOTENCY_CONFLICT", 409, "同一个幂等键已经用于另一个不同的请求")
 IDEMPOTENCY_IN_PROGRESS = define("IDEMPOTENCY_IN_PROGRESS", 409, "同一个幂等键的请求还在处理中", retryable=True)
 SESSION_CLOSED = define("SESSION_CLOSED", 409, "会话已经关闭")
+SESSION_RELEASE_UNBOUND = define("SESSION_RELEASE_UNBOUND", 409, "会话未固定语义版本，不能消费知识")
 RELEASE_BINDING_MISMATCH = define("RELEASE_BINDING_MISMATCH", 409, "请求的语义版本与会话固定版本不一致")
+RELEASE_REQUIRED = define("RELEASE_REQUIRED", 400, "知识消费请求必须显式携带 release_id")
+RELEASE_REQUIRED_STRICT = define(
+    "RELEASE_REQUIRED_STRICT", 403,
+    "本实例已开启 DATASWARM_REQUIRE_RELEASE：无版本的活读消费被禁止，请求必须携带 release_id",
+)
 GENERATION_MISMATCH = define("GENERATION_MISMATCH", 409, "资源已经被别人更新，请重新读取后再提交")
 RESOURCE_ID_CONFLICT = define("RESOURCE_ID_CONFLICT", 409, "这个编号已经被占用，不能静默替换")
-RELEASE_INVALID = define("RELEASE_INVALID", 409, "Release 引用的物理对象已经失效，需要新的 Release")
+RELEASE_BINDING_UNAVAILABLE = define("RELEASE_BINDING_UNAVAILABLE", 409, "Release 当前无法绑定目标 Workspace 的物理环境")
+TASK_NOT_FOUND = define("TASK_NOT_FOUND", 404, "任务不存在或不在可见范围内")
+ARTIFACT_NOT_FOUND = define("ARTIFACT_NOT_FOUND", 404, "制品不存在或不在可见范围内")
 TASK_NOT_FINALIZABLE = define("TASK_NOT_FINALIZABLE", 409, "任务当前的状态不允许完成提交")
 TASK_CONFLICT = define("TASK_CONFLICT", 409, "任务状态冲突")
 

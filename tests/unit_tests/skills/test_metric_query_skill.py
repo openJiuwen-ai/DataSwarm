@@ -128,13 +128,14 @@ def test_query_builds_spec_body_and_writes_csv(mq, monkeypatch, capsys, tmp_path
 
     monkeypatch.setattr(mq, "ARTIFACT_DIR", tmp_path)
     rc, out = _run_cmd(mq, monkeypatch, capsys, stub,
-                       ["query", "--key", "commerce.aov", "--group-by", "orders.region",
+                       ["query", "--source-id", "store_a", "--key", "commerce.aov", "--group-by", "orders.region",
                         "--time-dimension", "orders.paid_at",
                         "--start", "2026-08-01", "--end", "2026-09-01",
                         "--grain", "month", "--filters", "orders.region=east"])
     assert rc == 0
     # body 契约：QuerySpec 结构
     body = captured["body"]
+    assert body["source_id"] == "store_a"
     assert body["metrics"] == ["commerce.aov"]
     assert body["group_by"] == ["orders.region"]
     assert body["time"] == {"dimension": "orders.paid_at", "start": "2026-08-01",
@@ -156,7 +157,7 @@ def test_query_server_error_exit_2(mq, monkeypatch, capsys):
                 "request_id": None, "retryable": True}
 
     rc, out = _run_cmd(mq, monkeypatch, capsys, stub,
-                       ["query", "--key", "commerce.aov"])
+                       ["query", "--source-id", "store_a", "--key", "commerce.aov"])
     assert rc == 2
     assert out["error"] == "QUERY_PLAN_INVALID"
 
@@ -358,3 +359,13 @@ def test_bind_term_error_maps_to_exit_2(mq, monkeypatch, capsys):
     rc = mq.main(["bind-term", "--key", "commerce.gmv", "--term-id", "t9"])
     out = json.loads(capsys.readouterr().out)
     assert rc == 2 and "不存在" in out["error"]
+
+
+def test_explore_passes_the_selected_source_and_returns_the_server_pin(mq, monkeypatch, capsys):
+    def stub(args, *, json_body=None):
+        assert json_body == {"source_id": "store_a", "question": "订单数"}
+        return {"sql": "SELECT 1", "release_id": "rel_result"}
+
+    rc, result = _run_cmd(mq, monkeypatch, capsys, stub,
+                          ["explore", "--source-id", "store_a", "--question", "订单数"])
+    assert rc == 0 and result["release_id"] == "rel_result"

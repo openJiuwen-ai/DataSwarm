@@ -12,6 +12,7 @@ import pytest
 
 from dataswarm.knowledge.engine.metrics import llm as metrics_llm
 from dataswarm.knowledge.engine.metrics import store, versioning
+from tests.unit_tests.knowledge_engine.v1.edke_helpers import call, memory_store
 from tests.unit_tests.web.conftest import OSSIE_EXAMPLE, WORKSPACE, write_published_snapshot
 from tests.unit_tests.web.test_metrics_v2_api import PREFIX, FakeHandler
 
@@ -32,7 +33,11 @@ def published(e2e, monkeypatch):
     write_published_snapshot(e2e)
     versioning.publish_release(WORKSPACE, revision_ids, graph_adapter=e2e["graph_adapter"],
                                label="explore", published_by="t")
-    yield e2e
+    with memory_store():
+        status, payload = call("POST", f"/v1/workspaces/{WORKSPACE}/releases:publish", {},
+                               {"Idempotency-Key": "explore-release"})
+    assert status == 201, payload
+    yield {**e2e, "release_id": payload["data"]["release_id"]}
 
 
 _GOOD_SQL = json.dumps({
@@ -50,11 +55,12 @@ def test_explore_compiles_within_subgraph(published, monkeypatch):
     monkeypatch.setattr(metrics_llm, "call_llm_sync", lambda *a, **k: _GOOD_SQL)
     handler = FakeHandler(f"{PREFIX}:explore",
                           {"question": "orders 里 pay_status 为 PAID 的笔数按 region 分布",
-                           "source_id": "biz_sales"})
+                           "release_id": published["release_id"], "source_id": "biz_sales"})
     handler._serve("POST")
     assert handler.response.status == 200
     payload = handler.response.payload
     assert payload["path"] == "exploratory"
+    assert payload["release_id"] == published["release_id"]
     assert payload["authoritative"] is False
     # 只编译不执行：交付自包含 SQL（参数内联），无 rows
     assert "rows" not in payload
@@ -71,7 +77,7 @@ def test_explore_rejects_out_of_subgraph_table(published, monkeypatch):
                       "assumptions": [], "confidence": "low"})
     monkeypatch.setattr(metrics_llm, "call_llm_sync", lambda *a, **k: bad)
     handler = FakeHandler(f"{PREFIX}:explore", {"question": "orders 的 region 分布，顺便看下 secret_table",
-                          "source_id": "biz_sales"})
+                          "release_id": published["release_id"], "source_id": "biz_sales"})
     handler._serve("POST")
     assert handler.response.status == 422
     assert handler.response.payload["error"] == "SQL_VALIDATION_FAILED"
@@ -81,7 +87,8 @@ def test_explore_rejects_out_of_subgraph_table(published, monkeypatch):
 def test_explore_without_schema_hit_400(published, monkeypatch):
     """schema 零命中 → SEMANTIC_CONTEXT_EMPTY，不瞎跑。"""
     monkeypatch.setattr(metrics_llm, "call_llm_sync", lambda *a, **k: _GOOD_SQL)
-    handler = FakeHandler(f"{PREFIX}:explore", {"question": "库存周转天数"})
+    handler = FakeHandler(f"{PREFIX}:explore", {"question": "库存周转天数",
+                          "release_id": published["release_id"]})
     handler._serve("POST")
     assert handler.response.status == 400
     assert handler.response.payload["error"] == "SEMANTIC_CONTEXT_EMPTY"
@@ -91,7 +98,7 @@ def test_explore_llm_unavailable_503(published, monkeypatch):
     """LLM 空串 → LLM_UNAVAILABLE（503 类），绝不返回无依据数值。"""
     monkeypatch.setattr(metrics_llm, "call_llm_sync", lambda *a, **k: "")
     handler = FakeHandler(f"{PREFIX}:explore", {"question": "orders 里 pay_status 为 PAID 的笔数按 region 分布",
-                          "source_id": "biz_sales"})
+                          "release_id": published["release_id"], "source_id": "biz_sales"})
     handler._serve("POST")
     assert handler.response.status == 503
     assert handler.response.payload["error"] == "LLM_UNAVAILABLE"

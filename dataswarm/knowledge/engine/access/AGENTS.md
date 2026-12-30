@@ -69,6 +69,7 @@
 
 - 写语句目前只用于一种情况：把本地的 CSV、Excel 文件源物化成 DuckDB 里的表。这条路径使用 `parse_write_sql` 的白名单（`CREATE TABLE`、`INSERT`、`DROP TABLE`、`ALTER TABLE`、`TRUNCATE`、`COPY ... TO`），只能写物化产生的表，不能修改源文件。
 - `validate_read_only_sql` 按数据源的方言解析 SQL，要求只有一条语句，拒绝写操作；在 DuckDB 上还拒绝读取数据源之外的文件和外部函数。
+- 数据源连接先经 `datasource.credentials.resolve_source_credential` 取凭据与版本；SQLAlchemy 连接器的 Engine 缓存按 `(source_id, config_version, credential_version, 配置指纹)` 键控，新键建立时淘汰并 `dispose` 同源旧 Engine（停止分配新请求，在途连接归还后关闭）；Provider 不可用时抛 `CredentialUnavailableError`，不退回缓存旧凭据。
 
 ## 改哪里，验证哪里
 

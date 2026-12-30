@@ -136,7 +136,7 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
 
     The domain modules are heavy, so they are imported here rather than at module import time.
     """
-    from . import frontend_pages, graph_settings
+    from . import artifact_download, frontend_pages, graph_settings
     from .handler_base import EngineRequestHandler
     from .v1 import http as v1_http
     from .v1 import registry as v1_registry
@@ -174,6 +174,8 @@ def build_handler() -> type[BaseHTTPRequestHandler]:
             path = parsed.path
             if frontend_pages.is_route(path):
                 frontend_pages.handle(self, path, method)
+            elif artifact_download.is_route(path):
+                artifact_download.handle(self, path, method)
             elif path == "/healthz":
                 self._healthz()
             elif v1_http.is_route(path):

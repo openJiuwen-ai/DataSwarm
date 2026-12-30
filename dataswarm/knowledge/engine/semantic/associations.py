@@ -8,7 +8,7 @@ import json
 from typing import Any
 
 from dataswarm.knowledge.engine.common import timeutil
-from dataswarm.knowledge.engine.common.meta_db import _exec, _fetch_dicts, _fetch_one_dict
+from dataswarm.knowledge.engine.common.meta_db import _connect, _exec, _fetch_dicts, _fetch_one_dict
 
 
 def _targets(scope: dict) -> list[tuple[str, str, str]]:
@@ -97,13 +97,8 @@ def invalidate_physical(conn: Any, workspace_id: str, source_id: str, generation
     return len(matched)
 
 
-def active_scope(conn: Any, workspace_id: str, asset_kind: str, asset_id: str, scope: dict) -> dict:
-    """Project current valid physical targets without modifying audit scope."""
-    rows = _fetch_dicts(conn, "SELECT a.source_id,a.target_kind,a.target_id FROM dw_physical_associations a "
-                        "JOIN dw_datasources s ON s.source_id=a.source_id AND s.workspace_id=a.workspace_id "
-                        "AND s.binding_generation=a.binding_generation AND s.enabled=1 WHERE a.workspace_id=? AND a.asset_kind=? "
-                        "AND a.asset_id=? AND a.status='active'",
-                        (workspace_id, asset_kind, asset_id))
+def _project_scope(scope: dict, rows: list[dict]) -> dict:
+    """Merge valid physical targets into ``scope`` (shared by live and release reads)."""
     if not rows:
         if scope.get("source_ids") or scope.get("physical_associations"):
             return {**scope, "source_ids": [], "table_ids": [], "column_ids": [],
@@ -119,3 +114,85 @@ def active_scope(conn: Any, workspace_id: str, asset_kind: str, asset_id: str, s
         for row in rows
     ]
     return result
+
+
+def _pinned_rows(conn: Any, workspace_id: str, asset_kind: str, asset_id: str) -> list[dict]:
+    """Release 内容里的关联行，按活表数据源启用状态与代际过滤（物理现实）。"""
+    from ..release import context as release_context
+    from ..release import reader
+
+    pin = release_context.current()
+    if pin is None:
+        return []
+    pin_workspace, release_id = pin
+    enabled = {
+        str(row["source_id"]): int(row.get("binding_generation") or 0)
+        for row in _fetch_dicts(
+            conn, "SELECT source_id,binding_generation FROM dw_datasources WHERE workspace_id=? AND enabled=1",
+            (workspace_id,),
+        )
+    }
+    rows: list[dict] = []
+    for row in reader.rows(pin_workspace, release_id, "physical_associations"):
+        if str(row.get("workspace_id") or pin_workspace) != workspace_id:
+            continue
+        if row.get("asset_kind") != asset_kind or row.get("asset_id") != asset_id:
+            continue
+        source_id = str(row.get("source_id") or "")
+        if source_id not in enabled:
+            continue
+        generation = row.get("binding_generation")
+        if generation is not None and int(generation) != enabled[source_id]:
+            continue
+        rows.append(dict(row, source_id=source_id))
+    return rows
+
+
+def active_scope(conn: Any, workspace_id: str, asset_kind: str, asset_id: str, scope: dict) -> dict:
+    """Project current valid physical targets without modifying audit scope."""
+    from ..release import context as release_context
+
+    if release_context.is_pinned():
+        own = conn is None
+        c = conn or _connect()
+        try:
+            rows = [row for row in _pinned_rows(c, workspace_id, asset_kind, asset_id)
+                    if str(row.get("status") or "") == "active"]
+        finally:
+            if own:
+                c.close()
+    else:
+        own = conn is None
+        c = conn or _connect()
+        try:
+            rows = _fetch_dicts(c, "SELECT a.source_id,a.target_kind,a.target_id FROM dw_physical_associations a "
+                                "JOIN dw_datasources s ON s.source_id=a.source_id AND s.workspace_id=a.workspace_id "
+                                "AND s.binding_generation=a.binding_generation AND s.enabled=1 WHERE a.workspace_id=? AND a.asset_kind=? "
+                                "AND a.asset_id=? AND a.status='active'",
+                                (workspace_id, asset_kind, asset_id))
+        finally:
+            if own:
+                c.close()
+    return _project_scope(scope, rows)
+
+
+def has_invalid(workspace_id: str, asset_kind: str, asset_id: str, *, conn: Any = None) -> bool:
+    """Whether the asset has any invalid physical association (live table or pinned content)."""
+    from ..release import context as release_context
+
+    own = conn is None
+    c = conn or _connect()
+    try:
+        if release_context.is_pinned():
+            return any(str(row.get("status") or "") == "invalid"
+                       for row in _pinned_rows(c, workspace_id, asset_kind, asset_id))
+        row = _fetch_one_dict(
+            c, "SELECT association_id FROM dw_physical_associations WHERE workspace_id=? "
+               "AND asset_kind=? AND asset_id=? AND status='invalid' LIMIT 1",
+            (workspace_id, asset_kind, asset_id),
+        )
+        return row is not None
+    finally:
+        if own:
+            c.close()
+

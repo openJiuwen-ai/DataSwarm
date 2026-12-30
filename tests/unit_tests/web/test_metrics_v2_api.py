@@ -85,6 +85,15 @@ def _spec_json(metric: str, grain: str = "") -> str:
                                 "time": time_obj}, "clarifications": []})
 
 
+def publish_ontology_release() -> str:
+    """把当前 Working Copy（已发布的指标口径）打成一个 OntoNexus Release，返回 release_id。"""
+    with memory_store():
+        status, payload = call("POST", f"/v1/workspaces/{WORKSPACE}/releases:publish", {},
+                               {"Idempotency-Key": f"release-{next(_KEYS)}"})
+    assert status == 201, payload
+    return payload["data"]["release_id"]
+
+
 @pytest.fixture
 def api(e2e, monkeypatch):
     """e2e 环境 + LLM 桩 + 语义层指向 e2e 的图目录。"""
@@ -98,27 +107,39 @@ def api(e2e, monkeypatch):
 # ==========================================================================
 # health / list / get
 # ==========================================================================
+def _seed_term_and_publish_release() -> str:
+    with memory_store():
+        status, payload = call("POST", f"/v1/workspaces/{WORKSPACE}/glossary/terms",
+                               {"name": "成交额", "definition": "已支付订单金额"},
+                               {"Idempotency-Key": f"recall-term-{next(_KEYS)}"})
+    assert status == 201, payload
+    return publish_ontology_release()
+
+
 def test_recall_returns_only_published_definitions_and_bounds_results(api, monkeypatch):
     from dataswarm.knowledge.engine.analysis import recall
     from dataswarm.knowledge.engine.analysis.model import RecallHit, RoadResult
     from dataswarm.knowledge.engine.metrics import versioning
 
+    empty_release = _seed_term_and_publish_release()
     versioning.import_ossie(OSSIE_EXAMPLE.read_text(encoding="utf-8"), WORKSPACE,
                            target_db_type="sqlite")
     # Candidate revisions must not be offered as governed definitions.
-    handler = _get(f"{PREFIX}/recall?q=sales&limit=1&source_id=biz_sales")
+    handler = _get(f"{PREFIX}/recall?q=sales&limit=1&source_id=biz_sales&release_id={empty_release}")
     handler._serve("GET")
     assert handler.response.status == 200
     assert handler.response.payload["candidates"] == []
+    assert handler.response.payload["release_id"] == empty_release
 
     _confirm_all_candidates()
     versioning.publish_release(WORKSPACE, _imported_revision_ids(), published_by="tester")
+    release_id = publish_ontology_release()
     hits = tuple(RecallHit(kind="metric", entity_id=key, label=key,
                           channels=[("lexical", .9)], matched_on=["lexical:name"])
                  for key in (GMV, AOV))
     monkeypatch.setattr(recall, "recall_all", lambda q, wid, roads: {
         "metrics": RoadResult("metric", hits, "ok")})
-    handler = _get(f"{PREFIX}/recall?q=sales&limit=1&source_id=biz_sales")
+    handler = _get(f"{PREFIX}/recall?q=sales&limit=1&source_id=biz_sales&release_id={release_id}")
     handler._serve("GET")
     candidates = handler.response.payload["candidates"]
     assert len(candidates) == 1
@@ -127,20 +148,31 @@ def test_recall_returns_only_published_definitions_and_bounds_results(api, monke
     assert candidates[0]["definition"]["time_dimension"] == "orders.paid_at"
     assert candidates[0]["bindings"][0]["source_id"] == "biz_sales"
     # 不指定数据源时，在当前工作空间的全部已注册源里召回
-    handler = _get(f"{PREFIX}/recall?q=sales&limit=5")
+    handler = _get(f"{PREFIX}/recall?q=sales&limit=5&release_id={release_id}")
     handler._serve("GET")
     assert handler.response.status == 200
     assert {c["metric_key"] for c in handler.response.payload["candidates"]} == {GMV, AOV}
     assert all(c["bindings"][0]["source_id"] == "biz_sales" for c in handler.response.payload["candidates"])
     # 指定了没有登记的数据源：取回之前就拒绝，不区分「不存在」和「不属于这个空间」
-    other = _get(f"{PREFIX}/recall?q=sales&limit=1&source_id=unregistered")
+    other = _get(f"{PREFIX}/recall?q=sales&limit=1&source_id=unregistered&release_id={release_id}")
     other._serve("GET")
     assert other.response.status == 404
     assert other.response.payload["error"] == "SOURCE_NOT_FOUND"
+    # 不带 release_id 是实时召回（个人实例默认活读）：当前生效批次里就是这两个口径
+    live = _get(f"{PREFIX}/recall?q=sales&limit=5")
+    live._serve("GET")
+    assert live.response.status == 200
+    assert live.response.payload["release_id"] == ""
+    assert {c["metric_key"] for c in live.response.payload["candidates"]} == {GMV, AOV}
+    # 未知版本 404
+    unknown = _get(f"{PREFIX}/recall?q=sales&release_id=rel_missing")
+    unknown._serve("GET")
+    assert (unknown.response.status, unknown.response.payload["error"]) == (404, "RELEASE_NOT_FOUND")
 
 
 def test_recall_requires_a_question(api):
-    handler = _get(f"{PREFIX}/recall")
+    release_id = _seed_term_and_publish_release()
+    handler = _get(f"{PREFIX}/recall?release_id={release_id}")
     handler._serve("GET")
     assert handler.response.status == 422
     assert handler.response.payload["error"] == "VALIDATION_FAILED"
@@ -162,10 +194,11 @@ def test_recall_follows_confirmed_term_binding_without_selecting_metric(api, mon
     versioning.publish_release(WORKSPACE, _imported_revision_ids(), published_by="tester")
     term = glossary.create_term({"name": "业务流水", "definition": "已确认成交额"})
     versioning.bind_term(WORKSPACE, GMV, term["term_id"])
+    release_id = publish_ontology_release()
     hit = RecallHit(kind="term", entity_id=term["term_id"], label="业务流水", matched_on=["alias"])
     monkeypatch.setattr(recall, "recall_all", lambda *a, **k: {
         "terms": RoadResult("term", (hit,), "ok"), "metrics": RoadResult("metric", (), "no_hit")})
-    handler = _get(f"{PREFIX}/recall?q=业务流水&source_id=biz_sales")
+    handler = _get(f"{PREFIX}/recall?q=业务流水&source_id=biz_sales&release_id={release_id}")
     handler._serve("GET")
     assert handler.response.status == 200, handler.response.payload
     candidates = handler.response.payload["candidates"]
@@ -174,7 +207,8 @@ def test_recall_follows_confirmed_term_binding_without_selecting_metric(api, mon
 
 
 def test_recall_rejects_unauthorized_source_before_retrieval(api, monkeypatch):
-    handler = _get(f"{PREFIX}/recall?q=sales&source_id=foreign")
+    release_id = _seed_term_and_publish_release()
+    handler = _get(f"{PREFIX}/recall?q=sales&source_id=foreign&release_id={release_id}")
     handler._serve("GET")
     assert handler.response.status == 404
     assert handler.response.payload["error"] == "SOURCE_NOT_FOUND"
@@ -183,11 +217,13 @@ def test_recall_rejects_unauthorized_source_before_retrieval(api, monkeypatch):
 def test_recall_source_registry_failure_is_not_reported_as_unbound(api, monkeypatch):
     from dataswarm.knowledge.engine.datasource import store as sources
 
+    release_id = _seed_term_and_publish_release()
+
     def offline(*args):
         raise RuntimeError("source registry offline")
 
     monkeypatch.setattr(sources, "list_sources", offline)
-    handler = _get(f"{PREFIX}/recall?q=sales&source_id=biz_sales")
+    handler = _get(f"{PREFIX}/recall?q=sales&source_id=biz_sales&release_id={release_id}")
     handler._serve("GET")
     assert handler.response.status == 200
     assert handler.response.payload["channel_status"] == "unavailable"
@@ -311,12 +347,31 @@ def _confirm_all_candidates() -> None:
                 versioning.confirm_mapping(mapping.mapping_id, confirmed_by="api-test")
 
 
-def test_context_before_publish_reports_projection_required(api):
+def test_context_reads_live_without_release_and_rejects_unknown_release(api):
     _post_import(api)
-    handler = _get(f"{PREFIX}/{AOV}/context")
-    handler._serve("GET")
-    assert handler.response.status == 409
-    assert handler.response.payload["error"] == "PROJECTION_REQUIRED"
+    # 不带 release_id 是实时读（个人实例默认活读），不按必填参数拒绝；
+    # 口径还没发布时读不到上下文，报的是业务错误
+    unpublished = _get(f"{PREFIX}/{AOV}/context")
+    unpublished._serve("GET")
+    assert (unpublished.response.status, unpublished.response.payload["error"]) == (400, "SEMANTIC_CONTEXT_EMPTY")
+    _confirm_all_candidates()
+    pub = _post(f"{PREFIX}/releases:publish", {"revision_ids": _imported_revision_ids()})
+    pub._serve("POST")
+    assert pub.response.status == 200
+    release_id = publish_ontology_release()
+    live = _get(f"{PREFIX}/{AOV}/context")
+    live._serve("GET")
+    assert live.response.status == 200
+    assert live.response.payload["release_id"] == ""
+    pinned = _get(f"{PREFIX}/{AOV}/context?release_id={release_id}")
+    pinned._serve("GET")
+    assert pinned.response.status == 200
+    assert live.response.payload["context"] == pinned.response.payload["context"]
+    # 未知版本 404
+    missing = _get(f"{PREFIX}/{AOV}/context?release_id=rel_none")
+    missing._serve("GET")
+    assert missing.response.status == 404
+    assert missing.response.payload["error"] == "RELEASE_NOT_FOUND"
 
 
 def test_publish_then_context_and_query(api, monkeypatch):
@@ -334,7 +389,8 @@ def test_publish_then_context_and_query(api, monkeypatch):
     # skipped=开关关（刻意未做）、failed=真故障（reproject 可修复）
     assert pub.response.payload["projection"]["projection_status"] in {"published", "failed", "skipped"}
 
-    ctx = _get(f"{PREFIX}/{AOV}/context")
+    release_id = publish_ontology_release()
+    ctx = _get(f"{PREFIX}/{AOV}/context?release_id={release_id}")
     ctx._serve("GET")
     assert ctx.response.status == 200
     context = ctx.response.payload["context"]
@@ -342,11 +398,13 @@ def test_publish_then_context_and_query(api, monkeypatch):
     assert context["denominator"] == "commerce.paid_order_count"
 
     # ask 链已退场：主 Agent 直构 QuerySpec 走 /query 权威通路（服务端零 LLM）
-    exec_h = _post(f"{PREFIX}:query", {**json.loads(_spec_json(AOV))["spec"], "source_id": "biz_sales"})
+    exec_h = _post(f"{PREFIX}:query", {**json.loads(_spec_json(AOV))["spec"],
+                                       "release_id": release_id, "source_id": "biz_sales"})
     exec_h._serve("POST")
     assert exec_h.response.status == 200
     exec_payload = exec_h.response.payload
     assert exec_payload["row_count"] == 3
+    assert exec_payload["release_id"] == release_id
     # 召回打分口径断言随 V2 ask 退场删除（build_catalog 聚合器已退役，
     # 通道级行为由 test_metrics_v4_routing / test_metrics_embedding 挂
     # semantic_link 活函数覆盖）
@@ -370,8 +428,9 @@ def test_query_endpoint_executes_and_logs(api, monkeypatch):
     pub._serve("POST")
     assert pub.response.status == 200
 
+    release_id = publish_ontology_release()
     body = {"metrics": [GMV], "group_by": ["orders.region"],
-            "source_id": "biz_sales",
+            "release_id": release_id, "source_id": "biz_sales",
             "time": {"dimension": "orders.paid_at", "start": "2026-08-01",
                      "end_exclusive": "2026-09-01"}}
     handler = _post(f"{PREFIX}:query", body)
@@ -380,6 +439,7 @@ def test_query_endpoint_executes_and_logs(api, monkeypatch):
     payload = handler.response.payload
     assert payload["path"] == "compiler"
     assert payload["authoritative"] is True
+    assert payload["release_id"] == release_id
     by_region = {row["region"]: row for row in payload["rows"]}
     assert float(by_region["east"]["commerce_gmv"]) == 400.0
     assert float(by_region["north"]["commerce_gmv"]) == 0.0
@@ -392,7 +452,14 @@ def test_query_endpoint_executes_and_logs(api, monkeypatch):
 
 def test_query_invalid_spec_error_envelope(api):
     """规格不合法是 422：信封里带稳定错误码和本次请求的编号，说明文字不是判断依据。"""
-    status, payload = call("POST", f"{PREFIX}:query", {"metrics": []}, {"Idempotency-Key": "invalid-spec"})
+    with memory_store():
+        status, payload = call("POST", f"/v1/workspaces/{WORKSPACE}/glossary/terms",
+                               {"name": "成交额", "definition": "已支付订单金额"},
+                               {"Idempotency-Key": "invalid-spec-term"})
+    assert status == 201, payload
+    release_id = publish_ontology_release()
+    status, payload = call("POST", f"{PREFIX}:query", {"metrics": [], "release_id": release_id},
+                           {"Idempotency-Key": "invalid-spec"})
     assert status == 422
     assert set(payload) == {"request_id", "trace_id", "error"}
     assert payload["request_id"].startswith("req_") and payload["trace_id"]
@@ -409,9 +476,11 @@ def test_feedback_endpoint_creates_verified_sql(api, monkeypatch):
     pub = _post(f"{PREFIX}/releases:publish",
                 {"revision_ids": _imported_revision_ids()})
     pub._serve("POST")
+    release_id = publish_ontology_release()
 
     # ask 链已退场：直构 spec 走 /query 造执行记录（verified 只固化执行过的查询）
-    exec_h = _post(f"{PREFIX}:query", {**json.loads(_spec_json(GMV))["spec"], "source_id": "biz_sales"})
+    exec_h = _post(f"{PREFIX}:query", {**json.loads(_spec_json(GMV))["spec"],
+                                       "release_id": release_id, "source_id": "biz_sales"})
     exec_h._serve("POST")
     query_id = exec_h.response.payload["query_id"]
 

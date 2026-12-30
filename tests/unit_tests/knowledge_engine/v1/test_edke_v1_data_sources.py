@@ -40,7 +40,8 @@ TEMPLATE_TABLES = f"{TEMPLATE_ONE}/catalog/tables"
 call = partial(call_on, router.ROUTER)
 #: 授权取数层每个结果都带的字段（连接能力与方言）
 ENVIRONMENT = {
-    "ok", "source_id", "source_type", "engine", "sql_dialect", "target_sql_dialect", "config_version", "database",
+    "ok", "source_id", "source_type", "engine", "sql_dialect", "target_sql_dialect", "config_version",
+    "credential_ref", "credential_version", "database",
     "capabilities", "identifier_quote", "identifier_quote_close",
 }
 

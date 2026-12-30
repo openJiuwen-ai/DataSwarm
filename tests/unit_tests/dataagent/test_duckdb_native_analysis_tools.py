@@ -15,8 +15,7 @@ from dataswarm.knowledge.engine.access import db_connector as dbc
 from dataswarm.knowledge.engine.common import workspace_context
 
 
-SCRIPTS = (Path(__file__).resolve().parents[3] / "jiuwenswarm" / "resources" /
-           "agent" / "workspace" / "skills" / "nl2sql" / "scripts")
+SCRIPTS = Path(__file__).resolve().parents[3] / "dataswarm" / "skills" / "nl2sql" / "scripts"
 
 
 def _load(name, monkeypatch):
@@ -67,8 +66,17 @@ def tools(tmp_path, monkeypatch):
         calls.append(args)
         group, action, *flags = args
         params = dict(zip(flags[::2], flags[1::2]))
-        if (group, action) == ("datasource", "read"):
-            body = json.loads(Path(params["--json-file"]).read_text(encoding="utf-8"))
+        if group == "datasource" or (group, action) == ("sql", "run"):
+            body = {"operation": "query" if group == "sql" else action, "source_id": params["--source-id"]}
+            if "--table" in params:
+                body["dataset"] = params["--table"]
+            if "--columns" in params:
+                body["columns"] = params["--columns"].split(",")
+            if "--limit" in params:
+                body["limit"] = int(params["--limit"])
+            if group == "sql":
+                assert params["--sql-file"] == "-"
+                body["sql"] = kwargs["stdin"]
             return access.read(body)
         if (group, action) == ("semantic", "field-context"):
             body = json.loads(Path(params["--json-file"]).read_text(encoding="utf-8"))
@@ -151,8 +159,9 @@ def test_sampled_redis_uses_catalog_recall_and_duckdb_quoting(tools, monkeypatch
     profile_requests = []
 
     def transport(*args, **kwargs):
-        if args[:2] == ("datasource", "read"):
-            body = json.loads(Path(args[3]).read_text(encoding="utf-8"))
+        if args[0] == "datasource":
+            assert args[-2:] == ("--source-id", "redis-src")
+            body = {"operation": args[1]}
             if body["operation"] == "context":
                 return {"sql_dialect": "duckdb", "database": "0", "identifier_quote": '"',
                         "identifier_quote_close": '"'}

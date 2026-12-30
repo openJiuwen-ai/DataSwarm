@@ -20,7 +20,14 @@ LEXICAL_BASE_SCORE = 0.5     # 无词可配时基线（查询词为空的全表�
 VALUE_MATCH_SCORE = 0.8      # 问话里出现了该表某列的真实取值（值字典精确命中）
 
 
-def _glossary_expand(query_text: str) -> tuple[list[str], list[dict], list[str]]:
+def _check_semantic_error(exc: Exception) -> None:
+    """A denied version is not an optional recall channel outage."""
+    code = str(exc).partition(":")[0]
+    if code.startswith("RELEASE_") or code in {"SESSION_RELEASE_UNBOUND", "SESSION_CLOSED", "ACCESS_DENIED"}:
+        emit_error(code, str(exc))
+
+
+def _glossary_expand(query_text: str) -> tuple[list[str], list[dict], list[str], set[str]]:
     """术语库同义扩展：resolve 命中术语的规范名/别名作为额外词法召回词。
 
     「各品类的成交规模」经术语「商品交易总额(GMV)」扩展出 GMV/商品交易总额
@@ -29,16 +36,25 @@ def _glossary_expand(query_text: str) -> tuple[list[str], list[dict], list[str]]
     """
     try:
         resolved = glossary_resolve(query_text, limit=10)
-    except Exception:
-        return [], [], ["glossary_unavailable"]
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+        _check_semantic_error(exc)
+        return [], [], ["glossary_unavailable"], set()
     words: list[str] = []
     terms: list[dict] = []
+    targets: set[str] = set()
+    selected = source_id()
     lowered = query_text.lower()
     for match in (resolved or {}).get("matches") or []:
         score = float(match.get("score") or 0.0)
         if score < GLOSSARY_MIN_SCORE:
             continue  # 弱命中（LIKE definition 档 0.25）注入等于倒噪声
         term = match.get("term") or {}
+        scope = term.get("scope") or {}
+        if scope.get("source_ids") and selected not in scope["source_ids"]:
+            continue
+        for ref in scope.get("physical_associations") or []:
+            if ref.get("source_id") == selected and ref.get("target_kind") in {"table", "column"}:
+                targets.add(str(ref.get("target_id") or ""))
         name = str(term.get("name") or "").strip()
         if not name:
             continue
@@ -50,7 +66,7 @@ def _glossary_expand(query_text: str) -> tuple[list[str], list[dict], list[str]]
             word = str(word).strip()
             if word and word.lower() not in lowered and word not in words:
                 words.append(word)
-    return words[:GLOSSARY_WORD_CAP], terms, []
+    return words[:GLOSSARY_WORD_CAP], terms, [], targets
 
 
 def _vector_recall_tables(query_text: str, top_k: int) -> tuple[dict[str, float], list[str]]:
@@ -112,7 +128,8 @@ def _lex_score_via(table_name: str, comment: str, words: list[str]) -> tuple[flo
 def _search_duckdb(query_text: str, top_k: int,
                    extra_words: list[str] | None = None,
                    value_tables: dict[str, float] | None = None,
-                   vector_tables: dict[str, float] | None = None) -> dict:
+                   vector_tables: dict[str, float] | None = None,
+                   glossary_targets: set[str] | None = None) -> dict:
     """duckdb 文件源召回：csv 目录多视图，表名/列名命中查询词即返回。
 
     文件视图和原生库不复用 Doris 的 information_schema 查询；对象列表经
@@ -142,6 +159,12 @@ def _search_duckdb(query_text: str, top_k: int,
     for name in table_names:
         leaf = normalized(name).rsplit(".", 1)[-1]
         leaf_counts[leaf] = leaf_counts.get(leaf, 0) + 1
+    # Compare the full catalog identity, not a leaf or a substring of a dotted column name.
+    bound = set()
+    for target in glossary_targets or ():
+        parts = target.split(":", 3)
+        if len(parts) == 4 and parts[2] == source_id():
+            bound.add((parts[0], parts[3]))
     for table in table_names:
         schema_result = metadata[table]
         if schema_result.get("error"):
@@ -169,9 +192,15 @@ def _search_duckdb(query_text: str, top_k: int,
             score, via = 0.0, ""
         else:
             score, via = LEXICAL_BASE_SCORE, ""
-        if not score and not value_score and not vector_score:
+        fqn = table.replace('"', '')
+        glossary_hit = (("tbl", fqn) in bound or ("view", fqn) in bound
+                        or any(("col", f"{fqn}.{field['name']}") in bound for field in fields))
+        if not score and not value_score and not vector_score and not glossary_hit:
             continue
         matched_on = ["lexical:" + via] if via else []
+        if glossary_hit:
+            matched_on.append("glossary")
+            score = max(score, LEXICAL_NAME_SCORE)
         if value_score:
             matched_on.append("value")
         if vector_score:
@@ -195,19 +224,19 @@ def _search_duckdb(query_text: str, top_k: int,
 def recall_tables(query_text: str, top_k: int = 10) -> dict:
     # 术语扩展先行（词法增益），向量与维值通道按注册源解析；
     # 两个语义通道任何失败只记 warning，词法主链路照常（降级契约）
-    glossary_words, glossary_terms, warnings = _glossary_expand(query_text)
+    glossary_words, glossary_terms, warnings, targets = _glossary_expand(query_text)
+    try:
+        discovery = metric_recall(query_text, limit=5)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+        _check_semantic_error(exc)
+        discovery = {"candidates": [], "channel_status": "unavailable", "warnings": ["metric_recall_unavailable"]}
     vector_tables, vec_warnings = _vector_recall_tables(query_text, top_k)
     value_tables, values, ambiguous_values, value_warnings = _value_matches(query_text)
     warnings = warnings + vec_warnings + value_warnings
-    value_fields = {"value_matches": values, "ambiguous_values": ambiguous_values}
-    try:
-        discovery = metric_recall(query_text, limit=5)
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
-        discovery = {"candidates": [], "channel_status": "unavailable", "warnings": ["metric_recall_unavailable"]}
-    value_fields["metric_discovery"] = discovery
+    value_fields = {"value_matches": values, "ambiguous_values": ambiguous_values, "metric_discovery": discovery}
     warnings += list(discovery.get("warnings") or [])
 
-    result = _search_duckdb(query_text, top_k, glossary_words, value_tables, vector_tables)
+    result = _search_duckdb(query_text, top_k, glossary_words, value_tables, vector_tables, targets)
     result["glossary_terms"] = glossary_terms
     result["warnings"] = warnings + result.get("warnings", [])
     result.update(value_fields)

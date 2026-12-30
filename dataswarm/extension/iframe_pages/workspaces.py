@@ -173,6 +173,30 @@ class WorkspaceApi:
                                        "The knowledge engine is unavailable. Try again later.")) from exc
         return data if isinstance(data, dict) else {}
 
+    async def session_release(self, workspace_id: str, session_id: str) -> dict[str, Any]:
+        """Read the Release a product session pinned, and that Release's status.
+
+        Args:
+            workspace_id: The workspace the session belongs to.
+            session_id: The product session id (the host task id).
+
+        Returns:
+            ``{"release_id": str | None, "status": str | None}``: ``release_id`` is ``None`` when the
+            session pinned nothing, and ``status`` is ``None`` unless something is pinned.
+
+        Raises:
+            EngineRejected: ``SESSION_NOT_FOUND`` when the session has no product session yet (it is
+                not a working task, or its binding has not been created).
+            WorkspaceError: The knowledge engine is unreachable.
+        """
+        scope = f"/{urllib.parse.quote(workspace_id, safe='')}"
+        session = await self._call("GET", f"{scope}/sessions/{urllib.parse.quote(session_id, safe='')}")
+        release_id = str(session.get("release_id") or "")
+        if not release_id:
+            return {"release_id": None, "status": None}
+        release = await self._call("GET", f"{scope}/releases/{urllib.parse.quote(release_id, safe='')}")
+        return {"release_id": release_id, "status": str(release.get("status") or "")}
+
     async def list(self) -> tuple[Workspace, ...]:
         data = await self._call("GET", "")
         items = data.get("items")

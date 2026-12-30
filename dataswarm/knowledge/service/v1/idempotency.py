@@ -202,8 +202,19 @@ def _in_progress(digest: str, now: float) -> dict[str, Any]:
 
 
 def request_digest(parts: dict[str, Any]) -> str:
-    """Return the canonical digest of the parts of a request that define its meaning."""
-    text = json.dumps(parts, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    """Return the canonical digest of the parts of a request that define its meaning.
+
+    Binary upload bodies are digested by sha256 + length instead of their ``repr``：
+    同样的 ZIP 字节得到同样的摘要，不同字节不碰撞，也不把整包内容拼进摘要文本。
+    """
+    normalized = dict(parts)
+    body = normalized.get("body")
+    if isinstance(body, (bytes, bytearray)):
+        normalized["body"] = {
+            "binary_sha256": hashlib.sha256(body).hexdigest(),
+            "binary_bytes": len(body),
+        }
+    text = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 

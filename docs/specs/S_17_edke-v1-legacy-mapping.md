@@ -114,7 +114,7 @@
 | `GET /api/dataagent/metrics/v2/metrics` | `GET /v1/workspaces/{workspace_id}/metrics` | `listMetrics` | 分页列出指标：身份、当前修订摘要、修订数和是否已发布 |
 | `POST /api/dataagent/metrics/v2/metrics` | `POST /v1/workspaces/{workspace_id}/metrics` | `createMetric` | 新建指标：身份、第一个修订和可选的物理绑定 |
 | `GET /api/dataagent/metrics/v2/metrics/{key}` | `GET /v1/workspaces/{workspace_id}/metrics/{metric_key}` | `getMetric` | 读取指标详情和修订历史 |
-| `GET /api/dataagent/metrics/v2/metrics/{key}/context` | `GET /v1/workspaces/{workspace_id}/metrics/{metric_key}/context` | `getMetricContext` | 读取指标的语义上下文：口径、依赖和涉及的表结构 |
+| `GET /api/dataagent/metrics/v2/metrics/{key}/context` | `GET /v1/workspaces/{workspace_id}/metrics/{metric_key}/context` | `getMetricContext` | 读取指标的语义上下文：口径、依赖和涉及的表结构（Release 固定版本或当前生效批次） |
 | `POST /api/dataagent/metrics/v2/metrics/{key}/delete` | `DELETE /v1/workspaces/{workspace_id}/metrics/{metric_key}` | `deleteMetric` | 删除指标及其修订、绑定和候选映射 |
 | `POST /api/dataagent/metrics/v2/metrics/{key}/revisions` | `POST /v1/workspaces/{workspace_id}/metrics/{metric_key}/revisions` | `createMetricRevision` | 为指标新建一个修订（口径变更的唯一入口） |
 | `GET /api/dataagent/metrics/v2/metrics/{key}/terms` | `GET /v1/workspaces/{workspace_id}/metrics/{metric_key}/terms` | `listMetricTerms` | 列出指标已经绑定的业务术语 |
@@ -122,7 +122,7 @@
 | `POST /api/dataagent/metrics/v2/metrics/{key}/terms` | `POST /v1/workspaces/{workspace_id}/metrics/{metric_key}/terms:unbind` | `unbindMetricTerm` | 解除指标与一个业务术语的绑定 |
 | `POST /api/dataagent/metrics/v2/metrics/{key}/update` | `PATCH /v1/workspaces/{workspace_id}/metrics/{metric_key}` | `updateMetric` | 修改指标的名称、描述或负责人（口径的变更请新建修订） |
 | `POST /api/dataagent/metrics/v2/ossie/import` | `POST /v1/workspaces/{workspace_id}/metrics:import-ossie` | `importOssieModel` | 导入 Ossie 语义模型：落库为候选修订、物理绑定和候选业务映射 |
-| `POST /api/dataagent/metrics/v2/query` | `POST /v1/workspaces/{workspace_id}/metrics:query` | `queryMetrics` | 按结构化的查询规格取数：确定性地编译成 SQL，校验之后执行（或者只编译） |
+| `POST /api/dataagent/metrics/v2/query` | `POST /v1/workspaces/{workspace_id}/metrics:query` | `queryMetrics` | 按结构化的查询规格取数：确定性地编译成 SQL，校验之后执行（或者只编译）；口径取自 Release 固定版本或当前生效批次 |
 | `GET /api/dataagent/metrics/v2/query-log` | `GET /v1/workspaces/{workspace_id}/metrics/query-log` | `listMetricQueries` | 分页列出最近的指标查询追溯记录 |
 | `POST /api/dataagent/metrics/v2/query-log/{id}/feedback` | `POST /v1/workspaces/{workspace_id}/metrics/query-log/{query_id}:feedback` | `recordMetricQueryFeedback` | 记录对一次查询结果的反馈；verified 的权威查询会固化成可复用的 SQL |
 | `GET /api/dataagent/metrics/v2/recall` | `GET /v1/workspaces/{workspace_id}/metrics/recall` | `recallMetrics` | 按问题召回已发布的指标定义 |
@@ -133,7 +133,7 @@
 | `GET /api/dataagent/semantic/graph-config` | `GET /v1/settings/graph` | `getGraphSettings` | 读取图谱服务配置（不返回密码） |
 | `POST /api/dataagent/semantic/graph-config` | `PUT /v1/settings/graph` | `replaceGraphSettings` | 替换图谱服务配置 |
 | `POST /api/dataagent/semantic/graph-config/test` | `POST /v1/settings/graph:test` | `testGraphSettings` | 用提交的图谱服务配置做一次连接测试，不保存 |
-| `GET /api/dataagent/semantic/joins` | `GET /v1/workspaces/{workspace_id}/semantic/joins` | `listSemanticJoins` | 列出数据源最新已发布快照里的表关联（含人工确认的结果） |
+| `GET /api/dataagent/semantic/joins` | `GET /v1/workspaces/{workspace_id}/semantic/joins` | `listSemanticJoins` | 列出数据源最新已发布快照里的表关联（含人工确认的结果；Release 固定版本或实时） |
 | `POST /api/dataagent/semantic/joins/confirm` | `POST /v1/workspaces/{workspace_id}/semantic/joins/{join_node_id}:confirm` | `confirmSemanticJoin` | 人工确认或否定一条表关联 |
 | `GET /api/dataagent/semantic/runs` | `GET /v1/workspaces/{workspace_id}/semantic/runs` | `listSemanticRuns` | 列出结构采集任务 |
 | `POST /api/dataagent/semantic/runs` | `POST /v1/workspaces/{workspace_id}/semantic/runs` | `startSemanticRun` | 发起一次结构采集：读取数据源的物理结构，比较变化，发布快照并传播影响 |

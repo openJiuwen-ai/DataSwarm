@@ -7,6 +7,7 @@ import { MetricsV2App } from './features/metricsV2/MetricsV2App';
 import { GlossaryApp } from './features/dashboard/components/GlossaryApp';
 import { KnowledgeApp } from './features/dashboard/components/KnowledgeApp';
 import { SemanticBrowserApp } from './features/semanticBrowser/SemanticBrowserApp';
+import { ReleasesApp } from './features/release/ReleaseApp';
 import { ToastHost, ConfirmHost } from './features/_shared/ui/Feedback';
 import { KnowledgeDerivationBanner } from './components/KnowledgeDerivationBanner';
 import './shared/embed.css';
@@ -17,7 +18,8 @@ type PageId =
   | 'metrics-v2'
   | 'glossary'
   | 'business-knowledge'
-  | 'semantic-browser';
+  | 'semantic-browser'
+  | 'releases';
 
 const PAGES: Record<PageId, ComponentType> = {
   'data-management': DataManagementApp,
@@ -26,6 +28,7 @@ const PAGES: Record<PageId, ComponentType> = {
   glossary: GlossaryApp,
   'business-knowledge': KnowledgeApp,
   'semantic-browser': SemanticBrowserApp,
+  releases: ReleasesApp,
 };
 
 const PATH_PAGES: Array<[string, PageId]> = [
@@ -35,6 +38,7 @@ const PATH_PAGES: Array<[string, PageId]> = [
   ['/dataagent/glossary', 'glossary'],
   ['/dataagent/knowledge', 'business-knowledge'],
   ['/dataagent/semantic-browser', 'semantic-browser'],
+  ['/dataagent/releases', 'releases'],
 ];
 
 const NAV_EVENTS: Array<[string, PageId]> = [
@@ -44,6 +48,7 @@ const NAV_EVENTS: Array<[string, PageId]> = [
   ['jiuwen:nav-glossary', 'glossary'],
   ['jiuwen:nav-business-knowledge', 'business-knowledge'],
   ['jiuwen:nav-semantic-browser', 'semantic-browser'],
+  ['jiuwen:nav-releases', 'releases'],
 ];
 
 function isPageId(value: string): value is PageId {

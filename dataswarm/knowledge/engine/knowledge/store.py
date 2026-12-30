@@ -13,8 +13,9 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from dataswarm.knowledge.engine.common.meta_db import _connect, _exec, _fetch_dicts, _fetch_one_dict, _now
 from dataswarm.knowledge.engine.common import workspace_context
+from dataswarm.knowledge.engine.common.meta_db import _connect, _exec, _fetch_dicts, _fetch_one_dict, _now
+
 from . import lifecycle
 
 KINDS = {"rule", "example", "mapping", "term", "metric"}
@@ -373,36 +374,65 @@ def incoming_references(asset_id: str) -> list[dict]:
         conn.close()
 
 
-def list_assets(*, status: str | None = None, asset_type: str | None = None) -> list[dict]:
-    """workspace 活跃资产（active=1）。伪删除（换源）的资产不出现在任何读路径。"""
-    _ensure()
-    where, args = ["workspace_id=?", "active=1"], [_workspace()]
-    for col, val in (("status", status), ("asset_type", asset_type)):
-        if val:
-            where.append(f"{col}=?")
-            args.append(val)
-    conn = _connect()
-    try:
-        rows = _fetch_dicts(
-            conn,
-            "SELECT * FROM dw_business_knowledge WHERE " + " AND ".join(where) + " ORDER BY updated_at DESC,asset_id",
-            tuple(args),
-        )
-        from ..semantic import associations
+def release_assets(workspace_id: str, release_id: str) -> list[dict]:
+    """Decode one Release's knowledge rows without mutating the cached snapshot."""
+    from ..release import reader
 
-        assets = [decoded for row in rows if (decoded := _decode(row)) is not None]
-        for asset in assets:
-            if asset["status"] == "published":
-                had_sources = bool(asset["scope"].get("source_ids") or
-                                   asset["scope"].get("physical_associations"))
-                asset["scope"] = associations.active_scope(
-                    conn, _workspace(), "knowledge", asset["asset_id"], asset["scope"])
-                if (had_sources and not asset["scope"].get("source_ids")
-                        and not (asset["asset_type"] == "rule" and asset["scope"].get("workspace_wide") is True)):
-                    asset["active"] = 0
-        return [asset for asset in assets if asset.get("active")]
-    finally:
-        conn.close()
+    assets: list[dict] = []
+    for raw in reader.rows(workspace_id, release_id, "knowledge_assets"):
+        decoded = _decode(dict(raw))
+        if decoded is not None:
+            assets.append(decoded)
+    return assets
+
+
+def list_assets(*, status: str | None = None, asset_type: str | None = None) -> list[dict]:
+    """列出活跃知识资产；Release/live 只切换行来源，过滤与物理范围裁决共用。"""
+    from ..release import reader
+    from ..semantic import associations
+
+    def live_rows() -> list[dict]:
+        _ensure()
+        where, args = ["workspace_id=?", "active=1"], [_workspace()]
+        for col, val in (("status", status), ("asset_type", asset_type)):
+            if val:
+                where.append(f"{col}=?")
+                args.append(val)
+        conn = _connect()
+        try:
+            return _fetch_dicts(
+                conn,
+                "SELECT * FROM dw_business_knowledge WHERE " + " AND ".join(where)
+                + " ORDER BY updated_at DESC,asset_id", tuple(args),
+            )
+        finally:
+            conn.close()
+
+    assets = [decoded for row in reader.current_rows("knowledge_assets", live_rows)
+              if (decoded := _decode(dict(row))) is not None]
+    checked = []
+    workspace_id = _workspace()
+    for asset in assets:
+        if status and asset.get("status") != status:
+            continue
+        if asset_type and asset.get("asset_type") != asset_type:
+            continue
+        if not asset.get("active"):
+            continue
+        if asset.get("status") == "published":
+            had_sources = bool(asset.get("scope", {}).get("source_ids")
+                               or asset.get("scope", {}).get("physical_associations"))
+            asset["scope"] = associations.active_scope(None, workspace_id, "knowledge",
+                                                        asset["asset_id"], asset["scope"])
+            if (had_sources and not asset["scope"].get("source_ids")
+                    and not (asset.get("asset_type") == "rule"
+                             and asset["scope"].get("workspace_wide") is True)):
+                asset["active"] = 0
+        if asset.get("active"):
+            checked.append(asset)
+    checked.sort(key=lambda asset: str(asset.get("asset_id") or ""))
+    checked.sort(key=lambda asset: str(asset.get("updated_at") or ""), reverse=True)
+    return checked
 
 
 def list_assets_page(
@@ -648,19 +678,23 @@ def deactivate_source(source_ref: str) -> dict:
 
 def get_asset(asset_id: str, *, active_only: bool = False) -> dict | None:
     """Read within the workspace; public readers require an active asset."""
-    _ensure()
-    conn = _connect()
-    try:
-        return _decode(
-            _fetch_one_dict(
-                conn,
-                "SELECT * FROM dw_business_knowledge WHERE asset_id=? AND workspace_id=?"
-                + (" AND active=1" if active_only else ""),
-                (asset_id, _workspace()),
-            )
-        )
-    finally:
-        conn.close()
+    from ..release import reader
+
+    workspace_id = _workspace()
+
+    def live_rows() -> list[dict]:
+        _ensure()
+        conn = _connect()
+        try:
+            return _fetch_dicts(conn, "SELECT * FROM dw_business_knowledge WHERE asset_id=? AND workspace_id=?"
+                                + (" AND active=1" if active_only else ""), (asset_id, workspace_id))
+        finally:
+            conn.close()
+
+    row = next((r for r in reader.current_rows("knowledge_assets", live_rows)
+                if r["workspace_id"] == workspace_id and r["asset_id"] == asset_id
+                and (not active_only or r.get("active"))), None)
+    return _decode(dict(row)) if row else None
 
 
 @dataclass(frozen=True)
@@ -1175,7 +1209,7 @@ def transition(asset_id: str, action: str, *, actor: str = "", resolution: str =
     if action == "publish" and _unresolved_clarification(asset):
         raise ValueError("存在待澄清的判定关系，请先完成处理")
     if action == "publish":
-        from .publication import validate_publication, normalize_scope_refs
+        from .publication import normalize_scope_refs, validate_publication
 
         validate_publication(asset)
         # Publication is the reviewed moment to pin logical table.column refs

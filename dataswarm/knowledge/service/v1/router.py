@@ -33,7 +33,7 @@ from urllib.parse import unquote
 from ...engine.common import workspace_context
 from ...engine.common.redact import mask_sensitive
 from ..internal_auth import get_struct_change_token
-from . import idempotency, paging
+from . import idempotency, paging, pins
 from .errors import (
     ACCESS_DENIED,
     AUTHENTICATION_FAILED,
@@ -63,6 +63,8 @@ Handler = Callable[[V1Request], dict[str, Any]]
 
 _PATH_PARAM = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}(?::([A-Za-z][A-Za-z0-9-]*))?")
 _ACTION_SUFFIX = re.compile(r"\}:[A-Za-z][A-Za-z0-9-]*$")
+#: 能力名的动作后缀：这些能力只允许读，不能单独保护会改状态的接口
+_READ_ONLY_ACTIONS = frozenset({"read", "metadata-read"})
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,11 @@ class Operation:
         tags: OpenAPI 分组。
         capability: 需要的能力；``None`` 表示任何调用方都可以调用。
         scope: ``workspace`` 表示地址里有 ``{workspace_id}``，``none`` 表示不属于某个工作空间。
+        release: ``required`` 表示这是知识消费接口：请求必须显式带 ``release_id``（GET 在查询参数、
+            有请求体的在请求体里），路由统一解析 Release 归属与状态，并核验与 Session 绑定一致，
+            之后处理函数才能执行；失败时不触碰任何数据面。``optional``（F_44）表示可活读：携带时
+            走相同校验，缺失时保持空、处理函数按 Working Copy 实时读（企业实例
+            ``DATASWARM_REQUIRE_RELEASE`` 缺失即拒绝）。空串表示与 Release 无关。
         query: 声明的查询参数。
         body: 请求体的形状；``None`` 表示这个接口不接受请求体。
         side_effects: 是否有副作用。有副作用的 ``POST`` 必须带 ``Idempotency-Key``。
@@ -91,6 +98,8 @@ class Operation:
         page_size: 列表接口的默认和最大每页条数；非列表接口是 ``(0, 0)``。
         max_body_bytes: 请求体上限；``None`` 表示用默认上限。
         description: 补充说明。
+        binary_media_type: 非空表示请求体是二进制流而不是 JSON（例如 Release 包 ZIP 上传），
+            路由校验 Content-Type 与大小上限后把原始字节交给处理函数。
         security: 认证方式：``local``（个人版本机调用）或 ``instance``（只接受带实例令牌的本机调用）。
         guard: 接口自己的准入检查，在解析请求参数之前执行；拒绝时抛出 :class:`ApiError`。
             例如实例设置接口核对请求来自哪个页面，不让未受信任的调用方先拿到参数校验的结果。
@@ -104,6 +113,7 @@ class Operation:
     tags: tuple[str, ...] = ()
     capability: str | None = None
     scope: str = "none"
+    release: str = ""
     query: dict[str, Field] = dataclasses.field(default_factory=dict)
     body: Field | OneOf | None = None
     side_effects: bool = False
@@ -117,6 +127,7 @@ class Operation:
     page_size: tuple[int, int] = (paging.DEFAULT_PAGE_SIZE, 200)
     max_body_bytes: int | None = None
     description: str = ""
+    binary_media_type: str = ""
     security: str = "local"
     streaming: bool = False
 
@@ -166,12 +177,22 @@ class Router:
             raise ValueError(f"{{workspace_id}} belongs to workspace-scoped routes only: {operation.path}")
         if names & set(operation.query):
             raise ValueError(f"parameters declared both in path and query: {sorted(names & set(operation.query))}")
-        if operation.method in {"POST", "PATCH", "PUT"} and operation.body is None and operation.side_effects:
+        if (operation.method in {"POST", "PATCH", "PUT"} and operation.body is None
+                and not operation.binary_media_type and operation.side_effects):
             raise ValueError(f"write route without a body declaration: {operation.method} {operation.path}")
+        if (operation.side_effects or operation.method in {"PUT", "PATCH", "DELETE"}) and operation.capability:
+            action = operation.capability.rsplit(":", 1)[-1]
+            if action in _READ_ONLY_ACTIONS:
+                raise ValueError(
+                    f"state-changing route cannot rely on read-only capability {operation.capability!r}: "
+                    f"{operation.method} {operation.path}"
+                )
         if operation.security not in {"local", "instance"}:
             raise ValueError(f"unknown security mode {operation.security!r}: {operation.method} {operation.path}")
         if operation.streaming and operation.method != "GET":
             raise ValueError(f"only GET routes may stream: {operation.method} {operation.path}")
+        if operation.release not in {"", "required", "optional"}:
+            raise ValueError(f"release must be \"\", \"required\" or \"optional\": {operation.method} {operation.path}")
         for status in operation.also_returns:
             if not isinstance(status, int) or isinstance(status, bool) or not 200 <= status < 300:
                 raise ValueError(f"also_returns must list 2xx statuses, got {status!r}: {operation.method} {operation.path}")
@@ -345,6 +366,10 @@ def _dispatch(request: V1Request) -> V1Response:
         token = _enter_workspace(request, path_params["workspace_id"])
     try:
         request.body = _validate_body(operation, request)
+        if operation.release == "required":
+            pins.enter(request)
+        elif operation.release == "optional":
+            pins.enter_optional(request)
         if operation.method == "POST" and operation.side_effects:
             return _idempotent(request, operation)
         if operation.streaming:
@@ -419,6 +444,13 @@ def _validate_body(operation: Operation, request: V1Request) -> Any:
     limit = DEFAULT_MAX_BODY_BYTES if operation.max_body_bytes is None else operation.max_body_bytes
     if len(raw) > limit:
         raise ApiError(PAYLOAD_TOO_LARGE.code, f"请求体超过这个接口的上限（{limit} 字节）", {"limit_bytes": limit})
+    if operation.binary_media_type:
+        if not raw:
+            return b""
+        content_type = request.header("content-type").split(";", 1)[0].strip().lower()
+        if content_type != operation.binary_media_type:
+            raise ApiError(UNSUPPORTED_MEDIA_TYPE.code, f"请求体必须使用 {operation.binary_media_type}")
+        return raw
     if not raw.strip():
         if operation.body is None:
             return {}

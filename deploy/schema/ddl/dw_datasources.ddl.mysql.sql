@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS `dw_datasources` (
   `engine`      VARCHAR(32)  NOT NULL DEFAULT 'sqlalchemy',
   `enabled`     BOOLEAN      NOT NULL DEFAULT 1,
   `config_version` INT       NOT NULL DEFAULT 1,
+  `credential_ref` VARCHAR(255) NOT NULL DEFAULT '',
+  `credential_version` BIGINT NOT NULL DEFAULT 1,
   `created_at`  VARCHAR(30)  NULL,
   `updated_at`  VARCHAR(30)  NULL,
   PRIMARY KEY (`source_id`),

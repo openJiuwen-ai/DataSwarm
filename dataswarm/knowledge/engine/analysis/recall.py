@@ -271,8 +271,12 @@ def _metric_vector_hits(
         if (outcome.error or embedding.WARN_UNAVAILABLE) not in warnings:
             warnings.append(outcome.error or embedding.WARN_UNAVAILABLE)
         return []
+    from ..release import context as release_context
+
+    release_id = release_context.current_id()
+    scope_id = f"metric-{release_id}" if release_id else "metric-head"
     index = embedding.load_or_build(
-        workspace_id=workspace_id, scope_id="metric-head",
+        workspace_id=workspace_id, scope_id=scope_id,
         docs=embedding.metric_docs(workspace_id), warnings=warnings)
     if index is None:
         return []

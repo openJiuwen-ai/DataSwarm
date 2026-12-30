@@ -73,6 +73,9 @@ SOURCE_TYPE_UNAVAILABLE = define("SOURCE_TYPE_UNAVAILABLE", 400, "这种数据�
 DB_NOT_FOUND = define("DB_NOT_FOUND", 400, "数据库不存在")
 TEST_FAILED = define("TEST_FAILED", 400, "连接测试失败")
 QUERY_FAILED = define("QUERY_FAILED", 422, "SQL 执行失败")
+CREDENTIAL_REF_CONFLICT = define(
+    "CREDENTIAL_REF_CONFLICT", 400, "外部凭据引用不能和表单里的内联敏感字段同时提供"
+)
 
 # 业务层用的错误码和 /v1 稳定错误码名字不同的，在这里对上
 _CODE_ALIASES = {
@@ -298,6 +301,8 @@ _DATA_SOURCE = Obj({
     "auto_enrich": Bool(),
     "auto_publish": Bool(),
     "derive_entities": Bool(),
+    "credential_ref": Str(description="外部凭据引用；本地凭据为空串"),
+    "credential_version": Int(description="凭据版本，轮换时递增；从不返回凭据明文"),
     "created_at": Str(),
     "updated_at": Str(),
     "knowledge_derivation": Obj({}, description="知识派生任务的状态（提示信息）"),
@@ -312,6 +317,8 @@ _ENVIRONMENT = {
     "sql_dialect": Str(nullable=True),
     "target_sql_dialect": Str(nullable=True),
     "config_version": Int(),
+    "credential_ref": Str(description="外部凭据引用；本地凭据为空串"),
+    "credential_version": Str(description="凭据版本；变化后必须换新连接池"),
     "database": Str(),
     "capabilities": Obj({
         "catalog": Bool(), "schema": Bool(), "query": Bool(), "sql_generation": Bool(),
@@ -347,11 +354,11 @@ _SQL_ERRORS = (
 _TRIAGE_ERRORS = ("SOURCE_TYPE_UNAVAILABLE", "DB_NOT_FOUND", "TEST_FAILED")
 _CREATE_ERRORS = (
     "RESOURCE_ID_CONFLICT", "SOURCE_ALREADY_BOUND", "WORKSPACE_ALREADY_BOUND", "YAML_WORKSPACE_READ_ONLY",
-    *_TRIAGE_ERRORS,
+    "CREDENTIAL_REF_CONFLICT", "CREDENTIAL_UNAVAILABLE", *_TRIAGE_ERRORS,
 )
 _UPDATE_ERRORS = (
     "SOURCE_NOT_FOUND", "WORKSPACE_CONTEXT_ERROR", "SOURCE_ALREADY_BOUND", "YAML_WORKSPACE_READ_ONLY",
-    *_TRIAGE_ERRORS,
+    "CREDENTIAL_REF_CONFLICT", "CREDENTIAL_UNAVAILABLE", *_TRIAGE_ERRORS,
 )
 
 
@@ -395,6 +402,8 @@ def list_data_sources(req: V1Request) -> dict:
         "source_id": Str(required=True, max_length=64, description="数据源编号：1～64 位字母、数字、下划线或连字符"),
         "type": Str(required=True, description="数据源类型"),
         "description": Str(default="", max_length=500),
+        "credential_ref": Str(nullable=True, max_length=255,
+                              description="外部凭据引用（企业 Secret 引用）；与内联敏感字段不能同时提供"),
         "rebind": Bool(default=False, description="工作空间已经绑定了别的业务源时，改为绑定这一个；要用户明确同意后才传"),
         **_CONNECTION,
         **_BEHAVIOUR,
@@ -424,6 +433,8 @@ def create_data_source(req: V1Request) -> dict:
         **_CONNECTION,
         "type": Str(description="不传或与原类型一致；类型不能改，要换类型只能删除后重新登记"),
         "description": Str(max_length=500, nullable=True, description="不传则沿用原值"),
+        "credential_ref": Str(max_length=255, nullable=True,
+                              description="外部凭据引用；不传沿用原值，空串清除；与内联敏感字段不能同时提供"),
         **_BEHAVIOUR,
     }, additional=False),
     response=Obj({"source_id": Str(), "db_ref": Str()}, additional=True),

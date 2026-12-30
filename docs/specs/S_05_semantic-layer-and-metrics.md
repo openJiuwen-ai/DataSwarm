@@ -6,8 +6,8 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/{semantic,metrics,glossary}`、`metrics/{store,versioning,semantic_link}` |
-| 最近一次修订日期 | 2026-12-24 |
-| 关联 feature | F_07_ontology-workbench.md、[F_12](../features/F_12_graph-settings-extension.md) |
+| 最近一次修订日期 | 2026-12-25 |
+| 关联 feature | F_07_ontology-workbench.md、[F_12](../features/F_12_graph-settings-extension.md)、[F_39](../features/F_39_storage-adapters-and-release-scoped-vectors.md)、[F_40](../features/F_40_release-scoped-graph-and-vector-isolation.md) |
 
 ## 范围 / 边界
 
@@ -36,6 +36,8 @@
 11. 知识修订通过 `clone-candidate` 从 published/outdated 规则、映射或示例创建 candidate，记录 `lineage_id/version_no/supersedes_asset_id`；原行正文不可原地编辑。同 lineage 发布仅能原子替换其明确 supersedes 的当前版本，其余并发旧候选拒绝。工作台视图/手动关系按 lineage 解析当前已发布引用，原知识 scope 审计不自动改写。
 12. mapping 必须唯一解析并钉定当前源代际与已发布快照中的真实表列；`dimensions` 不能代替物理目标；typed 字段仍需落在审核范围。
 13. 存量升级脚本 `scripts/dw-ops/migrate_semantic_availability.py --db-ref <元库引用>` 幂等补 lineage 字段/回填 v1，并将无物理目标的历史 published mapping 标 `outdated`；运行前须备份与授权。
+14. 固定版本术语检索（`glossary/release_view.py`）的向量通道只读取该 Release 自己的索引（`glossary/release_vectors.py`，与 Working Copy 索引物理隔离，发布/导入成功后尽力预热）；索引缺失、损坏、空或维度漂移时降级为词法通道并给出 warnings，绝不回退 Working Copy 或其他版本/工作空间索引（F_39）。
+15. 图/向量派生索引带显式 `workspace_id + release_id` 作用域：图投影发布时标记节点与边属性，`read_neighbors` 支持按作用域显式过滤，未标记或跨作用域节点不命中；固定 Release 与实时共享纯物理 Schema 向量索引，按工作空间、来源、代际和快照过滤；不共享术语索引，指标/知识向量缓存作用域包含 `release_id`（F_40）。
 
 ## 接口契约
 
@@ -57,7 +59,7 @@
 - 影响：`semantic/source_changes.py`（源级事件、旧快照归档、失效、源状态同事务）、`semantic/impact.py`（表列事件事务内传播旧物理影响）、`semantic/associations.py`（带源代际的原始物理关联及逐条失效事件）、`semantic/side_effects.py`（向量/图清理任务，由 `jobs.py` 按工作空间调度、失败持久重试）、`semantic/availability_impact.py`（发布资格）。
 - 读侧保护：`semantic/repository.py`（当前源/代际检查保护快照与维值读侧）、`semantic/vector_store.py`（以源代际和快照过滤旧索引）、`knowledge/lifecycle.py`（派生最终写入前重新核验源代际）。
 - 资格：`semantic/eligibility.py`；知识选择 `knowledge/selection.py`。
-- 术语：`glossary/db.py`（active 概念与有效关联）。
+- 术语：`glossary/db.py`（active 概念与有效关联）；固定版本检索视图 `glossary/release_view.py` 与版本内向量索引 `glossary/release_vectors.py`。
 
 ## 数据结构 / 状态机
 
@@ -72,3 +74,7 @@
 - 上游：S08 定义 `source_id` 生命周期与删除/改址事务；S11 定义元库表。
 - 下游：S07 召回消费发布定义与候选；S02 规划时做发布指标参数前检。
 - 关联：S06 知识派生与物理代际核验。
+
+## 2026-12-30 Release v2 物理边界补充
+
+Release v2 不固化物理 Snapshot。物理语义层继续负责采集、Snapshot Diff、源删除/改址事件和当前物理读取；Release v2 的 `physical_contract` 由 Release Binding 消费。确认的物理变化使命中的 Workspace Binding 变为 `unbound`，不修改 Release 内容。Binding 使用当前 published Snapshot，Snapshot ID 变化本身不使 Binding 失效；新增物理表列可以被 Release 模式发现。Neo4j Release 图拓展暂不实现。

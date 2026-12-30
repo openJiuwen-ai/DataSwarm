@@ -203,15 +203,23 @@ def _decorate(term: dict) -> dict:
 
 
 def _current_term(conn, row: dict) -> dict:
-    from ..semantic import associations
     from dataswarm.knowledge.engine.common import workspace_context
 
+    from ..semantic import associations
+
     term = _decorate(row)
-    original_scope = term["scope"]
-    had_sources = bool(original_scope.get("source_ids") or original_scope.get("physical_associations"))
-    term["scope"] = associations.active_scope(
+    projected = associations.active_scope(
         conn, workspace_context.current_workspace().workspace_id or "default",
         "term", term["term_id"], term["scope"])
+    return _project_term(term, projected)
+
+
+def _project_term(term: dict, projected: dict) -> dict:
+    """Use one visibility and invalid-target rule for live and installed term rows."""
+    original_scope = term["scope"]
+    had_sources = bool(original_scope.get("source_ids") or original_scope.get("physical_associations"))
+    term["scope"] = projected
+
     def targets(scope: dict) -> set[tuple[str, str, str]]:
         return {(item["source_id"], item["target_kind"], item["target_id"])
                 for item in scope.get("physical_associations") or []}
@@ -257,6 +265,15 @@ def list_terms(
     include_inactive: bool = False,
 ) -> list[dict]:
     """默认隐藏停用源术语；显式 inactive 筛选/管理查询返回计算后的状态。"""
+    from ..release import context as release_context
+
+    pin = release_context.current()
+    if pin is not None:
+        from . import release_view
+
+        return release_view.terms(
+            pin[0], pin[1], status=status, include_deprecated=include_deprecated, keyword=keyword,
+        )
     _ensure_table()
     conn = _connect()
     try:
@@ -340,6 +357,13 @@ def resolve_term_for_binding(term_id: str) -> tuple[dict[str, Any] | None, str]:
 
 
 def get_term(term_id: str) -> dict | None:
+    from ..release import context as release_context
+
+    pin = release_context.current()
+    if pin is not None:
+        from . import release_view
+
+        return release_view.term(pin[0], pin[1], term_id)
     _ensure_table()
     conn = _connect()
     try:
@@ -457,8 +481,9 @@ def create_term(data: dict, *, conn=None) -> dict:
                     now,
                 ),
             )
-            from ..semantic import associations
             from dataswarm.knowledge.engine.common import workspace_context
+
+            from ..semantic import associations
 
             associations.record_scope(conn, workspace_context.current_workspace().workspace_id or "default",
                                       "term", term_id, scope, explicit_write=True)
@@ -566,8 +591,9 @@ def update_term_scope(term_id: str, scope: dict, *, union: bool = True, conn=Non
                 "UPDATE dw_ontology_terms SET scope_json=?, updated_at=? WHERE term_id=?",
                 (json.dumps(merged, ensure_ascii=False), now, term_id),
             )
-            from ..semantic import associations
             from dataswarm.knowledge.engine.common import workspace_context
+
+            from ..semantic import associations
 
             if not union:
                 # 整体替换：先失效该术语既有 active 物理关联（保留原行，标 invalid），

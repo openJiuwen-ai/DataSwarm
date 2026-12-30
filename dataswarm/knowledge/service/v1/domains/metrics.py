@@ -180,6 +180,7 @@ _TIME = Obj({
     "timezone": Str(),
 }, additional=False, nullable=True, description="查询的时间范围；不传表示不限时间")
 _QUERY_BODY = Obj({
+    "release_id": Str(default="", description="固定读取的语义版本（Release）；缺省时实时读当前生效的指标发布批次（个人实例默认活读；企业实例 DATASWARM_REQUIRE_RELEASE 拒绝无版本请求）"),
     "metrics": Arr(Str(), required=True, description="要查询的指标编号，至少一个"),
     "group_by": Arr(Str(), default=(), description="分组字段，必须是指标允许的维度"),
     "filters": Arr(Obj({
@@ -543,12 +544,13 @@ def metric_health(req: V1Request) -> dict:
 @route(
     "GET", f"{_ROOT}/recall", operation_id="recallMetrics",
     summary="按问题召回已发布的指标定义",
-    tags=(TAG,), scope="workspace", capability=CAP_READ,
+    tags=(TAG,), scope="workspace", capability=CAP_READ, release="optional",
     query={
         "q": Str(required=True, description="用户的问题"),
         "limit": Int(default=5, ge=1,
                      description=f"最多返回的候选数，默认 5；超过 {_RECALL_LIMIT} 时按 {_RECALL_LIMIT} 处理"),
         "source_id": Str(default="", description="只在这个已登记数据源上召回；不传表示当前工作空间的全部数据源"),
+        "release_id": Str(default="", description="固定的语义版本（Release）编号；召回读该版本的内容；缺省时实时召回（个人实例默认活读）"),
     },
     response=Obj({
         "query": Str(),
@@ -559,31 +561,33 @@ def metric_health(req: V1Request) -> dict:
             "definition": _ANY_MAP, "bindings": _ANY_MAP,
         }, additional=False), description="召回到的已发布指标定义，按得分从高到低"),
         "channel_status": Str(description="ok、no_hit 或 unavailable；unavailable 表示指标通道本身不可用，不等于没有指标"),
-        "warnings": _STRINGS, "workspace_id": Str(),
+        "warnings": _STRINGS, "workspace_id": Str(), "release_id": Str(),
     }, additional=False),
-    errors=("SOURCE_NOT_FOUND", "SOURCE_DISABLED"),
-    description="召回只读指标定义，不读业务库。没有发布的修订不会出现在候选里。",
+    errors=("SOURCE_NOT_FOUND", "SOURCE_DISABLED", "RELEASE_REQUIRED_STRICT", "OBJECT_STORAGE_UNAVAILABLE"),
+    description="召回读 Release 固定版本里的指标定义，不读业务库。没有发布的修订不会出现在候选里。"
+                "不带 release_id 时按 Working Copy 实时召回（F_44）：候选取当前生效的指标发布批次。",
     legacy=(f"GET {_LEGACY}/recall",),
 )
 def recall_metrics(req: V1Request) -> dict:
-    """按问题召回已发布的指标；指定的数据源对不上任何注册源时在 warnings 里说明。"""
+    """按问题从固定版本召回已发布的指标；指定的数据源对不上任何注册源时在 warnings 里说明。"""
     # analysis 依赖 metrics：放在函数里导入，免得两边在模块导入时互相等待
     from ....engine.analysis import context_pack, recall
     from ....engine.analysis.model import RecallHit
     from ....engine.analysis.rerank import dedupe_and_rank
+    from ....engine.release import context as release_context
 
     params = req.params
     workspace_id = req.workspace_id
     question = _required(params["q"], "q")
     source_id = params["source_id"].strip()
-    with _translated():
+    with release_context.pinned(req.release_id, workspace_id=workspace_id), _translated():
         selected = resolve_source(source_id, workspace_id=workspace_id) if source_id else None
         try:
             source_map = semantic_link.resolve_source_map(workspace_id, strict=True)
         except semantic_link.SourceMapUnavailable:
             return {
                 "query": question, "candidates": [], "channel_status": "unavailable",
-                "warnings": ["metric_source_map_unavailable"],
+                "warnings": ["metric_source_map_unavailable"], "release_id": req.release_id,
             }
         # 不指定数据源时，在当前工作空间的全部已注册源里召回
         source_ids: set[str] | None = None if selected is None else (
@@ -615,7 +619,7 @@ def recall_metrics(req: V1Request) -> dict:
         return {
             "query": question, "candidates": candidates[:min(params["limit"], _RECALL_LIMIT)],
             "channel_status": "ok" if candidates else road.channel_status,
-            "warnings": list(road.warnings) + warnings,
+            "warnings": list(road.warnings) + warnings, "release_id": req.release_id,
         }
 
 
@@ -839,26 +843,30 @@ def unbind_metric_term(req: V1Request) -> dict:
 
 @route(
     "GET", f"{_ROOT}/{{metric_key}}/context", operation_id="getMetricContext",
-    summary="读取指标的语义上下文：口径、依赖和涉及的表结构",
-    tags=(TAG,), scope="workspace", capability=CAP_READ,
+    summary="读取指标的语义上下文：口径、依赖和涉及的表结构（Release 固定版本或当前生效批次）",
+    tags=(TAG,), scope="workspace", capability=CAP_READ, release="optional",
+    query={"release_id": Str(default="", description="固定读取的语义版本；缺省时实时读当前生效批次（个人实例默认活读）")},
     response=Obj({
-        "context": _CONTEXT, "release_id": Str(description="语义上下文取自哪个发布批次"),
+        "context": _CONTEXT, "release_id": Str(description="语义上下文取自哪个 Release；空表示实时读"),
         "context_digest": Str(description="语义上下文的摘要，查询追溯里记的是它"), "workspace_id": Str(),
     }, additional=False),
-    errors=("PROJECTION_REQUIRED", "SEMANTIC_CONTEXT_EMPTY"),
-    description="按当前生效的发布批次读取；指标不在这个批次里时返回 400 SEMANTIC_CONTEXT_EMPTY。",
+    errors=("SEMANTIC_CONTEXT_EMPTY", "RELEASE_REQUIRED_STRICT", "OBJECT_STORAGE_UNAVAILABLE"),
+    description="按 release_id 指向的 Release 内容读取；指标不在这个版本的已发布修订里时返回 400 SEMANTIC_CONTEXT_EMPTY。"
+                "不带 release_id 时按 Working Copy 实时组装（F_44，当前生效批次）。",
     legacy=(f"GET {_LEGACY}/metrics/{{key}}/context",),
 )
 def get_metric_context(req: V1Request) -> dict:
-    """读取指标在当前生效批次里的语义上下文；还没有发布批次时返回 409。"""
+    """读取指标的语义上下文（release_id 在场读 Release 内容，缺省读当前生效批次）。"""
     metric_key = req.path_params["metric_key"]
-    with _translated():
-        release = store.get_active_release(req.workspace_id)
-        if release is None:
-            raise ApiError(PROJECTION_REQUIRED.code, "没有已发布批次，先 publish")
-        ctx = semantic_link.build_semantic_context(req.workspace_id, metric_key, release)
+    from ....engine.release import context as release_context
+    with release_context.pinned(req.release_id, workspace_id=req.workspace_id), _translated():
+        if store.get_def_by_key(req.workspace_id, metric_key) is None:
+            raise ApiError(SEMANTIC_CONTEXT_EMPTY.code, f"语义层检索不到 {metric_key}")
+        ctx = semantic_link.build_semantic_context(req.workspace_id, metric_key, None)
+        if str(getattr(ctx, "metric_key", "") or "") != metric_key:
+            raise ApiError(SEMANTIC_CONTEXT_EMPTY.code, f"语义层检索不到 {metric_key}")
         return {
-            "context": _context_payload(ctx), "release_id": release.release_id,
+            "context": _context_payload(ctx), "release_id": req.release_id,
             "context_digest": semantic_link.context_digest(ctx),
         }
 
@@ -973,42 +981,50 @@ def confirm_metric_mapping(req: V1Request) -> dict:
 
 @route(
     "POST", "/v1/workspaces/{workspace_id}/metrics:query", operation_id="queryMetrics",
-    summary="按结构化的查询规格取数：确定性地编译成 SQL，校验之后执行（或者只编译）",
-    tags=(TAG,), scope="workspace", capability=CAP_READ, body=_QUERY_BODY, response=_QUERY_RESULT,
-    errors=("RELEASE_NOT_FOUND", "METRIC_NOT_FOUND", "QUERY_PLAN_INVALID", "SQL_VALIDATION_FAILED",
-            "BINDING_UNBOUND", "PERMISSION_DENIED", "SCHEMA_CHANGED", "QUERY_VALIDATION_FAILED"),
+    summary="按结构化的查询规格取数：确定性地编译成 SQL，校验之后执行（或者只编译）；口径取自 Release 固定版本或当前生效批次",
+    tags=(TAG,), scope="workspace", capability=CAP_READ, release="optional",
+    body=_QUERY_BODY, response=_QUERY_RESULT,
+    errors=("RELEASE_NOT_FOUND", "METRIC_NOT_FOUND", "RELEASE_REQUIRED_STRICT", "QUERY_PLAN_INVALID",
+            "SQL_VALIDATION_FAILED", "BINDING_UNBOUND", "PERMISSION_DENIED", "SCHEMA_CHANGED",
+            "QUERY_VALIDATION_FAILED", "OBJECT_STORAGE_UNAVAILABLE"),
     description=(
         "这是计算类接口，不要求 Idempotency-Key。compile_only 为 true 时只返回编译出的 SQL，由调用方"
         "自己执行；否则服务端连业务库执行并返回数据行。规格不合法、维度不在指标允许的范围内，"
-        "或者要查的指标不在生效批次里，都在连业务库之前拒绝。"
+        "或者要查的指标不在固定版本的已发布修订里，都在连业务库之前拒绝。"
+        "不带 release_id 时按 Working Copy 实时消费（F_44）：口径取当前生效的指标发布批次，"
+        "修订准入不变（草稿修订不上业务库）。"
     ),
     legacy=(f"POST {_LEGACY}/query",),
 )
 def query_metrics(req: V1Request) -> dict:
-    """按查询规格编译并（默认）执行一次指标查询。"""
+    """按查询规格编译并（默认）执行一次指标查询（release_id 在场读 Release 内容，缺省读当前生效批次）。"""
     body = dict(req.body)
-    with _translated():
+    from ....engine.release import context as release_context
+    with release_context.pinned(req.release_id, workspace_id=req.workspace_id), _translated():
         spec = QuerySpec.from_dict(body)
         if body["compile_only"]:
             return _answer_payload(service.compile_only(
-                spec, req.workspace_id, session_id=body["session_id"], source_id=body["source_id"]))
+                spec, req.workspace_id, session_id=body["session_id"],
+                source_id=body["source_id"]))
         return _result_payload(service.query(
-            spec, req.workspace_id, session_id=body["session_id"], source_id=body["source_id"]))
+            spec, req.workspace_id, session_id=body["session_id"],
+            source_id=body["source_id"]))
 
 
 @route(
     "POST", "/v1/workspaces/{workspace_id}/metrics:explore", operation_id="exploreMetrics",
     summary="受控探索：由模型在表结构子图的范围内生成 SQL（不执行）",
-    tags=(TAG,), scope="workspace", capability=CAP_READ,
+    tags=(TAG,), scope="workspace", capability=CAP_READ, release="optional",
     body=Obj({
+        "release_id": Str(default="", description="固定人工关联覆盖层和查询追溯；物理结构始终取当前快照"),
         "question": Str(required=True, description="要探索的问题"),
         "subgraph_scope": Obj({}, additional=True, nullable=True,
                               description="调用方自带的表结构子图（tables、columns）；不传时按问题召回"),
         "source_id": Str(default="", description="已登记数据源的编号，用来取表结构和方言"),
     }, additional=False),
     response=Obj(_ANSWER_PROPERTIES, additional=False),
-    errors=("SEMANTIC_CONTEXT_EMPTY", "LLM_UNAVAILABLE", "SQL_VALIDATION_FAILED", "PERMISSION_DENIED",
-            "QUERY_VALIDATION_FAILED"),
+    errors=("SEMANTIC_CONTEXT_EMPTY", "LLM_UNAVAILABLE", "RELEASE_REQUIRED_STRICT", "SQL_VALIDATION_FAILED",
+            "PERMISSION_DENIED", "QUERY_VALIDATION_FAILED", "OBJECT_STORAGE_UNAVAILABLE"),
     description=(
         "这是计算类接口，不要求 Idempotency-Key。生成的 SQL 不在子图范围内，或者没有通过只读校验时拒绝，"
         "不会返回没有依据的结果。探索结果 authoritative 为 false，回答时要说明。"
@@ -1018,10 +1034,12 @@ def query_metrics(req: V1Request) -> dict:
 def explore_metrics(req: V1Request) -> dict:
     """按问题在表结构子图范围内生成一条 SQL；只编译，不执行。"""
     body = req.body
-    with _translated():
+    from ....engine.release import context as release_context
+    with release_context.pinned(req.release_id, workspace_id=req.workspace_id), _translated():
         return _answer_payload(service.explore(
             _required(body["question"], "question"), req.workspace_id,
-            subgraph_scope=body.get("subgraph_scope"), source_id=body["source_id"]))
+            subgraph_scope=body.get("subgraph_scope"), source_id=body["source_id"],
+            release_id=req.release_id))
 
 
 #: 一条查询追溯记录。表里还有口径、修订清单、参数和校验结果等内部表示（JSON 文本），不进接口

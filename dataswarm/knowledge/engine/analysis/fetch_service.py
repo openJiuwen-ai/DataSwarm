@@ -24,6 +24,33 @@ from . import lifecycle
 from . import behavior_policy
 
 
+def _release_for_start(session_id: str) -> str:
+    """Resolve the Release pinned by a new analysis: the session's binding only.
+
+    A bound session validates and uses its own Release. An unbound session (or one
+    without a row — manual starts) runs live on the Working Copy: binding and
+    unbound are both terminal, so nothing falls back to the active Release here
+    (F_44). Instances running with ``DATASWARM_REQUIRE_RELEASE`` reject unbound
+    starts instead of reading live.
+    """
+    from ..release import context as release_context
+    from ..sessions import service as session_service
+
+    workspace_id = workspace_context.current_workspace().workspace_id or "default"
+    session = session_service.get_session(session_id) if session_id else None
+    if session is not None:
+        if session.get("status") == "closed":
+            raise session_service.SessionClosedError(session_id)
+        if session.get("release_id"):
+            release_id = str(session["release_id"])
+            release_context.validate(workspace_id, release_id)
+            return release_id
+    if release_context.require_release():
+        raise session_service.SessionUnboundError(
+            "本实例已开启 DATASWARM_REQUIRE_RELEASE：会话未固定语义版本不能开始分析；请先发布 Release 或绑定版本")
+    return ""
+
+
 def start(body: dict) -> dict:
     """Register the original request before semantic retrieval and interpretation."""
     if "intent" in body:
@@ -34,6 +61,8 @@ def start(body: dict) -> dict:
     # Fail before creating state if the versioned skill resource is unavailable.
     behavior_policy.rules(behavior_policy.VERSION)
     analysis_id = "analysis-" + uuid.uuid4().hex
+    session_id = str(body.get("session_id") or "")
+    release_id = _release_for_start(session_id)
     state = {
         "analysis_id": analysis_id, "protocol_version": 1,
         "workspace_id": workspace_context.current_workspace().workspace_id or "default",
@@ -48,13 +77,13 @@ def start(body: dict) -> dict:
         "usage": {"sql": 0, "schema_sql": 0, "query_attempts": 0, "tools": 0, "model_calls": 0, "model_tokens": 0},
         "increment_batches": 0, "tasks": {}, "assumptions": {}, "events": [], "attempts": {},
         "context": None, "perspectives": {}, "data_products": {}, "report": None, "revision": 0,
-        "session_id": str(body.get("session_id") or ""),
+        "session_id": session_id, "release_id": release_id,
     }
     budget.event(state, "request", "registered", question=request.question_raw)
-    task_store.create(state, str(body.get("session_id") or ""))
+    task_store.create(state, session_id)
     return {"analysis_id": analysis_id, "limits": limits.model_dump(), "status": "running",
             "phase": "exploring",
-            "sql_budget_scope": "task",
+            "sql_budget_scope": "task", "release_id": release_id,
             "analysis_effort": effort_name, "policy_version": effort.POLICY_VERSION,
             "behavior_policy_version": behavior_policy.VERSION, "behavior_policy": behavior_policy.receipt(state)}
 

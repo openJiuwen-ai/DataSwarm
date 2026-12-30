@@ -354,6 +354,17 @@ def test_in_progress_key_is_reported_as_retryable(api):
     assert payload["error"]["retryable"] is True
 
 
+def test_request_digest_normalizes_binary_bodies():
+    """二进制上传体按 sha256+长度归一：同字节同摘要、异字节异摘要，不序列化原始 bytes。"""
+    base = {"operation": "uploadTaskPackage", "path": {"task_id": "t1"}, "query": {"token": "x"}}
+    same = router.idempotency.request_digest({**base, "body": b"PK\x03\x04data"})
+    same_again = router.idempotency.request_digest({**base, "body": bytearray(b"PK\x03\x04data")})
+    other = router.idempotency.request_digest({**base, "body": b"PK\x03\x04other"})
+    other_length = router.idempotency.request_digest({**base, "body": b"PK\x03\x04data!"})
+    assert same == same_again
+    assert same != other and same != other_length
+
+
 def test_retryable_failure_is_not_recorded_as_the_idempotent_result(api):
     fresh, calls = api
 
@@ -397,6 +408,16 @@ def test_missing_capability_is_denied_before_the_handler_runs(api):
     status, payload = call_on(fresh, "GET", "/v1/admin", principal=Principal("reader", capabilities=frozenset()))
     assert status == 403 and payload["error"]["code"] == "ACCESS_DENIED"
     assert calls == []
+
+
+def test_state_changing_route_cannot_rely_on_a_read_only_capability():
+    with isolated_router():
+        with pytest.raises(ValueError, match="read-only capability"):
+            route("PATCH", "/v1/things", operation_id="patchThing", summary="patch",
+                  capability="metrics:read")(lambda req: {})
+        with pytest.raises(ValueError, match="read-only capability"):
+            route("POST", "/v1/write-things", operation_id="writeThing", summary="write", side_effects=True,
+                  capability="workspace:metadata-read", body=Obj({}))(lambda req: {})
 
 
 def test_host_only_operation_needs_a_loopback_caller_and_the_instance_token(api):

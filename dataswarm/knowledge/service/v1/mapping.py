@@ -14,7 +14,8 @@ from typing import Any
 
 from ...engine.access.connectors import errors as connector
 from ...engine.common import workspace_context
-from .errors import ACCESS_DENIED, WORKSPACE_NOT_FOUND, ApiError, define, lookup
+from ...engine.storage.object_store import ObjectStoreError
+from .errors import ACCESS_DENIED, OBJECT_STORAGE_UNAVAILABLE, WORKSPACE_NOT_FOUND, ApiError, define, lookup
 
 WORKSPACE_CONTEXT_REQUIRED = define("WORKSPACE_CONTEXT_REQUIRED", 400, "需要先选定工作空间")
 WORKSPACE_CONTEXT_ERROR = define("WORKSPACE_CONTEXT_ERROR", 400, "工作空间上下文无效")
@@ -40,6 +41,7 @@ _WORKSPACE_CODES = {
 _CONNECTOR_CODES = {
     connector.SourceNotFoundError: ("SOURCE_NOT_FOUND", None),
     connector.SourceDisabledError: ("SOURCE_DISABLED", None),
+    connector.CredentialUnavailableError: ("CREDENTIAL_UNAVAILABLE", None),
     connector.QueryValidationError: ("QUERY_VALIDATION_FAILED", None),
     connector.CapabilityUnsupportedError: ("CAPABILITY_UNSUPPORTED", None),
     connector.FileAccessError: ("FILE_ACCESS_DENIED", None),
@@ -62,6 +64,8 @@ def translate(exc: BaseException) -> ApiError | None:
         return exc
     if isinstance(exc, PermissionError):
         return ApiError(ACCESS_DENIED.code, str(exc))
+    if isinstance(exc, ObjectStoreError):
+        return ApiError(OBJECT_STORAGE_UNAVAILABLE.code, str(exc), retryable=True)
     if isinstance(exc, workspace_context.WorkspaceContextRequired):
         return ApiError(WORKSPACE_CONTEXT_REQUIRED.code, str(exc), {"workspaces": list(exc.workspace_ids)})
     if isinstance(exc, workspace_context.WorkspaceContextError):

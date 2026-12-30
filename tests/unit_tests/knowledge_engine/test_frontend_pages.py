@@ -60,7 +60,8 @@ def test_embed_serves_static_assets_with_mime(engine_url, frontend_dist):
 
 
 def test_spa_routes_fall_back_to_index(engine_url, frontend_dist):
-    for path in ("/dataagent/knowledge/review", "/data-management/tables", "/dataagent/semantic-browser?view=graph"):
+    for path in ("/dataagent/knowledge/review", "/data-management/tables", "/dataagent/semantic-browser?view=graph",
+                 "/dataagent/releases?release=rel_x"):
         status, headers, body = _request(f"{engine_url}{path}")
         assert status == 200, path
         assert headers.get("Content-Type") == "text/html; charset=utf-8"

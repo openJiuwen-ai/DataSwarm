@@ -1,0 +1,383 @@
+/* 保留工作台的平铺布局；仅版本页调整导航、信息层级和画布，不影响建模页。 */
+.rl-app .ow-topbar {
+  padding: 14px 24px;
+  gap: 20px;
+}
+
+.rl-app .ow-topbar > :first-child,
+.rl-app .ow-actions {
+  flex: none;
+}
+
+.rl-app small,
+.rl-summary,
+.rl-graph-hint,
+.rl-app .ow-graph-legend,
+.rl-app .ow-nav-foot,
+.rl-version-actions {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-text-weak);
+}
+
+.rl-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+
+.rl-app :is(.ow-topbar, .rl-version-bar, .rl-transfer) button,
+.rl-action-link {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.rl-app .ow-actions .rl-refresh {
+  padding: 6px 8px;
+}
+
+.rl-app .ow-actions .rl-workbench {
+  color: var(--color-text-link);
+  border-color: var(--color-border-accent);
+}
+
+.rl-app button.ow-primary:not(:disabled):hover {
+  background: var(--color-action-primary-hover);
+}
+
+.rl-app button.rl-clear {
+  color: var(--color-feedback-danger);
+  border-color: var(--color-border-danger);
+}
+
+.rl-app button.rl-clear:not(:disabled):hover {
+  background: var(--color-feedback-danger-subtle);
+}
+
+.rl-app :is(button, a):focus-visible {
+  outline: 2px solid var(--color-action-primary);
+  outline-offset: 2px;
+}
+
+/* 版本编号独占一行，时间和状态在第二行对齐。 */
+.ow-nav.rl-versions {
+  width: clamp(212px, 19vw, 252px);
+  padding: 16px 12px;
+}
+
+.rl-versions .ow-section-label {
+  display: flex;
+  justify-content: space-between;
+  margin: 4px 10px 12px;
+  color: var(--color-text-tertiary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ow-nav.rl-versions > button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 6px;
+  padding: 11px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rl-versions > button strong {
+  grid-column: 1 / -1;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ow-nav.rl-versions > button small {
+  margin-left: 0;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.rl-app .ow-badge {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  padding: 1px 6px;
+}
+
+.ow-badge.rl-badge-active {
+  color: var(--color-feedback-success-text);
+  border-color: var(--color-border-success);
+  background: var(--color-feedback-success-subtle);
+}
+
+.ow-badge.rl-badge-invalid,
+.rl-app .rl-invalid-banner {
+  color: var(--color-feedback-danger);
+  border-color: var(--color-border-danger);
+  background: var(--color-feedback-danger-subtle);
+}
+
+.rl-app .rl-invalid-banner {
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 6px;
+}
+
+.ow-workspace.rl-main {
+  padding: 20px 24px;
+  gap: 20px;
+  overflow: auto;
+}
+
+.ow-card.rl-version-bar {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 14px;
+  padding: 16px 20px;
+}
+
+.rl-heading,
+.rl-graph-head,
+.rl-version-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.rl-heading .rl-transfer,
+.rl-graph-hint {
+  margin-left: auto;
+}
+
+.rl-heading h2,
+.rl-graph-head h2 {
+  font-size: 17px;
+  line-height: 26px;
+  overflow-wrap: anywhere;
+}
+
+.rl-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 21px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rl-meta > div {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rl-meta dt {
+  white-space: nowrap;
+  color: var(--color-text-weak);
+}
+
+.rl-meta dd {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.rl-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--color-surface-page);
+  color: var(--color-text-tertiary);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.rl-chip strong {
+  font-size: 14px;
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rl-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.rl-chip-entity .rl-chip-dot { background: var(--color-knowledge-entity); }
+.rl-chip-term .rl-chip-dot { background: var(--color-knowledge-term); }
+.rl-chip-rule .rl-chip-dot { background: var(--color-knowledge-rule); }
+.rl-chip-relation .rl-chip-dot { background: var(--color-knowledge-mapping); }
+
+.rl-version-actions {
+  justify-content: space-between;
+  border-top: 1px solid var(--color-border-default);
+  padding-top: 12px;
+}
+
+/* 图和详情共用正文滚动区；宽屏填满剩余高度，小窗口保留操作空间。 */
+.rl-main .ow-graph-workspace {
+  flex: 1 0 auto;
+  gap: 10px;
+  padding: 0;
+  overflow: visible;
+}
+
+.rl-main .ow-canvas {
+  flex: 1 0 auto;
+  height: clamp(340px, 44vh, 640px);
+  min-height: 0;
+  background: var(--color-surface-card);
+}
+
+.rl-graph-head .ow-switch button {
+  padding: 5px 12px;
+  line-height: 18px;
+}
+
+.rl-graph-head select {
+  max-width: 100%;
+}
+
+.rl-app .ow-graph-legend span {
+  white-space: normal;
+}
+
+@media (max-width: 1000px) {
+  .ow-workspace.rl-main { padding: 16px; }
+  .rl-meta { gap: 6px 18px; }
+  .rl-graph-hint { width: 100%; }
+}
+
+@media (max-width: 760px) {
+  .ow-app.rl-app { height: 100%; }
+  .rl-app .ow-topbar { padding: 12px 16px; gap: 8px; }
+  .rl-summary { order: 1; width: 100%; }
+  .rl-app .ow-layout { min-height: auto; }
+  .ow-nav.rl-versions { width: 100%; flex-wrap: nowrap; padding: 8px; }
+  .rl-versions .ow-section-label { display: none; }
+  .ow-nav.rl-versions > button { flex: 0 0 190px; padding: 8px; }
+  .ow-workspace.rl-main { overflow: visible; padding: 12px; }
+  .ow-card.rl-version-bar { padding: 14px; }
+  .rl-heading .rl-transfer { margin-left: 0; }
+  .rl-app .ow-canvas { flex: none; height: clamp(340px, 58vh, 520px); }
+}
+
+/* 导出/导入：一行两个按钮 + 轻量内联流程（manifest 确认条） */
+.rl-transfer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 12px;
+}
+
+.rl-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rl-main .ow-empty .rl-actions {
+  justify-content: center;
+}
+
+.rl-transfer input[type='file'] {
+  display: none;
+}
+
+.rl-action-status {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.rl-action-error {
+  color: var(--color-feedback-danger);
+  font-size: 12px;
+}
+
+.rl-action-link {
+  color: var(--color-text-link);
+  text-decoration: none;
+  border: 1px solid var(--color-border-default);
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.rl-action-link:hover {
+  background: var(--color-action-primary-subtle);
+}
+
+.rl-import-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 18px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 9px;
+  background: var(--color-surface-card);
+}
+
+.rl-import-row {
+  display: flex;
+  gap: 6px 24px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.rl-import-item {
+  display: inline-flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.rl-import-item small {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.rl-import-item code {
+  font-size: 12px;
+}
+
+.rl-import-ops {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* 发布对话框（PublishDialog，挂在本体工作台工具栏）：口径声明与动作区 */
+.rl-publish-note {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.rl-publish-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}

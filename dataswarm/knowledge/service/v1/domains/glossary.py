@@ -2,8 +2,12 @@
 """/v1 的业务术语接口：术语的增删改查、批量导入、检索和投影重建。
 
 术语是业务名词的标准说法和定义。这里的接口只做编排和翻译，业务仍在 ``engine/glossary/``：
-``db`` 读写术语表（唯一真相源），``recall`` 做三级检索，``sync`` 维护图和向量两个投影。
-写入术语后同步更新投影；投影失败不回滚表的写入，状态随响应透出。
+``db`` 读写术语表（唯一真相源），``recall`` 做三级检索，``sync`` 维护图和向量两个投影，``release_view``
+做固定版本的消费检索。写入术语后同步更新投影；投影失败不回滚表的写入，状态随响应透出。
+
+读面分两类（G5）：``glossary:resolve`` 是**知识消费**接口——必须显式带 ``release_id``，
+从 Release 固定内容检索（别名精确 + 文本模糊，向量通道按版本隔离原则降级）；术语
+列表/详情是**编辑面**，读 Working Copy 实时状态（今天的调用方是术语管理页）。
 
 新建术语先和已有术语消歧：候选和既有术语冲突时返回 ``409 DISAMBIGUATION_CONFLICT``，并带上可以展示给
 用户的候选；自动消歧需要的模型不可用时返回 ``503 SEMANTIC_UNAVAILABLE``，术语不入库。
@@ -423,18 +427,27 @@ def get_term(req: V1Request) -> dict:
 @route(
     "GET", "/v1/workspaces/{workspace_id}/glossary:resolve", operation_id="resolveGlossary",
     summary="检索术语：精确别名、向量相似、名称与定义的模糊匹配三路一起查",
-    tags=(TAG,), scope="workspace", capability=CAP_READ,
+    tags=(TAG,), scope="workspace", capability=CAP_READ, release="optional",
     query={
+        "release_id": Str(default="", description="固定读取的语义版本；缺省时实时读 Working Copy（个人实例默认活读；企业实例 DATASWARM_REQUIRE_RELEASE 拒绝无版本请求）"),
         "q": Str(required=True, description="自然语言的问题或文本"),
         "limit": Int(default=10, ge=1, description="最多返回的条数；超过 50 时按 50 处理"),
     },
-    response=_RESOLVE, errors=("VALIDATION_FAILED",),
-    description="只返回生效中的术语。向量通道没有跑成时 matches 仍然可用，degraded 为 true 并给出 warnings。",
+    response=_RESOLVE, errors=("VALIDATION_FAILED", "RELEASE_REQUIRED_STRICT", "OBJECT_STORAGE_UNAVAILABLE"),
+    description=(
+        "只返回生效中的术语。向量通道没有跑成时 matches 仍然可用，degraded 为 true 并给出 warnings。"
+        "固定版本模式只读取该 Release 自己的向量索引；索引缺失、损坏或维度漂移时降级为词法通道，"
+        "绝不回退 Working Copy 或其他版本索引。Release 内容对象不可用返回 503。"
+        "不带 release_id 时按 Working Copy 实时检索（F_44）：会话未绑定版本时默认活读，"
+        "此时向量走术语表的实时索引。"
+    ),
     legacy=("GET /api/dataagent/glossary/resolve",),
 )
 def resolve(req: V1Request) -> dict:
-    """按问题检索术语，返回每个命中的通道和分数。"""
-    return _call(recall.resolve, req.params["q"], req.params["limit"])
+    """按问题检索术语，返回每个命中的通道和分数（固定版本两路召回 + 向量降级；无版本时实时检索）。"""
+    from ....engine.release import context
+    with context.pinned(req.release_id, workspace_id=req.workspace_id):
+        return _call(recall.resolve, req.params["q"], req.params["limit"])
 
 
 @route(
