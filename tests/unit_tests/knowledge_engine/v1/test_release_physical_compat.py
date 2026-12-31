@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import json
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -32,7 +33,7 @@ def physical_env(monkeypatch, tmp_path):
     monkeypatch.setenv("JIUWENSWARM_RELEASE_OBJECT_DIR", str(tmp_path / "release-objects"))
     _ensured_refs.clear()
     business_db = tmp_path / "business.db"
-    with sqlite3.connect(business_db) as conn:
+    with closing(sqlite3.connect(business_db)) as conn:
         conn.execute("CREATE TABLE orders(id INTEGER, amount NUMERIC)")
     ref = f"sqlite://{business_db.as_posix()}"
     with sqlite3.connect(db_path) as conn:

@@ -14,7 +14,7 @@ from typing import Any
 
 from ..common.meta_db import _connect, _fetch_dicts
 from ..release import reader
-from ..semantic.associations import _project_scope
+from ..semantic.associations import project_scope
 from .db import _decorate, _project_term
 
 
@@ -35,7 +35,7 @@ def _decorated_terms(workspace_id: str, release_id: str) -> list[dict]:
     rows = []
     for row in assets["glossary_terms"]:
         term = _decorate(dict(row))
-        scope = _project_scope(term["scope"], by_term.get(term["term_id"], []))
+        scope = project_scope(term["scope"], by_term.get(term["term_id"], []))
         rows.append(_project_term(term, scope))
     return rows
 
