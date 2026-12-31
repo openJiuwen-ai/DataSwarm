@@ -4,7 +4,7 @@
 > 「取代的旧地址」写在每个 `/v1` 接口的 `legacy` 声明里；退役清单在
 > `dataswarm/knowledge/service/v1/retired.py`。
 
-共 173 条映射、12 条退役。
+共 172 条映射、13 条退役。
 一条旧接口拆成多个 `/v1` 接口时（例如按请求体里的 `action` 拆分），旧地址会在多行里出现。
 
 ## 接手的旧地址
@@ -153,7 +153,6 @@
 | `POST /api/dataagent/workspaces` | `POST /v1/workspaces` | `createWorkspace` | 创建工作空间 |
 | `POST /api/dataagent/workspaces/{workspace_id}/delete` | `DELETE /v1/workspaces/{workspace_id}` | `deleteWorkspace` | 删除工作空间 |
 | `POST /api/dataagent/workspaces/{workspace_id}/probe` | `GET /v1/workspaces/{workspace_id}:probe` | `probeWorkspace` | 探测工作空间的业务库和元数据库能否连通 |
-| `POST /api/dataagent/workspaces/{workspace_id}/select` | `POST /v1/workspaces/{workspace_id}:select` | `selectWorkspace` | 把宿主会话的当前工作空间切换为这个工作空间 |
 | `POST /api/dataagent/workspaces/{workspace_id}/update` | `PATCH /v1/workspaces/{workspace_id}` | `updateWorkspace` | 修改工作空间的名称或描述 |
 | `GET /api/inspection/findings` | `GET /v1/workspaces/{workspace_id}/inspection-findings` | `searchInspectionFindings` | 检索一个巡检批次里发现的问题 |
 | `GET /api/inspection/findings/{uid}` | `GET /v1/workspaces/{workspace_id}/inspection-findings/{uid}` | `getInspectionFinding` | 读取一条发现的明细 |
@@ -201,3 +200,4 @@
 | `POST /api/dataagent/knowledge/resolve` | 无调用方（分析在进程内直接调用检索函数） |
 | `POST /api/dataagent/knowledge/schema-candidates/derive` | 无调用方（派生仍由绑定数据源和后台任务触发） |
 | `POST /api/dataagent/metrics/v2/reprojects` | 无调用方 |
+| `POST /api/dataagent/workspaces/{workspace_id}/select` | 无调用方；工作空间由宿主和插件维护，不再通知会话 |

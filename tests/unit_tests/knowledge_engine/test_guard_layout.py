@@ -44,8 +44,6 @@ OLD_LOCATIONS = (
 
 # 基座里允许引用引擎代码的文件（相对 jiuwenswarm/）。新增条目要说明原因。
 BASE_FILES_USING_ENGINE = {
-    # 网关内部通知入口（分析有更新、工作空间变更）的公共校验，校验令牌时用引擎的函数
-    "gateway/channel_manager/web/internal_http.py",
     "agents/harness/common/rails/runtime_prompt_rail.py",  # 会话流程读取工作空间上下文
     # 技能脚本解析 agent 交来的 JSON，走引擎的统一入口 validation_feedback（只依赖标准库）
 }

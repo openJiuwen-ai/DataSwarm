@@ -208,7 +208,7 @@ test('调用方显式指定空间的请求不因 afterwards 切换而丢弃，�
 });
 
 test('不属于工作空间的接口不做跨空间校验', async () => {
-  mockFetch(() => success({ notify_forwarded: false, workspace: { workspace_id: 'ws-z' } }));
+  mockFetch(() => success({ workspace: { workspace_id: 'ws-z' } }));
   const data = await engineRequest('/v1/workspaces', { method: 'POST', body: { name: 'z' } });
   assert.equal(data.workspace.workspace_id, 'ws-z');
 });

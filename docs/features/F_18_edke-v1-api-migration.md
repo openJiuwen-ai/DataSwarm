@@ -79,7 +79,7 @@ v2 设计（OntoNexus 设计文档 02）要求正式业务 API 只有 `/v1`，�
   - `stores/datasourceWorkspaceStore.ts`：列表改 `GET /v1/workspaces` 并按 `next_page_token` 取完所有页；新建改 `POST /v1/workspaces`（带幂等键，读 `data.workspace`）；修改改 `PATCH /v1/workspaces/{workspace_id}`；删除改 `DELETE /v1/workspaces/{workspace_id}`，被拒绝的 409 稳定错误码映射回 `{ok:false, error_code, error}`。
   - `features/settings/services/knowledgeExtractionApi.ts`：读取/保存/清除改调 `GET`/`PUT`/`DELETE /v1/settings/knowledge-extraction`。
 - **回写 patch**：用 `dev_workspace.py snapshot` 生成快照分支 `base-workspace/feature_1223`，再用同一套 `_fork_lib.build_archive_set` 从「基线 tag → 快照」生成新的 `dataswarm/patch/dataswarm.patch`（117 个文件、新增 1 个 `dataEngineApi.ts`，无删除）；对象层还原自校验「基线 + 新 patch == 快照基座树」成立，且与旧 patch 的差异只涉及这 4 个文件。写回 patch 后执行 `dev_workspace.py restore --discard`（快照已保存改动）让本地基座与新 patch 一致，`status` 显示无本地改动。真正推送归档 MR 仍需用户明确指定 remote/目标分支后执行 `archive_delta.py`。
-- **同步测试**：`tests/unit_tests/dataagent/iframe_workspace.test.mjs` 的 mock 改为 `/v1/workspaces?page_size=500`、POST `/v1/workspaces` 带 `Idempotency-Key` 与 `{workspace, notify_forwarded}` 信封，以及产品 `dataSourceApi.list` 的 `/v1/workspaces/sales/data-sources?page_size=1000` 与 `{items, next_page_token}` 信封；`test_edke_v1_contract.py` 新增「宿主前端源码不含旧地址」检查（基座未恢复时跳过）。
+- **同步测试**：`tests/unit_tests/dataagent/iframe_workspace.test.mjs` 的 mock 改为 `/v1/workspaces?page_size=500`、POST `/v1/workspaces` 带 `Idempotency-Key` 与 `{workspace}` 信封（`notify_forwarded` 后由 F_46 移除），以及产品 `dataSourceApi.list` 的 `/v1/workspaces/sales/data-sources?page_size=1000` 与 `{items, next_page_token}` 信封；`test_edke_v1_contract.py` 新增「宿主前端源码不含旧地址」检查（基座未恢复时跳过）。
 
 ## 拒绝的方案
 

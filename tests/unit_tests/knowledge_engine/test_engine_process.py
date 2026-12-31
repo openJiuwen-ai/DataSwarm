@@ -126,15 +126,15 @@ def test_data_requests_reach_the_registered_handlers(engine_url, monkeypatch):
 
     _one_workspace(monkeypatch)
     _serve_with(monkeypatch, "GET", "/v1/workspaces/{workspace_id}:context", read)
-    _serve_with(monkeypatch, "POST", "/v1/workspaces/{workspace_id}:select", write)
+    _serve_with(monkeypatch, "PATCH", "/v1/workspaces/{workspace_id}", write)
     with memory_store():
         status, payload = _request(f"{engine_url}/v1/workspaces/ws-1:context?include_sources=false")
         assert status == 200 and payload["data"] == {"handled_by": "engine", "workspace_id": "ws-1"}
 
-        status, payload = _request(f"{engine_url}/v1/workspaces/ws-1:select", "POST", {"session_id": "s-1"})
+        status, payload = _request(f"{engine_url}/v1/workspaces/ws-1", "PATCH", {"name": "sales"})
         assert status == 200
-        assert payload["data"] == {"handled_by": "engine", "body": {"session_id": "s-1"}, "workspace_id": "ws-1"}
-    assert seen == [("read", "ws-1", False), ("write", "ws-1", {"session_id": "s-1"})]
+        assert payload["data"] == {"handled_by": "engine", "body": {"name": "sales"}, "workspace_id": "ws-1"}
+    assert seen == [("read", "ws-1", False), ("write", "ws-1", {"name": "sales"})]
 
 
 def test_workspace_context_is_taken_from_the_path_and_restored(engine_url, monkeypatch):

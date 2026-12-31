@@ -2,8 +2,8 @@
 """DataSwarm 代码不自己重设 stdio 编码。
 
 UTF-8 由两层环境变量保证：``dataswarm.boot`` 给整棵服务进程树注入 ``PYTHONUTF8`` /
-``PYTHONIOENCODING``；Agent 的 shell 工具（基座 ``command_tools``）给它起的每个子进程再注入
-一遍。技能脚本只由 Agent 调起，都在这两层之内，所以库模块和技能脚本不 reconfigure；库模块在
+``PYTHONIOENCODING``；Agent 的 shell 工具（openjiuwen ``ShellOperation``）给它起的每个子进程
+再注入一遍。技能脚本只由 Agent 调起，都在这两层之内，所以库模块和技能脚本不 reconfigure；库模块在
 import 时 reconfigure 还会悄悄改掉调用方自己选的编码。
 
 保留的两处（``ALLOWED``）：``dataswarm.boot`` 补的是入口进程自己（启动后改环境变量对本进程

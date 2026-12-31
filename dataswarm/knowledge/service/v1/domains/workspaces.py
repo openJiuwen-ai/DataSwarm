@@ -2,15 +2,12 @@
 """/v1 的工作空间接口：列出、读取当前生效的空间、新建、修改、删除和连通性探测。
 
 工作空间是数据源、指标、术语和知识的归属单位。这些接口不属于任何一个工作空间
-（新建之前还没有工作空间），所以地址里没有 ``{workspace_id}``；探测和选中针对一个已存在
+（新建之前还没有工作空间），所以地址里没有 ``{workspace_id}``；探测针对一个已存在
 的工作空间，地址里带它的编号。
 """
 
 from __future__ import annotations
 
-from threading import Thread
-
-from ....engine.common import workspace_context
 from ....engine.datasource.context import describe_context
 from ....engine.workspace import service
 from ..errors import RESOURCE_ID_CONFLICT, VALIDATION_FAILED, WORKSPACE_NOT_FOUND, ApiError, define
@@ -41,11 +38,6 @@ _WORKSPACE = Obj({
     "description": Str(),
 }, additional=False)
 
-_SELECT_RESULT = Obj({
-    "workspace_id": Str(),
-    "notify_forwarded": Bool(description="是否已经向宿主会话转发「工作空间已切换」的通知"),
-}, additional=False)
-
 #: 工作空间的「数据源目录」视图：工作空间本身加上它登记的数据源和元数据库（不含连接配置）
 _CONTEXT = Obj({
     "workspace_id": Str(),
@@ -58,26 +50,6 @@ _CONTEXT = Obj({
 })
 _CONTEXT_QUERY = {"include_sources": Bool(default=True, description="是否附带这个工作空间的数据源目录")}
 _CONTEXT_LEGACY = ("GET /api/dataagent/datasource/current", "GET /api/dataagent/datasource/meta")
-
-
-def _notify(session_id: str, workspace_id: str, action: str, name: str = "") -> bool:
-    """Tell the host chat session named by ``session_id`` that its workspace changed.
-
-    The notification is delivered in the background and never changes the response.
-    """
-    session_id = session_id.strip()
-    if not session_id:
-        return False
-    from ...gateway_notify import notify_workspace_change
-
-    Thread(
-        target=notify_workspace_change,
-        args=(session_id, workspace_id),
-        kwargs={"action": action, "name": name},
-        name="workspace-change-notify",
-        daemon=True,
-    ).start()
-    return True
 
 
 def _workspace_view(payload: dict) -> dict:
@@ -131,16 +103,13 @@ def workspace_context_view(req: V1Request) -> dict:
         "description": Str(default="", max_length=500),
         "workspace_id": Str(default="", max_length=64, pattern=r"^[A-Za-z0-9_-]*$",
                             description="调用方指定的编号；不传或为空时由服务端生成"),
-        "session_id": Str(default="", max_length=256,
-                          description="要通知「工作空间已切换」的宿主会话；只用于投递通知，不参与授权"),
     }, additional=False),
-    response=Obj({"workspace": _WORKSPACE, "notify_forwarded": Bool()}, additional=False),
+    response=Obj({"workspace": _WORKSPACE}, additional=False),
     errors=("RESOURCE_ID_CONFLICT", "WORKSPACE_CONTEXT_REQUIRED"),
     legacy=("POST /api/dataagent/workspaces",),
 )
 def create_workspace(req: V1Request) -> dict:
     body = dict(req.body)
-    session_id = str(body.pop("session_id") or "")
     with translated():
         try:
             created = service.create_workspace(body)
@@ -148,11 +117,7 @@ def create_workspace(req: V1Request) -> dict:
             if "already exists" in str(exc):
                 raise ApiError(RESOURCE_ID_CONFLICT.code, str(exc)) from exc
             raise ApiError(VALIDATION_FAILED.code, str(exc)) from exc
-    workspace = created["workspace"]
-    return {
-        "workspace": workspace,
-        "notify_forwarded": _notify(session_id, workspace["workspace_id"], "create", workspace.get("name") or ""),
-    }
+    return {"workspace": created["workspace"]}
 
 
 @route(
@@ -223,19 +188,3 @@ def delete_workspace(req: V1Request) -> dict:
 def probe_workspace(req: V1Request) -> dict:
     return service.probe(req.path_params["workspace_id"])
 
-
-@route(
-    "POST", "/v1/workspaces/{workspace_id}:select", operation_id="selectWorkspace",
-    summary="把宿主会话的当前工作空间切换为这个工作空间", tags=(TAG,), scope="workspace", capability=CAP_READ,
-    body=Obj({"session_id": Str(default="", max_length=256)}, additional=False),
-    response=_SELECT_RESULT,
-    legacy=("POST /api/dataagent/workspaces/{workspace_id}/select",),
-)
-def select_workspace(req: V1Request) -> dict:
-    workspace_id = req.workspace_id
-    with translated():
-        name = workspace_context.resolve(workspace_id).name
-    return {
-        "workspace_id": workspace_id,
-        "notify_forwarded": _notify(str(req.body.get("session_id") or ""), workspace_id, "select", name),
-    }

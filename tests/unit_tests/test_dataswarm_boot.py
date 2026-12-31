@@ -19,7 +19,6 @@ _ENV_KEYS = (
     "DATASWARM_ENGINE_PORT",
     "DWAGENT_BASE",
     "JIUWENSWARM_HOME",
-    "JIUWENSWARM_SHELL_PREFERENCE",
     *dataswarm_boot._DEFAULT_PORT_BASES,
 )
 
@@ -45,14 +44,6 @@ def test_apply_defaults_injects_data_dir():
     """未设置时注入 ~/.dataswarm。"""
     dataswarm_boot._apply_defaults()
     assert os.environ["JIUWENSWARM_DATA_DIR"] == str(Path.home() / ".dataswarm")
-
-
-@pytest.mark.parametrize("value", [None, "", "auto", "bash"])
-def test_shell_preference_default_preserves_explicit_values(monkeypatch, value):
-    if value is not None:
-        monkeypatch.setenv("JIUWENSWARM_SHELL_PREFERENCE", value)
-    dataswarm_boot._apply_defaults()
-    assert os.environ["JIUWENSWARM_SHELL_PREFERENCE"] == ("bash" if value is None else value)
 
 
 def test_apply_defaults_injects_port_group():

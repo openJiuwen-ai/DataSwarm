@@ -38,10 +38,6 @@ export JIUWENSWARM_WEB_PORT="${JIUWENSWARM_WEB_PORT:-30000}"
 export JIUWENSWARM_GATEWAY_PORT="${JIUWENSWARM_GATEWAY_PORT:-30001}"
 export JIUWENSWARM_FRONTEND_PORT="${JIUWENSWARM_FRONTEND_PORT:-16173}"
 
-# 分析链路 shell 统一（与 dataswarm/boot.py 的 setdefault 同款）：偏好 bash 时
-# 系统提示与 shell_type=auto 路由统一走 Git Bash，消除 bash/PowerShell 混用漂移
-export JIUWENSWARM_SHELL_PREFERENCE="${JIUWENSWARM_SHELL_PREFERENCE-bash}"
-
 # 编码统一（UTF-8 everywhere）：与 dataswarm/boot.py 的 L1 注入同款——
 # dev 形态服务树（含 skill 脚本/dwcli 子进程）stdio 与 open() 默认编码
 # 不随 Windows locale（GBK）漂移。显式设置优先。

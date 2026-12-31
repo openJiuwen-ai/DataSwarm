@@ -58,7 +58,7 @@ def test_create_needs_an_idempotency_key_and_replays(loaded):
     assert first[0] == 201
     created = data_of(first[1])
     assert created["workspace"]["name"] == "v1 空间"
-    assert created["workspace"]["workspace_id"] and created["notify_forwarded"] is False
+    assert created["workspace"]["workspace_id"]
     again = call("POST", "/v1/workspaces", {"name": "v1 空间", "description": "契约测试"},
                  {"Idempotency-Key": "create-ws-1"})
     assert again[0] == 201 and again[1]["data"] == created
@@ -109,16 +109,12 @@ def test_the_last_workspace_cannot_be_deleted(loaded, monkeypatch):
     assert status == 409 and payload["error"]["code"] == "LAST_WORKSPACE"
 
 
-def test_probe_and_select(loaded):
+def test_probe_workspace(loaded):
     status, payload = call("GET", "/v1/workspaces/default-ws:probe")
     assert status == 200
     probe = data_of(payload)
     assert probe["workspace_id"] == "default-ws"
     assert {"ok"} <= set(probe["metadata"]) and "ok" in probe["business"]
-
-    status, payload = call("POST", "/v1/workspaces/default-ws:select", {})
-    assert status == 200
-    assert data_of(payload) == {"workspace_id": "default-ws", "notify_forwarded": False}
 
     status, payload = call("GET", "/v1/workspaces/ghost:probe")
     assert status == 404 and payload["error"]["code"] == "WORKSPACE_NOT_FOUND"
@@ -135,18 +131,17 @@ def test_unknown_workspace_ids_do_not_leak_other_ids(loaded):
 
 
 def test_every_workspace_operation_is_in_the_openapi_document(loaded):
-    document = openapi.build_document(registry.ROUTER)
+    openapi.build_document(registry.ROUTER)
     # 别的域也有以 /v1/workspaces 开头的地址（数据源、语义……），这里只看打了工作空间标签的接口
     paths = {op.path for op in registry.ROUTER.operations() if "workspaces" in op.tags}
     assert paths == {
         "/v1/workspaces", "/v1/workspaces:current", "/v1/workspaces/{workspace_id}",
         "/v1/workspaces/{workspace_id}:context", "/v1/workspaces/{workspace_id}:probe",
-        "/v1/workspaces/{workspace_id}:select",
     }
     legacy = {row["legacy_path"] for row in openapi.legacy_mapping(registry.ROUTER)}
     assert {
         "/api/dataagent/workspaces", "/api/dataagent/workspaces/{workspace_id}/update",
         "/api/dataagent/workspaces/{workspace_id}/delete", "/api/dataagent/workspaces/{workspace_id}/probe",
-        "/api/dataagent/workspaces/{workspace_id}/select", "/api/dataagent/datasource/current",
+        "/api/dataagent/datasource/current",
         "/api/dataagent/datasource/meta",
     } <= legacy

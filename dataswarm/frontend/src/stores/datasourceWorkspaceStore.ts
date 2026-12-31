@@ -168,7 +168,7 @@ export const useDatasourceWorkspaceStore = create<DatasourceWorkspaceState>((set
   createWorkspace: async (params) => {
     let workspace: DatasourceWorkspaceSummary | undefined;
     try {
-      // data = {workspace, notify_forwarded}
+      // data = {workspace}
       const data = await engineRequest<{ workspace?: DatasourceWorkspaceSummary }>('/v1/workspaces', {
         method: 'POST',
         body: params,

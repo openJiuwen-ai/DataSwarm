@@ -5,7 +5,7 @@
 | 项 | 值 |
 |---|---|
 | 日期 | 2026-12-16 |
-| 范围 | `dataswarm/baseline.json`、`dataswarm/knowledge/service/gateway_client.py`、`dataswarm/knowledge/service/gateway_notify.py`、`dataswarm/knowledge/engine/governance/`、`dataswarm/knowledge/engine/workspace/controller.py`、`deploy/schema/ddl/dw_inspection_runs.*`、`pyproject.toml`、`uv.lock`、`tests/`；基座补丁由独立的补丁归档 MR 提交 |
+| 范围 | `dataswarm/baseline.json`、`dataswarm/knowledge/service/gateway_client.py`、`dataswarm/knowledge/engine/governance/`、`dataswarm/knowledge/engine/workspace/controller.py`、`deploy/schema/ddl/dw_inspection_runs.*`、`pyproject.toml`、`uv.lock`、`tests/`；基座补丁由独立的补丁归档 MR 提交 |
 | 测试基线 | 见文末「验证」 |
 | Refs | 依赖 F_08（基线锁定未打 tag 的上游提交） |
 
@@ -21,11 +21,10 @@
   按 F_08 的规则按 commit 取基座。
 - 产品在 Gateway 上的能力集中在 DataSwarm Gateway 扩展里注册，上游的 Web 处理器保持原样：
   - `path.select_file`：按数据源类型过滤文件，Windows 上按后缀过滤；
-  - `config.validate_embedding`：校验向量模型配置；
-  - `/internal/struct-change/notify`：知识服务推送工作空间变更。分析更新自 [F18](F_18_analysis-panel-adaptation.md) 起由知识引擎通过 SSE 分发，
-    保留的工作空间通知入口使用每实例内部令牌校验（`gateway/channel_manager/web/internal_http.py`）。
-- 创建或切换工作空间的请求带 `session_id` 时，引擎在后台经 Gateway 向该会话的连接推送 `workspace.changed`，
-  事件名为 `chat.struct_change`（见 S_08）。页面目前还不处理这个事件。
+  - `config.validate_embedding`：校验向量模型配置。
+
+  工作空间变更通知（`/internal/struct-change/notify`、`chat.struct_change`、`gateway_notify.py`）与
+  `:select` 接口由 [F46](F_46_remove-workspace-change-notify.md) 移除。
 - 巡检批次记三项会话信息：发起会话、治理助手会话、发起会话被删除的时间。修复在治理助手会话里进行；发起会话被删除后，
   批次仍可查看和修复。`dw_inspection_runs` 增加 `assistant_session_id`、`origin_session_deleted_at` 两列，接口见
   `dataswarm/knowledge/engine/governance/AGENTS.md`。

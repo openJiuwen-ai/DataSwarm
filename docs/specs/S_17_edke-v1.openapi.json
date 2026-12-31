@@ -21039,115 +21039,6 @@
         ]
       }
     },
-    "/v1/workspaces/{workspace_id}:select": {
-      "post": {
-        "operationId": "selectWorkspace",
-        "summary": "把宿主会话的当前工作空间切换为这个工作空间",
-        "description": "把宿主会话的当前工作空间切换为这个工作空间\n\n取代的旧地址：\n- `POST /api/dataagent/workspaces/{workspace_id}/select`",
-        "tags": [
-          "workspaces"
-        ],
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "description": "EDKE 工作空间编号",
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 256
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "request_id",
-                    "trace_id",
-                    "data"
-                  ],
-                  "properties": {
-                    "request_id": {
-                      "type": "string",
-                      "description": "这次请求的编号，排查问题时提供给维护者"
-                    },
-                    "trace_id": {
-                      "type": "string",
-                      "description": "链路编号"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/SelectWorkspaceData"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "BAD_REQUEST、INVALID_JSON",
-            "$ref": "#/components/responses/Error"
-          },
-          "403": {
-            "description": "ACCESS_DENIED",
-            "$ref": "#/components/responses/Error"
-          },
-          "404": {
-            "description": "NOT_FOUND、WORKSPACE_NOT_FOUND",
-            "$ref": "#/components/responses/Error"
-          },
-          "405": {
-            "description": "METHOD_NOT_ALLOWED",
-            "$ref": "#/components/responses/Error"
-          },
-          "413": {
-            "description": "PAYLOAD_TOO_LARGE",
-            "$ref": "#/components/responses/Error"
-          },
-          "415": {
-            "description": "UNSUPPORTED_MEDIA_TYPE",
-            "$ref": "#/components/responses/Error"
-          },
-          "422": {
-            "description": "VALIDATION_FAILED",
-            "$ref": "#/components/responses/Error"
-          },
-          "500": {
-            "description": "INTERNAL_ERROR",
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "x-capability": "workspace:read",
-        "x-scope": "workspace",
-        "x-release": "none",
-        "x-idempotency": "none",
-        "x-max-body-bytes": 1048576,
-        "x-legacy-routes": [
-          "POST /api/dataagent/workspaces/{workspace_id}/select"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SelectWorkspaceRequest"
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "executionGrant": []
-          },
-          {}
-        ]
-      }
-    },
     "/v1/workspaces:current": {
       "get": {
         "operationId": "getCurrentWorkspace",
@@ -24478,9 +24369,6 @@
               }
             },
             "additionalProperties": false
-          },
-          "notify_forwarded": {
-            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -24503,12 +24391,6 @@
             "description": "调用方指定的编号；不传或为空时由服务端生成",
             "maxLength": 64,
             "pattern": "^[A-Za-z0-9_-]*$",
-            "default": ""
-          },
-          "session_id": {
-            "type": "string",
-            "description": "要通知「工作空间已切换」的宿主会话；只用于投递通知，不参与授权",
-            "maxLength": 256,
             "default": ""
           }
         },
@@ -36042,30 +35924,6 @@
           }
         },
         "additionalProperties": true
-      },
-      "SelectWorkspaceData": {
-        "type": "object",
-        "properties": {
-          "workspace_id": {
-            "type": "string"
-          },
-          "notify_forwarded": {
-            "type": "boolean",
-            "description": "是否已经向宿主会话转发「工作空间已切换」的通知"
-          }
-        },
-        "additionalProperties": false
-      },
-      "SelectWorkspaceRequest": {
-        "type": "object",
-        "properties": {
-          "session_id": {
-            "type": "string",
-            "maxLength": 256,
-            "default": ""
-          }
-        },
-        "additionalProperties": false
       },
       "SettleModelBudgetData": {
         "type": "object",

@@ -1,6 +1,4 @@
-"""守护测试：产品不提供数据开发能力，对用户的数据库只读，不发送表结构变更通知。
-
-结构变更通道（/internal/struct-change/notify → chat.struct_change）只转发工作空间变更。
+"""守护测试：产品不提供数据开发能力，对用户的数据库只读，不发送结构变更通知。
 
 全部是静态检查，不启动服务；运行服务层面的检查由 ST 用例 st-data-dev-removed 负责。
 """
@@ -34,6 +32,7 @@ REMOVED_FILES = (
     "channels/web/orchestration/seed_etl_tasks.py",
     "channels/web/orchestration/seed_orchestration_demo.py",
     "channels/web/dataagent/struct_notify.py",
+    "gateway/channel_manager/web/struct_change_http.py",
 )
 REMOVED_DIRS = (
     "channels/web/orchestration/executors",
@@ -95,8 +94,6 @@ BASELINE_FILES_TOUCHED_FOR_STRUCT_CHANGE = (
     "server/wire_truncate.py",
 )
 STRUCT_CHANGE_IN_BASELINE = re.compile(r"struct_change|StructChange|struct-change")
-# 结构变更通道的网关入口，只接受工作空间变更
-STRUCT_CHANGE_ROUTE = J / "gateway" / "channel_manager" / "web" / "struct_change_http.py"
 
 
 def _py_files(*roots: pathlib.Path):
@@ -234,7 +231,7 @@ def test_frontend_wiring_is_cleaned():
 
 
 # ---------------------------------------------------------------------------
-# 结构变更通知：基座文件不承载表结构变更，网关入口只接受工作空间变更
+# 结构变更通知：基座文件不承载结构变更通知
 # ---------------------------------------------------------------------------
 
 
@@ -243,18 +240,6 @@ def test_baseline_files_no_longer_carry_struct_change(rel: str):
     text = (J / rel).read_text(encoding="utf-8-sig", errors="replace")
     hits = sorted({match.group(0) for match in STRUCT_CHANGE_IN_BASELINE.finditer(text)})
     assert not hits, f"{rel} 里还有结构变更通知的内容：{hits}"
-
-
-def test_struct_change_route_accepts_workspace_changes_only():
-    """结构变更通道的网关入口只接受工作空间变更，不承载表结构变更。"""
-    tree = ast.parse(STRUCT_CHANGE_ROUTE.read_text(encoding="utf-8-sig"))
-    values = {
-        node.targets[0].id: node.value
-        for node in tree.body
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
-    }
-    assert ast.literal_eval(values["WORKSPACE_CHANGE_KIND"]) == "workspace_change"
-    assert ast.unparse(values["_VALID_KINDS"]) == "frozenset({WORKSPACE_CHANGE_KIND})"
 
 
 # ---------------------------------------------------------------------------

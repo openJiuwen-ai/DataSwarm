@@ -26,6 +26,7 @@ RETIRED_LEGACY_ROUTES: dict[str, str] = {
     "POST /api/dataagent/knowledge/schema-candidates/derive": "无调用方（派生仍由绑定数据源和后台任务触发）",
     "POST /api/dataagent/knowledge/resolve": "无调用方（分析在进程内直接调用检索函数）",
     "GET /api/dataagent/analysis/efforts": "无调用方",
+    "POST /api/dataagent/workspaces/{workspace_id}/select": "无调用方；工作空间由宿主和插件维护，不再通知会话",
 }
 
 __all__ = ["RETIRED_LEGACY_ROUTES"]

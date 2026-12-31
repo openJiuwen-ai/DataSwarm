@@ -6,8 +6,8 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/service/v1/`、`dataswarm/knowledge/service/{__main__,handler_base,graph_settings,frontend_pages}.py`、`dataswarm/knowledge/client/engine_client.py`、`packages/dwcli/src/dwcli/main.py`、`dataswarm/frontend/src/utils/engineApi.ts`、`scripts/dataswarm/edke_contract.py` |
-| 最近一次修订日期 | 2026-12-29 |
-| 关联 feature | [F_18](../features/F_18_edke-v1-api-migration.md)、[F_31](../features/F_31_ontology-release-model.md)、[F_36](../features/F_36_capability-separation-readonly-consumer.md)、[F_37](../features/F_37_credential-provider-and-rotation.md)、[F_39](../features/F_39_storage-adapters-and-release-scoped-vectors.md)、[F_41](../features/F_41_release-import-export-async-tasks.md)、[F_42](../features/F_42_release-page-and-version-graph.md)、[F_43](../features/F_43_manual-release-activation-and-task-release-tag.md)、[F_44](../features/F_44_clear-active-and-unbound-live-consumption.md) |
+| 最近一次修订日期 | 2026-12-31 |
+| 关联 feature | [F_18](../features/F_18_edke-v1-api-migration.md)、[F_31](../features/F_31_ontology-release-model.md)、[F_36](../features/F_36_capability-separation-readonly-consumer.md)、[F_37](../features/F_37_credential-provider-and-rotation.md)、[F_39](../features/F_39_storage-adapters-and-release-scoped-vectors.md)、[F_41](../features/F_41_release-import-export-async-tasks.md)、[F_42](../features/F_42_release-page-and-version-graph.md)、[F_43](../features/F_43_manual-release-activation-and-task-release-tag.md)、[F_44](../features/F_44_clear-active-and-unbound-live-consumption.md)、[F_46](../features/F_46_remove-workspace-change-notify.md) |
 | 契约产物 | `docs/specs/S_17_edke-v1.openapi.json`、`docs/specs/S_17_edke-v1-legacy-mapping.md`（由脚本从接口登记生成，不手改，与本规约同目录同名前缀） |
 
 ## 先看流程（白话）
@@ -73,7 +73,7 @@
 
 ### 地址与命名
 
-- 实例级接口在 `/v1` 下直接命名：`/v1/workspaces`（列表/新建）、`/v1/workspaces:current`、`/v1/workspaces/{workspace_id}:context`、`/v1/workspaces/{workspace_id}:probe`、`/v1/workspaces/{workspace_id}:select`、`/v1/settings/...`、`/v1/data-source-types` 等。
+- 实例级接口在 `/v1` 下直接命名：`/v1/workspaces`（列表/新建）、`/v1/workspaces:current`、`/v1/workspaces/{workspace_id}:context`、`/v1/workspaces/{workspace_id}:probe`、`/v1/settings/...`、`/v1/data-source-types` 等。
 - 工作空间内业务接口：`/v1/workspaces/{workspace_id}/<资源>...`。资源路径用复数 kebab-case；非 CRUD 命令写成 `/<资源或编号>:动作`，例如 `POST /v1/workspaces/{workspace_id}/metrics:query`、`POST /v1/workspaces/{workspace_id}/metrics:import-ossie`、`GET /v1/workspaces/{workspace_id}/glossary:resolve`、`POST /v1/workspaces/{workspace_id}/dashboards/{dashboard_id}/cards:reorder`、`POST /v1/workspaces/{workspace_id}/analysis-sessions/{session_id}:invoke`。编号参数本身可以含冒号，所以动作是这一段里最后一个 `:动作`。
 - JSON 字段一律 `snake_case`；查询参数只用接口声明的名字；工作空间只出现在路径和响应回显里，不在查询参数或请求体里传，也不再用 `X-Workspace-Id` 之类的请求头。
 
@@ -146,7 +146,7 @@
 
 ### 契约产物与自动化核验
 
-- `python scripts/dataswarm/edke_contract.py` 写入 `docs/specs/S_17_edke-v1.openapi.json` 和 `docs/specs/S_17_edke-v1-legacy-mapping.md`；`--check` 只核对。当前映射表有 173 条旧地址→新接口映射（一条旧接口拆成多个 `/v1` 接口时旧地址出现多行）和 12 条退役。
+- `python scripts/dataswarm/edke_contract.py` 写入 `docs/specs/S_17_edke-v1.openapi.json` 和 `docs/specs/S_17_edke-v1-legacy-mapping.md`；`--check` 只核对。当前映射表有 172 条旧地址→新接口映射（一条旧接口拆成多个 `/v1` 接口时旧地址出现多行）和 13 条退役。
 - 自动化核验在 `tests/unit_tests/knowledge_engine/v1/`：`test_edke_v1_contract.py` 覆盖无兜底路由、每个接口能被自己的地址按方法找到、地址模板与动作优先级、操作 ID 规范、OpenAPI 与登记一致、每条登记接口的错误码都已登记且状态一致、工作空间作用域响应声明 `workspace_id`、旧地址清单全部有归宿且不再登记、产品代码和技能不含旧地址、`create*` 成功状态码约定、`dwcli` 路由表与真实接口对齐；`test_edke_v1_framework.py` 覆盖分发顺序、信封、错误脱敏、校验、分页、幂等（含存储异常与并发登记）、工作空间上下文恢复和写接口能力约束；`test_edke_v1_capabilities.py` 核对能力分类并以企业只读消费主体遍历全部禁止接口确认 403 且不进入数据面；`test_edke_v1_http.py`、`test_edke_v1_client.py` 覆盖 HTTP 适配与两种传输一致性；各业务域各有对应测试文件。
 
 ## 数据结构 / 状态机
