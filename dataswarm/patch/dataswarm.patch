@@ -417,31 +417,6 @@ index 72a46e978af01d1d471246e0533ba9206c76e530..6e13ce5a02c3648ad0b9a3aee8fff27b
              )
          except Exception as exc:
              return f"[ERROR]: command failed to start: {exc}"
-diff --git a/jiuwenswarm/agents/harness/common/tools/send_file_to_user.py b/jiuwenswarm/agents/harness/common/tools/send_file_to_user.py
-index 98a3ec18d6087ca79a34000f266cc4cc75883997..1c9644285423c1532a0be092fe6448c7d86f4c9f 100644
---- a/jiuwenswarm/agents/harness/common/tools/send_file_to_user.py
-+++ b/jiuwenswarm/agents/harness/common/tools/send_file_to_user.py
-@@ -1001,11 +1001,17 @@ class SendFileToolkit:
-                     "type": "object",
-                     "properties": {
-                         "abs_file_path_list": {
--                            "type": "string",
-+                            # union 形态（基座 SchemaUtils 支持 type 数组 → Union[str, list]）：
-+                            # 工具描述承诺「接受单个路径字符串或路径数组」，旧 schema 只放行
-+                            # string，模型按描述传原生数组必被校验拒（full-verify-1029 实测
-+                            # 3 例 ×1 轮自愈）；实现层 send_file 本就两种形态都吃
-+                            "type": ["string", "array"],
-+                            "items": {"type": "string"},
-                             "description": (
--                                "Absolute path string or a JSON-encoded array of absolute paths."
-+                                "Absolute path string, or an array of absolute paths "
-+                                "(a JSON-encoded array string is also accepted)."
-                                 if language == "en"
--                                else "一个绝对路径，或由多个绝对路径组成的 JSON 数组字符串。"
-+                                else "一个绝对路径，或多个绝对路径组成的数组（也接受 JSON 数组字符串）。"
-                             ),
-                         },
-                         "target_channels": {
 diff --git a/jiuwenswarm/agents/harness/common/tools/shell_discovery.py b/jiuwenswarm/agents/harness/common/tools/shell_discovery.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..2d792eaeab8a795747e4cf704d50900aadaf3c2f
@@ -1422,7 +1397,7 @@ index 8fbfef377315148b892528d65a5120d6e1af2979..467826bac79fa481fb39f0539f668caf
            ...buildExtensionSendPayload(sessionId),
            ...agentSelectionPayload,
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
-index 967f9601faf61d12571fd88ef6c8943af2191961..98e770c18e47219b4faa59b7b6a1311b36839d00 100644
+index fa24dc6537d039203cbdfb9f7c17491dafd9a485..8027debca98ca235286cbc9f153548dd250b86b6 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 @@ -14,6 +14,18 @@
@@ -1471,7 +1446,7 @@ index 967f9601faf61d12571fd88ef6c8943af2191961..98e770c18e47219b4faa59b7b6a1311b
      "conversations": "Tasks",
      "acp": {
        "label": "ACP",
-@@ -7823,7 +7835,7 @@
+@@ -7826,7 +7838,7 @@
        "paperInfoBar": "Paper optimization produces a LaTeX folder and attempts to generate a PDF. Make sure MiKTeX or TeX Live is installed and latexmk or pdflatex is available; otherwise, PDF generation may fail.",
        "webProxyLabel": "Literature proxy (optional)",
        "webProxyPlaceholder": "For example: http://127.0.0.1:7890",
@@ -1481,7 +1456,7 @@ index 967f9601faf61d12571fd88ef6c8943af2191961..98e770c18e47219b4faa59b7b6a1311b
        "webProxyNotConfigured": "Not configured (proxy recommended)",
        "programLabel": "Program Path",
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
-index 96331b8fbaa5ca8195b0676b8572761ad7352854..50a5c6d76a4b171071f77ee838abf66f39fdd957 100644
+index 8d5112a3aa86ccaf5c0e4d2b4feda56339c8be98..99e3d9d76638d925b0fa09920fe33cd70527a5f3 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 @@ -14,6 +14,18 @@
@@ -1540,7 +1515,7 @@ index 96331b8fbaa5ca8195b0676b8572761ad7352854..50a5c6d76a4b171071f77ee838abf66f
      "conversations": "任务",
      "acp": {
        "label": "ACP",
-@@ -7820,7 +7829,7 @@
+@@ -7823,7 +7832,7 @@
        "paperInfoBar": "论文优化将以 LaTeX 文件夹作为产物，并尝试生成 PDF。请确保运行环境已安装 MiKTeX 或 TeX Live，且 latexmk 或 pdflatex 可用，否则 PDF 可能无法生成。",
        "webProxyLabel": "文献检索代理（可选）",
        "webProxyPlaceholder": "例如：http://127.0.0.1:7890",
@@ -1549,7 +1524,7 @@ index 96331b8fbaa5ca8195b0676b8572761ad7352854..50a5c6d76a4b171071f77ee838abf66f
        "webProxyConfigured": "已配置",
        "webProxyNotConfigured": "未配置（建议配置代理）",
        "programLabel": "程序路径",
-@@ -8279,7 +8288,6 @@
+@@ -8282,7 +8291,6 @@
      "parallelHint": "独立组件按依赖波次并行",
      "baseTitle": "基础能力",
      "baseHint": "这是启动 REA 的最小必需链路；每一步都依赖前一步，避免在未验证 MCP 时提前安装增强组件。",
@@ -1557,7 +1532,7 @@ index 96331b8fbaa5ca8195b0676b8572761ad7352854..50a5c6d76a4b171071f77ee838abf66f
      "enhancedHint": "按当前操作系统生成计划。Java 完成后，Ghidra 与 JADX 并行；ADB、Apktool 和 PCAP 也会并行安装。",
      "enhancedBlocked": "基础能力就绪后再生成增强能力计划。",
      "enhancedNone": "当前平台没有可用的增强能力。",
-@@ -8309,7 +8317,6 @@
+@@ -8312,7 +8320,6 @@
      "errorTitle": "安装遇到问题",
      "recheck": "重新扫描",
      "elapsed": "已用时 {{count}} 秒",
@@ -1984,10 +1959,10 @@ index e353d783f7529722d04bbb921e198adcb5150343..cadb07a5cef537d9193a417dbf4e2307
      """请求 ID（interrupt resume / 问答回复场景关联）。"""
  
 diff --git a/jiuwenswarm/common/utils.py b/jiuwenswarm/common/utils.py
-index 55fdf0fdafb9dcb92f923d6160a862e1de08d477..aaa8a92ee7a571335ef5e0413cc459be7d19944d 100644
+index a18e80da8e2a077e5dab4bdb8a2b7af0ec6537a9..b89995153ee371d560bdac4b52167028b47f6042 100644
 --- a/jiuwenswarm/common/utils.py
 +++ b/jiuwenswarm/common/utils.py
-@@ -4045,7 +4045,7 @@ _NAMED_SENSITIVE_KEY_PATTERN = re.compile(
+@@ -4046,7 +4046,7 @@ _NAMED_SENSITIVE_KEY_PATTERN = re.compile(
  _URL_CREDENTIAL_PATTERN = re.compile(
      r"(?i)(?<![A-Za-z0-9+.-])"
      r"([A-Za-z][A-Za-z0-9+.-]{0,31}://[^\s:@/?#]{0,256})"
