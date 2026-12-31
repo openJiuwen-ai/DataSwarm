@@ -83,7 +83,7 @@ def _build_model(api_base: str) -> Model:
         verify_ssl=False,
         max_retries=0,
     )
-    return Model(model_client_config=mcc, model_config=ModelRequestConfig())
+    return Model(model_client_config=mcc, model_config=ModelRequestConfig(model="dead-model"))
 
 
 async def _consume(model: Model) -> AsyncIterator:

@@ -24,6 +24,16 @@ def test_url_password_masked_across_schemes():
         assert "secret-pw" not in masked, scheme
 
 
+def test_url_password_with_unescaped_delimiters_is_masked():
+    for password in ("p#ssw0rd", "pw?ssw0rd"):
+        assert password not in mask_sensitive(f"mysql://u:{password}@h:3306/db"), password
+        assert password not in mask_sensitive(f'{{"dsn": "mysql://u:{password}@h/db"}}'), password
+
+
+def test_url_password_without_username_is_masked():
+    assert "only-pw99" not in mask_sensitive("redis://:only-pw99@h:6379/0")
+
+
 def test_url_without_password_untouched():
     text = "mysql://root@127.0.0.1:3306/biz_eval"
     assert mask_sensitive(text) == text

@@ -97,7 +97,7 @@ def invalidate_physical(conn: Any, workspace_id: str, source_id: str, generation
     return len(matched)
 
 
-def _project_scope(scope: dict, rows: list[dict]) -> dict:
+def project_scope(scope: dict, rows: list[dict]) -> dict:
     """Merge valid physical targets into ``scope`` (shared by live and release reads)."""
     if not rows:
         if scope.get("source_ids") or scope.get("physical_associations"):
@@ -173,7 +173,7 @@ def active_scope(conn: Any, workspace_id: str, asset_kind: str, asset_id: str, s
         finally:
             if own:
                 c.close()
-    return _project_scope(scope, rows)
+    return project_scope(scope, rows)
 
 
 def has_invalid(workspace_id: str, asset_kind: str, asset_id: str, *, conn: Any = None) -> bool:
