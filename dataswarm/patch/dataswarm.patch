@@ -1,129 +1,3 @@
-diff --git a/jiuwenswarm/agents/harness/common/prompt/shell_environment.py b/jiuwenswarm/agents/harness/common/prompt/shell_environment.py
-index 1e4560cd8c03ac0249d7c375b4c73f030f65f2ee..93ba9ff833a637b9506ef106191e7f2f8463a46b 100644
---- a/jiuwenswarm/agents/harness/common/prompt/shell_environment.py
-+++ b/jiuwenswarm/agents/harness/common/prompt/shell_environment.py
-@@ -11,7 +11,11 @@ import threading
- import time
- from dataclasses import dataclass
- from pathlib import Path
--from typing import Iterable, Optional
-+from typing import Optional
-+
-+
-+from jiuwenswarm.agents.harness.common.tools.command_tools import prefer_bash
-+from jiuwenswarm.agents.harness.common.tools import shell_discovery
- 
- 
- logger = logging.getLogger(__name__)
-@@ -163,72 +167,18 @@ async def get_shell_capabilities(os_type: str) -> ShellCapabilities:
- 
- 
- def _is_wsl_bash_path(path: str) -> bool:
--    normalized = path.replace("/", "\\").lower()
--    return (
--        normalized.endswith("\\system32\\bash.exe")
--        or normalized.endswith("\\sysnative\\bash.exe")
--        or "\\windowsapps\\bash.exe" in normalized
--    )
-+    return shell_discovery.is_wsl_bash_path(path)
- 
- 
- def _existing_executable(path: Path) -> Optional[str]:
-     try:
--        if path.is_file():
--            return str(path)
-+        return str(path) if path.is_file() else None
-     except OSError:
-         return None
--    return None
--
--
--def _dedupe_paths(paths: Iterable[Path]) -> list[Path]:
--    seen = set()
--    result = []
--    for path in paths:
--        key = str(path).lower()
--        if key in seen:
--            continue
--        seen.add(key)
--        result.append(path)
--    return result
--
--
--def _git_bash_candidates() -> list[Path]:
--    candidates = []
--
--    for env_name in ("GIT_BASH", "GIT_BASH_PATH"):
--        env_value = os.environ.get(env_name)
--        if env_value:
--            candidates.append(Path(os.path.expandvars(env_value.strip('"'))).expanduser())
--
--    for base_env in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData"):
--        base_path = os.environ.get(base_env)
--        if base_path:
--            git_root = Path(base_path) / "Git"
--            candidates.extend([
--                git_root / "bin" / "bash.exe",
--                git_root / "usr" / "bin" / "bash.exe",
--            ])
--
--    git_exe = shutil.which("git")
--    if git_exe:
--        git_path = Path(git_exe)
--        for parent in git_path.parents:
--            if parent.name.lower() == "git":
--                candidates.extend([
--                    parent / "bin" / "bash.exe",
--                    parent / "usr" / "bin" / "bash.exe",
--                ])
--                break
--
--    return _dedupe_paths(candidates)
- 
- 
- def _available_git_bash() -> Optional[str]:
--    for candidate in _git_bash_candidates():
--        executable = _existing_executable(candidate)
--        if executable:
--            return executable
--    return None
-+    return shell_discovery.available_git_bash()
- 
- 
- def _available_powershell() -> Optional[str]:
-@@ -327,6 +277,32 @@ def build_shell_environment_prompt(
-         powershell = capabilities.powershell
-         git_bash = capabilities.git_bash
-         path_bash = capabilities.path_bash
-+        # 统一 bash 偏好：Git Bash 可用（或 PATH bash 非 WSL stub）时输出统一
-+        # 规则，替代默认的「按命令形状二选一」——模型混用 bash/PowerShell
-+        # 会导致 heredoc、$var、引号语义漂移。bash 不可用时回退条件式规则。
-+        unified_bash = prefer_bash() and bool(
-+            git_bash or (path_bash and not _is_wsl_bash_path(path_bash))
-+        )
-+        if unified_bash:
-+            if language == "cn":
-+                return f"""Shell 能力：
-+- PowerShell：{_status(language, powershell)}
-+- Git Bash：{_status(language, git_bash)}
-+- PATH bash：{_path_bash_status(language, path_bash)}
-+
-+Shell 选择规则（本环境统一使用 bash）：
-+- 命令一律用 bash/POSIX 语法书写（`ls`、`grep`、`cat`、`mkdir -p`、`&&`、管道、glob、heredoc、`$var`），统一经上方可用的本机 bash 执行；调用命令工具时显式传 shell_type: bash。
-+- 不要写 PowerShell cmdlet（Copy-Item/Get-Content 等）、`powershell -Command` 包装或 PowerShell 专属语法；需要相应能力时改用等价 POSIX 命令或 python 脚本。
-+- 路径使用正斜杠或引号包裹的 POSIX 形态。"""
-+            return f"""Shell capabilities:
-+- PowerShell: {_status(language, powershell)}
-+- Git Bash: {_status(language, git_bash)}
-+- PATH bash: {_path_bash_status(language, path_bash)}
-+
-+Shell selection rules (this environment uses bash uniformly):
-+- Write every command in bash/POSIX syntax (`ls`, `grep`, `cat`, `mkdir -p`, `&&`, pipes, globs, heredocs, `$var`); execution uses the available native bash shown above. Pass shell_type: bash explicitly when invoking command tools.
-+- Do not write PowerShell cmdlets (Copy-Item/Get-Content etc.), `powershell -Command` wrappers, or PowerShell-only syntax; use equivalent POSIX commands or a python script instead.
-+- Use forward-slash or quoted POSIX-style paths."""
-         if language == "cn":
-             return f"""Shell 能力：
- - PowerShell：{_status(language, powershell)}
 diff --git a/jiuwenswarm/agents/harness/common/rails/permissions/generated_artifact_delivery.py b/jiuwenswarm/agents/harness/common/rails/permissions/generated_artifact_delivery.py
 index e0bf02b43d17892ba0470b77e92be90772d6b70c..e03c0a5583c842e8fcb6d87dfeb971db8225aa9d 100644
 --- a/jiuwenswarm/agents/harness/common/rails/permissions/generated_artifact_delivery.py
@@ -170,29 +44,6 @@ index e0bf02b43d17892ba0470b77e92be90772d6b70c..e03c0a5583c842e8fcb6d87dfeb971db
          except (TypeError, ValueError):
              parsed = stripped
      if isinstance(parsed, str):
-diff --git a/jiuwenswarm/agents/harness/common/rails/permissions/permission_interaction.py b/jiuwenswarm/agents/harness/common/rails/permissions/permission_interaction.py
-index b5f1b03d86e38e08ef5af24f45f2886fab24e7c8..32f51af5d750682287aac9033fdcce037b1e3315 100644
---- a/jiuwenswarm/agents/harness/common/rails/permissions/permission_interaction.py
-+++ b/jiuwenswarm/agents/harness/common/rails/permissions/permission_interaction.py
-@@ -17,7 +17,17 @@ def contains_permission_interaction(value: Any) -> bool:
- 
-     pending = [value]
-     seen: set[int] = set()
--    for _ in range(128):
-+    # A completed task-loop response can include hundreds of trace fields.
-+    # Inspect all of them before reporting a locator. Keep the smaller budget
-+    # for interaction frames and fail closed if either budget is exhausted.
-+    text_result = (
-+        isinstance(value, dict)
-+        and isinstance(value.get("output"), str)
-+        and value.get("result_type") in (None, "answer")
-+        and "interrupt_ids" not in value
-+        and "state" not in value
-+    )
-+    for _ in range(4096 if text_result else 128):
-         if not pending:
-             return False
-         item = pending.pop()
 diff --git a/jiuwenswarm/agents/harness/common/session_ops_service.py b/jiuwenswarm/agents/harness/common/session_ops_service.py
 index 539ad4864bd0888f44a78eb58821c432464beadd..f56d463d2d7eda405b8ebedf6419c4a45fa79482 100644
 --- a/jiuwenswarm/agents/harness/common/session_ops_service.py
@@ -206,127 +57,10 @@ index 539ad4864bd0888f44a78eb58821c432464beadd..f56d463d2d7eda405b8ebedf6419c4a4
      metadata["moa_enabled"] = source_meta.get("moa_enabled") is True
      source_moa_model_enabled = source_meta.get("moa_model_enabled")
 diff --git a/jiuwenswarm/agents/harness/common/tools/command_tools.py b/jiuwenswarm/agents/harness/common/tools/command_tools.py
-index 72a46e978af01d1d471246e0533ba9206c76e530..6e13ce5a02c3648ad0b9a3aee8fff27bb03d6fd9 100644
+index 72a46e978af01d1d471246e0533ba9206c76e530..c0565f670df6e3e7f8fe50ba1d551464a279d9c9 100644
 --- a/jiuwenswarm/agents/harness/common/tools/command_tools.py
 +++ b/jiuwenswarm/agents/harness/common/tools/command_tools.py
-@@ -648,12 +648,40 @@ def _normalize_shell_type(shell_type: str) -> str:
-     return value if value in _VALID_SHELL_TYPES else "auto"
- 
- 
-+def prefer_bash() -> bool:
-+    """Whether ``JIUWENSWARM_SHELL_PREFERENCE`` requests unified bash routing.
-+
-+    值为 ``bash`` 时返回 True（auto 路由在 bash 可用的 Windows 上统一走 Git
-+    Bash）；未设、``auto`` 或其他值返回 False，保持现状形状判定。显式指定的
-+    ``powershell``/``cmd``/``bash`` 不受影响——偏好只收敛 auto 的默认去向。
-+    """
-+    value = (os.environ.get("JIUWENSWARM_SHELL_PREFERENCE") or "").strip().lower()
-+    return value == "bash"
-+
-+
-+# PowerShell cmdlet 命名模式（Verb-Noun，如 Copy-Item/Get-Item/Move-Item）。
-+# token 白名单无法穷举所有 cmdlet；凡分段首命令符合该形态即判为 PowerShell，
-+# 避免误路由到 cmd.exe 后报 "'Copy-Item' is not recognized"。
-+_CMDLET_NAME_PATTERN = re.compile(r"^[a-z]+-[a-z][a-z0-9]*$", re.IGNORECASE)
-+
-+
-+def _has_cmdlet_segment(command: str) -> bool:
-+    """Return True when any segment's base command matches the Verb-Noun cmdlet pattern."""
-+    return any(
-+        _CMDLET_NAME_PATTERN.match(base)
-+        for base in (_segment_base_command(segment) for segment in _split_shell_segments(command or ""))
-+        if base
-+    )
-+
-+
- def _looks_like_powershell(command: str) -> bool:
-     lowered = (command or "").strip().lower()
-     if not lowered:
-         return False
-     if any(token in lowered for token in _POWERSHELL_TOKENS):
-         return True
-+    if _has_cmdlet_segment(command):
-+        return True
-     if "@'" in command or '@"' in command:
-         return True
-     if re.search(r"(^|[\s;(])\$[A-Za-z_][A-Za-z0-9_]*", command):
-@@ -676,53 +704,23 @@ def _available_powershell() -> str:
- 
- 
- def _is_wsl_bash_path(path: str) -> bool:
--    normalized = os.path.normcase(os.path.normpath(path))
--    system_root = os.path.normcase(os.path.normpath(os.environ.get("SystemRoot") or r"C:\Windows"))
--    return normalized == os.path.join(system_root, "system32", "bash.exe") or (
--        "\\microsoft\\windowsapps\\bash.exe" in normalized
--    )
-+    from .shell_discovery import is_wsl_bash_path
-+    return is_wsl_bash_path(path)
- 
- 
- def _git_bash_candidates() -> list[Path]:
--    candidates: list[Path] = []
--    env_path = os.environ.get("GIT_BASH") or os.environ.get("GIT_BASH_PATH")
--    if env_path:
--        candidates.append(Path(env_path))
--
--    for root in (
--        os.environ.get("ProgramFiles"),
--        os.environ.get("ProgramFiles(x86)"),
--        os.environ.get("LocalAppData") and str(Path(os.environ["LocalAppData"]) / "Programs"),
--    ):
--        if root:
--            candidates.append(Path(root) / "Git" / "bin" / "bash.exe")
--
--    git_path = shutil.which("git")
--    if git_path:
--        git_exe = Path(git_path)
--        candidates.append(git_exe.parent.parent / "bin" / "bash.exe")
--
--    return candidates
-+    from .shell_discovery import git_bash_candidates
-+    return git_bash_candidates()
- 
- 
- def _available_git_bash() -> str | None:
--    if os.name != "nt":
--        return None
--    for candidate in _git_bash_candidates():
--        if candidate.exists():
--            return str(candidate)
--    return None
-+    from .shell_discovery import available_git_bash
-+    return available_git_bash() if os.name == "nt" else None
- 
- 
- def _available_bash(*, allow_wsl: bool = True) -> str | None:
--    if os.name == "nt":
--        git_bash = _available_git_bash()
--        if git_bash:
--            return git_bash
--    resolved = shutil.which("bash")
--    if resolved and (allow_wsl or not _is_wsl_bash_path(resolved)):
--        return resolved
--    return None
-+    from .shell_discovery import available_bash
-+    return available_bash(allow_wsl=allow_wsl)
- 
- 
- def _available_sh() -> str | None:
-@@ -828,6 +826,13 @@ def _resolve_execution_plan(command: str, shell_type: str) -> tuple[list[str] |
-             if powershell_command is not None:
-                 exe = _available_powershell()
-                 return [exe, "-NoProfile", "-NonInteractive", "-Command", powershell_command], False, "powershell"
-+            # 统一 bash 偏好：模型不指定 shell 时不再按命令形状猜测路由
-+            # （$var 会被误判 PowerShell、python 命令会回落 cmd.exe），
-+            # 直接统一走 Git Bash——与系统提示的统一 bash 规则配套。
-+            if prefer_bash():
-+                bash_exe = _available_bash(allow_wsl=False)
-+                if bash_exe:
-+                    return [bash_exe, "-lc", _normalize_windows_paths_for_bash(command)], False, "bash"
-             if _looks_like_powershell(command):
-                 exe = _available_powershell()
-                 return [exe, "-NoProfile", "-NonInteractive", "-Command", command], False, "powershell"
-@@ -1016,6 +1021,26 @@ def _execution_process_environment() -> dict[str, str]:
+@@ -1016,6 +1016,26 @@ def _execution_process_environment() -> dict[str, str]:
      return env
  
  
@@ -353,16 +87,13 @@ index 72a46e978af01d1d471246e0533ba9206c76e530..6e13ce5a02c3648ad0b9a3aee8fff27b
  def _run_command_sync(
      command: str,
      timeout_seconds: int,
-@@ -1029,13 +1054,23 @@ def _run_command_sync(
+@@ -1029,13 +1049,20 @@ def _run_command_sync(
          _jw_start_new_session = os.getenv("JW_START_NEW_SESSION", "true").strip().lower()
          if _jw_start_new_session not in ("0", "false", "no", "off"):
              popen_kw["start_new_session"] = True
 +    # 注入当前 session_id 到子进程 env，供 skill 脚本（如 run_pipeline.py）写进产物
 +    # 实现巡检 run ↔ 会话绑定（修复时复用上下文）。未设置则用空串，子脚本读到空串忽略。
 +    child_env = _execution_process_environment()
-+    # Windows bash 中文参数防 GBK 乱码（与 bash_tool_safety 的 wrapper 同逻辑拷贝）
-+    child_env.setdefault("PYTHONUTF8", "1")
-+    child_env.setdefault("PYTHONIOENCODING", "utf-8")
 +    _sid_for_env = (session_id or resolve_shell_session_id() or "").strip()
 +    if _sid_for_env:
 +        child_env["JIUWENSWARM_SESSION_ID"] = _sid_for_env
@@ -378,7 +109,7 @@ index 72a46e978af01d1d471246e0533ba9206c76e530..6e13ce5a02c3648ad0b9a3aee8fff27b
          **popen_kw,
      )
      sid = (session_id or "").strip()
-@@ -1130,6 +1165,7 @@ def _run_command_background(
+@@ -1130,6 +1157,7 @@ def _run_command_background(
      workdir: Path,
      shell_type: str,
      grace_seconds: float = 5.0,
@@ -386,7 +117,7 @@ index 72a46e978af01d1d471246e0533ba9206c76e530..6e13ce5a02c3648ad0b9a3aee8fff27b
  ) -> tuple[int, str, str | None]:
      """Start command in background. Returns (pid, resolved_shell, error_msg).
      error_msg is None on success.
-@@ -1140,6 +1176,12 @@ def _run_command_background(
+@@ -1140,6 +1168,12 @@ def _run_command_background(
          _jw_start_new_session = os.getenv("JW_START_NEW_SESSION", "true").strip().lower()
          if _jw_start_new_session not in ("0", "false", "no", "off"):
              popen_kw["start_new_session"] = True
@@ -399,7 +130,7 @@ index 72a46e978af01d1d471246e0533ba9206c76e530..6e13ce5a02c3648ad0b9a3aee8fff27b
      proc = subprocess.Popen(
          plan,
          shell=use_shell,
-@@ -1150,7 +1192,7 @@ def _run_command_background(
+@@ -1150,7 +1184,7 @@ def _run_command_background(
          text=True,
          encoding="utf-8",
          errors="replace",
@@ -408,7 +139,7 @@ index 72a46e978af01d1d471246e0533ba9206c76e530..6e13ce5a02c3648ad0b9a3aee8fff27b
          **popen_kw,
      )
      try:
-@@ -1353,6 +1395,8 @@ async def mcp_exec_command(
+@@ -1353,6 +1387,8 @@ async def mcp_exec_command(
                  command,
                  resolved_workdir,
                  normalized_shell_type,
@@ -417,83 +148,11 @@ index 72a46e978af01d1d471246e0533ba9206c76e530..6e13ce5a02c3648ad0b9a3aee8fff27b
              )
          except Exception as exc:
              return f"[ERROR]: command failed to start: {exc}"
-diff --git a/jiuwenswarm/agents/harness/common/tools/shell_discovery.py b/jiuwenswarm/agents/harness/common/tools/shell_discovery.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..2d792eaeab8a795747e4cf704d50900aadaf3c2f
---- /dev/null
-+++ b/jiuwenswarm/agents/harness/common/tools/shell_discovery.py
-@@ -0,0 +1,61 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+"""Shared host shell discovery for prompts and both execution paths."""
-+from __future__ import annotations
-+
-+import os
-+import shutil
-+from pathlib import Path
-+
-+
-+def is_wsl_bash_path(path: str) -> bool:
-+    """Exclude Windows WSL launchers from native bash selection."""
-+    normalized = path.replace("/", "\\").lower()
-+    return normalized.endswith(("\\system32\\bash.exe", "\\sysnative\\bash.exe")) or (
-+        "\\windowsapps\\bash.exe" in normalized
-+    )
-+
-+
-+def git_bash_candidates() -> list[Path]:
-+    """Find Git installations without assuming which bin contains git.exe."""
-+    candidates: list[Path] = []
-+    for key in ("GIT_BASH", "GIT_BASH_PATH"):
-+        value = os.environ.get(key, "").strip().strip('"')
-+        if value:
-+            candidates.append(Path(os.path.expandvars(value)).expanduser())
-+    roots = []
-+    for key in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData"):
-+        if os.environ.get(key):
-+            base = Path(os.environ[key])
-+            roots.append(base / "Git")
-+            if key == "LocalAppData":
-+                roots.append(base / "Programs" / "Git")
-+    git = shutil.which("git")
-+    if git:
-+        # Handles cmd/git.exe, bin/git.exe and mingw64/bin/git.exe, including
-+        # installation roots with arbitrary names.
-+        roots.extend(list(Path(git).parents)[:4])
-+    for root in roots:
-+        # Git/bin/bash.exe is a launcher. Prefer the real process so cancelling
-+        # the registered PID also closes its inherited stdout/stderr pipes.
-+        candidates.extend((root / "usr/bin/bash.exe", root / "bin/bash.exe"))
-+    return list({str(path).lower(): path for path in candidates}.values())
-+
-+
-+def available_git_bash() -> str | None:
-+    """Return an existing native Git Bash executable."""
-+    for path in git_bash_candidates():
-+        try:
-+            if path.is_file() and not is_wsl_bash_path(str(path)):
-+                return str(path)
-+        except OSError:
-+            continue
-+    return None
-+
-+
-+def available_bash(*, allow_wsl: bool = False) -> str | None:
-+    """Prefer Git Bash on Windows, then a usable PATH bash."""
-+    git = available_git_bash() if os.name == "nt" else None
-+    if git:
-+        return git
-+    path = shutil.which("bash")
-+    return path if path and (allow_wsl or not is_wsl_bash_path(path)) else None
 diff --git a/jiuwenswarm/channels/desktop/desktop_app.py b/jiuwenswarm/channels/desktop/desktop_app.py
-index 5ed8adf50b891bbb1750f9bdbbcd3d088e7d26a3..0524b5af3ed23d2c366f5afad7491576aa62f597 100644
+index 5ed8adf50b891bbb1750f9bdbbcd3d088e7d26a3..f8f45eb1ef2be795c66ed119b96f5f329f2a7c52 100644
 --- a/jiuwenswarm/channels/desktop/desktop_app.py
 +++ b/jiuwenswarm/channels/desktop/desktop_app.py
-@@ -1,3 +1,4 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
- from __future__ import annotations
- 
- import argparse
-@@ -1059,11 +1060,13 @@ class _WindowApi:
+@@ -1059,11 +1059,13 @@ class _WindowApi:
          self,
          initial_path: str | None = None,
          title: str | None = None,
@@ -507,15 +166,7 @@ index 5ed8adf50b891bbb1750f9bdbbcd3d088e7d26a3..0524b5af3ed23d2c366f5afad7491576
          )
  
      def describe_local_files(self, paths: list[str] | None = None) -> list[dict[str, Any]]:
-@@ -1613,6 +1616,7 @@ class DesktopRuntime:
-         # in-flight upgrade restart (old gateway shutting down) can release
-         # the lock before we fail.
-         self._preflight_gateway_singleton()
-+
-         from jiuwenswarm.extensions_v2.installation import prepare_for_launch
- 
-         prepare_runtime_workspace()
-@@ -2589,6 +2593,7 @@ class DesktopRuntime:
+@@ -2589,6 +2591,7 @@ class DesktopRuntime:
          self,
          initial_path: str | None = None,
          title: str | None = None,
@@ -523,7 +174,7 @@ index 5ed8adf50b891bbb1750f9bdbbcd3d088e7d26a3..0524b5af3ed23d2c366f5afad7491576
      ) -> str | None:
          """Open a native file picker and return the selected absolute path."""
          if self.window is None or not hasattr(self.window, "create_file_dialog"):
-@@ -2598,11 +2603,16 @@ class DesktopRuntime:
+@@ -2598,11 +2601,16 @@ class DesktopRuntime:
          initial_dir = str(Path.home())
          if isinstance(initial_path, str) and initial_path.strip():
              candidate = Path(initial_path.strip()).expanduser()
@@ -1054,7 +705,7 @@ index 0000000000000000000000000000000000000000..de9732a02043d82273dc33e4c5088685
 +  );
 +}
 diff --git a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
-index 81352b5479e4afb27be7e2de8b4c92fa72f3eb96..092f7aba71566d4e00c752815fb3d6643c1d90f5 100644
+index 81352b5479e4afb27be7e2de8b4c92fa72f3eb96..f8b85e3c447ab21fff6f2ade6079b7beff23b16b 100644
 --- a/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
 +++ b/jiuwenswarm/channels/web/frontend/src/components/ChatPanel/InputArea.tsx
 @@ -75,6 +75,7 @@ import clsx from 'clsx';
@@ -1074,19 +725,7 @@ index 81352b5479e4afb27be7e2de8b4c92fa72f3eb96..092f7aba71566d4e00c752815fb3d664
    // 会话级调度模式：实验开关「调度模式」打开才展示；团队按首条消息建好后不可再改，
    // 与 swarmflow 开关同一把锁（仅新建对话页可拨）。
    const teamScheduledDispatchEnabled = useTeamScheduledDispatchEnabled();
-@@ -3967,6 +3970,11 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
-     // 联动 selectedSkills：扫描 contenteditable 现有 chip，移除已不在的技能（backspace 删除等情况）
-     const el = inputRef.current;
-     if (el) {
-+      // 手动删空后浏览器常在 contenteditable 里残留 <br>/空壳节点，导致 :empty 不再匹配、
-+      // placeholder 与悬停预览双双失效；文本已空且无 chip 时把 DOM 清干净以恢复 :empty
-+      if (!isComposingRef.current && text === '' && el.childNodes.length > 0 && !el.querySelector('[data-skill]')) {
-+        el.innerHTML = '';
-+      }
-       const existingSkills = new Set<string>();
-       el.querySelectorAll('[data-skill]').forEach((chip) => {
-         const name = chip.getAttribute('data-skill');
-@@ -6174,6 +6182,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
+@@ -6174,6 +6177,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
            )} */}
  
                  {(isAgentMode || isTeamMode) && <ContextUsageIndicator />}
@@ -1397,7 +1036,7 @@ index 8fbfef377315148b892528d65a5120d6e1af2979..467826bac79fa481fb39f0539f668caf
            ...buildExtensionSendPayload(sessionId),
            ...agentSelectionPayload,
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
-index fa24dc6537d039203cbdfb9f7c17491dafd9a485..8027debca98ca235286cbc9f153548dd250b86b6 100644
+index fa24dc6537d039203cbdfb9f7c17491dafd9a485..5efaf8a36de3c832368e287df85116f34f8bc745 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/en.json
 @@ -14,6 +14,18 @@
@@ -1419,44 +1058,8 @@ index fa24dc6537d039203cbdfb9f7c17491dafd9a485..8027debca98ca235286cbc9f153548dd
    "pluginReplacement": {
      "title": "Plugin already exists",
      "message": "Local plugin {{id}} (version {{localVersion}}) already exists. Replace it with marketplace version {{hubVersion}}? Local changes will be overwritten.",
-@@ -2061,7 +2073,7 @@
-         "title": "Model provider"
-       },
-       "video_gen_protocol": {
--        "title": "Protocol"
-+        "title": "API protocol"
-       },
-       "video_gen_api_base": {
-         "title": "API URL",
-@@ -2083,7 +2095,7 @@
-         "title": "Model provider"
-       },
-       "visual_gen_protocol": {
--        "title": "Protocol"
-+        "title": "API protocol"
-       },
-       "visual_gen_api_base": {
-         "title": "API URL",
-@@ -6812,7 +6824,7 @@
-     }
-   },
-   "multiSession": {
--    "title": "Work",
-+    "title": "Data Tasks",
-     "conversations": "Tasks",
-     "acp": {
-       "label": "ACP",
-@@ -7826,7 +7838,7 @@
-       "paperInfoBar": "Paper optimization produces a LaTeX folder and attempts to generate a PDF. Make sure MiKTeX or TeX Live is installed and latexmk or pdflatex is available; otherwise, PDF generation may fail.",
-       "webProxyLabel": "Literature proxy (optional)",
-       "webProxyPlaceholder": "For example: http://127.0.0.1:7890",
--      "webProxyTip": "An HTTP/HTTPS proxy is recommended to improve literature webpage and full-text download success.",
-+      "webProxyTip": "HTTP/HTTPS proxy recommended for literature search, webpage access, and PDF/HTML downloads.",
-       "webProxyConfigured": "Configured",
-       "webProxyNotConfigured": "Not configured (proxy recommended)",
-       "programLabel": "Program Path",
 diff --git a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
-index 8d5112a3aa86ccaf5c0e4d2b4feda56339c8be98..99e3d9d76638d925b0fa09920fe33cd70527a5f3 100644
+index 8d5112a3aa86ccaf5c0e4d2b4feda56339c8be98..5af393d51d0fad79bbf3ee5ba81ecc9d5acd93d0 100644
 --- a/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 +++ b/jiuwenswarm/channels/web/frontend/src/i18n/locales/zh.json
 @@ -14,6 +14,18 @@
@@ -1478,68 +1081,6 @@ index 8d5112a3aa86ccaf5c0e4d2b4feda56339c8be98..99e3d9d76638d925b0fa09920fe33cd7
    "pluginReplacement": {
      "title": "插件已存在",
      "message": "本地已存在插件 {{id}}（版本 {{localVersion}}）。是否使用广场版本 {{hubVersion}} 替换？本地修改将被覆盖。",
-@@ -2061,7 +2073,7 @@
-         "title": "模型提供商"
-       },
-       "video_gen_protocol": {
--        "title": "协议"
-+        "title": "接入协议"
-       },
-       "video_gen_api_base": {
-         "title": "API 地址",
-@@ -2083,7 +2095,7 @@
-         "title": "模型提供商"
-       },
-       "visual_gen_protocol": {
--        "title": "协议"
-+        "title": "接入协议"
-       },
-       "visual_gen_api_base": {
-         "title": "API 地址",
-@@ -4417,9 +4429,6 @@
-       "cancelled": "已取消",
-       "failed": "下载失败",
-       "justNow": "刚刚",
--      "minutesAgo": "{{count}} 分钟前",
--      "hoursAgo": "{{count}} 小时前",
--      "daysAgo": "{{count}} 天前",
-       "close": "关闭下载记录",
-       "openFile": "打开",
-       "showInFolder": "在文件夹中显示",
-@@ -6809,7 +6818,7 @@
-     }
-   },
-   "multiSession": {
--    "title": "工作",
-+    "title": "数据任务",
-     "conversations": "任务",
-     "acp": {
-       "label": "ACP",
-@@ -7823,7 +7832,7 @@
-       "paperInfoBar": "论文优化将以 LaTeX 文件夹作为产物，并尝试生成 PDF。请确保运行环境已安装 MiKTeX 或 TeX Live，且 latexmk 或 pdflatex 可用，否则 PDF 可能无法生成。",
-       "webProxyLabel": "文献检索代理（可选）",
-       "webProxyPlaceholder": "例如：http://127.0.0.1:7890",
--      "webProxyTip": "建议配置 HTTP/HTTPS 代理，以提高文献网页和全文下载的成功率。",
-+      "webProxyTip": "推荐配置 HTTP/HTTPS 代理，用于文献搜索、网页访问和 PDF/HTML 下载。",
-       "webProxyConfigured": "已配置",
-       "webProxyNotConfigured": "未配置（建议配置代理）",
-       "programLabel": "程序路径",
-@@ -8282,7 +8291,6 @@
-     "parallelHint": "独立组件按依赖波次并行",
-     "baseTitle": "基础能力",
-     "baseHint": "这是启动 REA 的最小必需链路；每一步都依赖前一步，避免在未验证 MCP 时提前安装增强组件。",
--    "enhancedTitle": "增强能力",
-     "enhancedHint": "按当前操作系统生成计划。Java 完成后，Ghidra 与 JADX 并行；ADB、Apktool 和 PCAP 也会并行安装。",
-     "enhancedBlocked": "基础能力就绪后再生成增强能力计划。",
-     "enhancedNone": "当前平台没有可用的增强能力。",
-@@ -8312,7 +8320,6 @@
-     "errorTitle": "安装遇到问题",
-     "recheck": "重新扫描",
-     "elapsed": "已用时 {{count}} 秒",
--    "stage": "阶段：{{stage}}",
-     "theoreticalTime": "理论耗时 {{range}}",
-     "downloadSource": "下载源",
-     "downloaded": "已下载",
 diff --git a/jiuwenswarm/channels/web/frontend/src/multi-session/state/createWorkspaceSession.ts b/jiuwenswarm/channels/web/frontend/src/multi-session/state/createWorkspaceSession.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..f55dbb347a64639d343d22820535b42b0d2faf29
@@ -2035,24 +1576,15 @@ index 0000000000000000000000000000000000000000..d9850c3aee6372249bf04e3c22d10920
 +"""DataSwarm Gateway extension."""
 diff --git a/jiuwenswarm/extensions/dataswarm_gateway/extension.py b/jiuwenswarm/extensions/dataswarm_gateway/extension.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..47a014a966997c18011c312de2f1099ac0f2d1e7
+index 0000000000000000000000000000000000000000..254c69a1c5069acdf5d76bc242d48b140ba39cd3
 --- /dev/null
 +++ b/jiuwenswarm/extensions/dataswarm_gateway/extension.py
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,36 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +"""DataSwarm additions to the Gateway WebChannel.
 +
-+While binding to the WebChannel this extension:
-+
-+- registers the filtered ``path.select_file`` method;
-+- mounts the loopback-only workspace notification route
-+  ``/internal/struct-change/notify`` (``chat.struct_change``).
-+
-+Plugins receive the channel but not its FastAPI app, which is built later when
-+the channel starts. The route is therefore added by wrapping
-+``web_channel_app.register_http_routes`` once: the Gateway's own routes are
-+registered first, then DataSwarm's. Binding happens during web assembly, before
-+the channel starts, so the wrapper is in place when the app is built.
++While binding to the WebChannel this extension registers the filtered
++``path.select_file`` method used by the data source forms.
 +"""
 +
 +from __future__ import annotations
@@ -2061,29 +1593,9 @@ index 0000000000000000000000000000000000000000..47a014a966997c18011c312de2f1099a
 +
 +from agent_gateway.extensions.sdk import ApplicationPluginExtension
 +
-+_ROUTES_ATTACHED_MARK = "_dataswarm_routes_attached"
-+
-+
-+def install_http_routes() -> None:
-+    """Wrap ``register_http_routes`` so every WebChannel app also serves DataSwarm's routes (idempotent)."""
-+    from agent_gateway.channel_manager.web import web_channel_app
-+
-+    original = web_channel_app.register_http_routes
-+    if getattr(original, _ROUTES_ATTACHED_MARK, False):
-+        return
-+
-+    from jiuwenswarm.gateway.channel_manager.web.struct_change_http import attach_struct_change_routes
-+
-+    def register_http_routes_with_dataswarm(app: Any, channel: Any) -> None:
-+        original(app, channel)
-+        attach_struct_change_routes(app, channel)
-+
-+    setattr(register_http_routes_with_dataswarm, _ROUTES_ATTACHED_MARK, True)
-+    web_channel_app.register_http_routes = register_http_routes_with_dataswarm
-+
 +
 +class DataSwarmGatewayExtension(ApplicationPluginExtension):
-+    """Bind DataSwarm's methods and HTTP routes to the WebChannel."""
++    """Bind DataSwarm's methods to the WebChannel."""
 +
 +    plugin_id = "dataswarm-gateway"
 +
@@ -2098,7 +1610,6 @@ index 0000000000000000000000000000000000000000..47a014a966997c18011c312de2f1099a
 +        from jiuwenswarm.gateway.channel_manager.web.dataswarm_methods import register_dataswarm_methods
 +
 +        register_dataswarm_methods(channel)
-+        install_http_routes()
 +
 +
 +async def register_extensions(registry: Any) -> list[DataSwarmGatewayExtension]:
@@ -2107,7 +1618,7 @@ index 0000000000000000000000000000000000000000..47a014a966997c18011c312de2f1099a
 +    return [extension]
 diff --git a/jiuwenswarm/extensions/dataswarm_gateway/extension.yaml b/jiuwenswarm/extensions/dataswarm_gateway/extension.yaml
 new file mode 100644
-index 0000000000000000000000000000000000000000..1e58ef5cbbd0f5c7d0d69265773a290949a5f2ad
+index 0000000000000000000000000000000000000000..22e0024499dc5e414fbcd4b13848a8ce2c66adac
 --- /dev/null
 +++ b/jiuwenswarm/extensions/dataswarm_gateway/extension.yaml
 @@ -0,0 +1,9 @@
@@ -2115,7 +1626,7 @@ index 0000000000000000000000000000000000000000..1e58ef5cbbd0f5c7d0d69265773a2909
 +id: dataswarm-gateway
 +name: DataSwarm Gateway
 +version: 1.0.0
-+description: DataSwarm WebChannel methods and loopback notification routes
++description: DataSwarm WebChannel methods
 +author: dataswarm
 +package_type: application
 +requires_transport: true
@@ -2247,154 +1758,6 @@ index 0000000000000000000000000000000000000000..2f3f08b66bb1ca509152ecd5cad890ed
 +
 +
 +__all__ = ["register_dataswarm_methods", "select_file"]
-diff --git a/jiuwenswarm/gateway/channel_manager/web/internal_http.py b/jiuwenswarm/gateway/channel_manager/web/internal_http.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..a5006906cce242ff22de754a43fd903dcd8590d2
---- /dev/null
-+++ b/jiuwenswarm/gateway/channel_manager/web/internal_http.py
-@@ -0,0 +1,60 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+"""Shared checks for the loopback-only ``/internal/*`` notification routes.
-+
-+Callers must connect from the local machine and present the per-instance
-+internal token in ``X-Jiuwen-Struct-Change-Token``; the token is read from
-+``config/internal-struct-change.token`` under the data root (or the
-+``JIUWENSWARM_STRUCT_CHANGE_TOKEN`` environment variable).
-+"""
-+
-+from __future__ import annotations
-+
-+import hmac
-+import logging
-+from typing import Any
-+
-+from fastapi import Request
-+from fastapi.responses import JSONResponse
-+
-+logger = logging.getLogger(__name__)
-+
-+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
-+TOKEN_HEADER = "X-Jiuwen-Struct-Change-Token"
-+
-+
-+def json_response(status_code: int, content: dict[str, Any]) -> JSONResponse:
-+    return JSONResponse(content=content, status_code=status_code, headers={"Cache-Control": "no-store"})
-+
-+
-+def _token_matches(request: Request) -> bool:
-+    from dataswarm.knowledge.service.internal_auth import get_struct_change_token
-+
-+    expected = get_struct_change_token()
-+    supplied = request.headers.get(TOKEN_HEADER, "").strip()
-+    return bool(expected and supplied and hmac.compare_digest(expected, supplied))
-+
-+
-+async def reject_internal_request(request: Request, *, max_body_bytes: int) -> JSONResponse | None:
-+    """Return the error response for a disallowed call, or ``None`` when the call may proceed."""
-+    if not request.client or request.client.host not in LOOPBACK_HOSTS:
-+        return json_response(403, {"error": "forbidden_origin"})
-+    if not _token_matches(request):
-+        return json_response(401, {"error": "unauthorized"})
-+    if len(await request.body()) > max_body_bytes:
-+        return json_response(413, {"error": "payload_too_large"})
-+    return None
-+
-+
-+def session_exists(session_id: str) -> bool:
-+    """Require a real session directory before forwarding an internal event."""
-+    try:
-+        from jiuwenswarm.server.runtime.session.session_history import resolve_session_dir
-+
-+        directory, error = resolve_session_dir(session_id, create=False)
-+        return error is None and directory is not None and directory.is_dir()
-+    except Exception:  # unknown sessions are rejected, never forwarded
-+        logger.debug("[internal] session lookup failed: session=%s", session_id, exc_info=True)
-+        return False
-+
-+
-+__all__ = ["LOOPBACK_HOSTS", "TOKEN_HEADER", "json_response", "reject_internal_request", "session_exists"]
-diff --git a/jiuwenswarm/gateway/channel_manager/web/struct_change_http.py b/jiuwenswarm/gateway/channel_manager/web/struct_change_http.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..b304c97f11d18899796d3e9da71ffd275b6959ef
---- /dev/null
-+++ b/jiuwenswarm/gateway/channel_manager/web/struct_change_http.py
-@@ -0,0 +1,76 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+"""Structure-change notifications pushed into a chat session.
-+
-+``POST /internal/struct-change/notify`` (loopback only, internal token) relays
-+the request body unchanged as a ``chat.struct_change`` event to the connections
-+registered for ``session_id``. Supported kind:
-+
-+- ``workspace_change``: the session's current data workspace was created or
-+  switched elsewhere (for example in a plugin page); the payload carries
-+  ``type: "workspace.changed"``, ``workspace_id`` and ``action``.
-+
-+Delivery is best effort: with no connection open for the session the call
-+succeeds with ``delivered: 0``.
-+"""
-+
-+from __future__ import annotations
-+
-+import logging
-+from typing import TYPE_CHECKING, Any
-+
-+from fastapi import FastAPI, Request
-+from fastapi.responses import JSONResponse
-+
-+from .internal_http import json_response, reject_internal_request
-+from .internal_http import session_exists as _session_exists
-+
-+if TYPE_CHECKING:
-+    from agent_gateway.channel_manager.web.web_connect import WebChannel
-+
-+logger = logging.getLogger(__name__)
-+
-+STRUCT_CHANGE_NOTIFY_PATH = "/internal/struct-change/notify"
-+STRUCT_CHANGE_EVENT = "chat.struct_change"
-+WORKSPACE_CHANGE_KIND = "workspace_change"
-+_VALID_KINDS = frozenset({WORKSPACE_CHANGE_KIND})
-+_MAX_BODY_BYTES = 64 * 1024
-+
-+
-+def attach_struct_change_routes(app: FastAPI, channel: WebChannel) -> None:
-+    """Attach the structure-change notification endpoint to the WebChannel app."""
-+
-+    @app.post(STRUCT_CHANGE_NOTIFY_PATH)
-+    async def struct_change_notify(request: Request) -> JSONResponse:
-+        rejected = await reject_internal_request(request, max_body_bytes=_MAX_BODY_BYTES)
-+        if rejected is not None:
-+            return rejected
-+        try:
-+            payload: Any = await request.json()
-+        except ValueError:
-+            return json_response(400, {"error": "invalid_json"})
-+        if not isinstance(payload, dict):
-+            return json_response(400, {"error": "invalid_payload"})
-+        session_id = str(payload.get("session_id") or "").strip()
-+        if not session_id:
-+            return json_response(400, {"error": "session_id_required"})
-+        kind = payload.get("kind")
-+        if kind not in _VALID_KINDS:
-+            return json_response(400, {"error": "invalid_kind"})
-+        if not _session_exists(session_id):
-+            return json_response(404, {"error": "session_not_found"})
-+        try:
-+            delivered = len(channel._clients_for_session(session_id))
-+            await channel.send_session_event(session_id, STRUCT_CHANGE_EVENT, payload)
-+        except Exception:
-+            logger.warning("[struct-change.notify] delivery failed: session=%s kind=%s", session_id, kind, exc_info=True)
-+            return json_response(500, {"error": "send_failed"})
-+        logger.info("[struct-change.notify] session=%s kind=%s delivered=%d", session_id, kind, delivered)
-+        return json_response(200, {"ok": True, "delivered": delivered})
-+
-+
-+__all__ = [
-+    "STRUCT_CHANGE_EVENT",
-+    "STRUCT_CHANGE_NOTIFY_PATH",
-+    "WORKSPACE_CHANGE_KIND",
-+    "attach_struct_change_routes",
-+]
 diff --git a/jiuwenswarm/runtime/request.py b/jiuwenswarm/runtime/request.py
 index 2c308197f585fc42e3a3304f7ab02ab36e6a2cee..18028aa73ef83f0bf57f39a228abcd986b8c9116 100644
 --- a/jiuwenswarm/runtime/request.py
@@ -2574,15 +1937,10 @@ index ddc17a14b8403989596504edba4945deabc04551..3f3b8540a48f3293c59099704452243c
                  execution_profile=params.get("execution_profile", "default"),
                  role_instructions=params.get("role_instructions", ""),
 diff --git a/jiuwenswarm/server/runtime/gateway_adapter/project_adapter.py b/jiuwenswarm/server/runtime/gateway_adapter/project_adapter.py
-index aef7bf4535caacf55eb360384365302590c6af86..41ff4013c52258cc4c4da41909de1f619bb23547 100644
+index aef7bf4535caacf55eb360384365302590c6af86..b3335372e5425376a72e7394b9cf194cfeeae880 100644
 --- a/jiuwenswarm/server/runtime/gateway_adapter/project_adapter.py
 +++ b/jiuwenswarm/server/runtime/gateway_adapter/project_adapter.py
-@@ -1,3 +1,4 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
- """ProjectAdapter: project-domain requests executed in AgentServer.
- 
- Reads both the project store and session metadata from this process's
-@@ -1441,7 +1442,7 @@ class ProjectAdapter(GatewayAdapter):
+@@ -1441,7 +1441,7 @@ class ProjectAdapter(GatewayAdapter):
          if method == ReqMethod.PROJECT_PINNED_SESSIONS:
              return await _run_threaded(
                  request, "project.pinned_sessions", _load_pinned_sessions,
@@ -2605,15 +1963,10 @@ index 727c102f3893b06aaafb042206442ac98aa14abf..85d50fe8c674c5b6a45388a1fbf50d77
  
  
 diff --git a/jiuwenswarm/server/runtime/session/session_info.py b/jiuwenswarm/server/runtime/session/session_info.py
-index 71168294db1a8357f72dda341768dd3f40ef251e..c458f853ab68e26e9bb294cbc001427093196c87 100644
+index 71168294db1a8357f72dda341768dd3f40ef251e..92837a52fa02f635416271481146325f93064719 100644
 --- a/jiuwenswarm/server/runtime/session/session_info.py
 +++ b/jiuwenswarm/server/runtime/session/session_info.py
-@@ -1,3 +1,4 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
- """会话对外信息（SessionInfo）投影：会话元数据 → 面向 Web/TUI 消费的字段。
- 
- 中立门面，Gateway（web handlers）与 AgentServer（E2A handler / 适配器）共用，
-@@ -125,6 +126,7 @@ def base_session_info(meta: dict[str, Any]) -> dict[str, Any]:
+@@ -125,6 +125,7 @@ def base_session_info(meta: dict[str, Any]) -> dict[str, Any]:
              else None
          ),
          "model": str(meta.get("model", "")),
@@ -2621,7 +1974,7 @@ index 71168294db1a8357f72dda341768dd3f40ef251e..c458f853ab68e26e9bb294cbc0014270
          "model_selection": deepcopy(meta.get("model_selection")),
          **(
              {"session_equipment": {"agent_template_name": agent_template_name}}
-@@ -135,6 +137,8 @@ def base_session_info(meta: dict[str, Any]) -> dict[str, Any]:
+@@ -135,6 +136,8 @@ def base_session_info(meta: dict[str, Any]) -> dict[str, Any]:
          "moa_enabled": meta.get("moa_enabled") is True,
          "moa_model_enabled": meta.get("moa_model_enabled") is not False,
          "work_mode": str(meta.get("work_mode") or DEFAULT_WEB_WORK_MODE),
@@ -2631,15 +1984,10 @@ index 71168294db1a8357f72dda341768dd3f40ef251e..c458f853ab68e26e9bb294cbc0014270
          "lifecycle_operation": meta.get("lifecycle_operation"),
          "execution_blocked": bool(meta.get("execution_blocked", False)),
 diff --git a/jiuwenswarm/server/runtime/session/session_metadata.py b/jiuwenswarm/server/runtime/session/session_metadata.py
-index 090afb6e39b5d245a9f30132f582ae1f265aec44..3f804a23c32b8fe87973ae2cc4cbcddb6dfc8ac2 100644
+index 090afb6e39b5d245a9f30132f582ae1f265aec44..75c66d40f02a1802e7df6b31cc004ac813e4571b 100644
 --- a/jiuwenswarm/server/runtime/session/session_metadata.py
 +++ b/jiuwenswarm/server/runtime/session/session_metadata.py
-@@ -1,3 +1,4 @@
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
- """会话元数据管理模块"""
- from __future__ import annotations
- 
-@@ -729,6 +730,8 @@ def _apply_metadata_defaults_with_inference(
+@@ -729,6 +729,8 @@ def _apply_metadata_defaults_with_inference(
      metadata.setdefault("pinned", False)
      metadata.setdefault("pin_order", 0)
      metadata.setdefault("status", "idle")
@@ -2648,7 +1996,7 @@ index 090afb6e39b5d245a9f30132f582ae1f265aec44..3f804a23c32b8fe87973ae2cc4cbcddb
      if is_npc_session(metadata):
          metadata["npc_session"] = True
  
-@@ -1306,6 +1309,15 @@ def _write_metadata_unfenced(
+@@ -1306,6 +1308,15 @@ def _write_metadata_unfenced(
                      continue
                  to_write[field] = metadata[field]
  
@@ -2664,7 +2012,7 @@ index 090afb6e39b5d245a9f30132f582ae1f265aec44..3f804a23c32b8fe87973ae2cc4cbcddb
          # Identity guard: a caller that received an empty/partial dict and
          # writes it back would permanently erase session_id, title, created_at
          # and friends (writes replace the whole file, they do not merge). When
-@@ -1928,6 +1940,7 @@ def init_session_metadata(
+@@ -1928,6 +1939,7 @@ def init_session_metadata(
      moa_model_enabled: bool | None = None,
      cron_id: str = "",
      work_mode: str = "",
@@ -2672,7 +2020,7 @@ index 090afb6e39b5d245a9f30132f582ae1f265aec44..3f804a23c32b8fe87973ae2cc4cbcddb
      channel_metadata: dict[str, Any] | None = None,
      agent_group_name: str = "",
      client_app: str = "",
-@@ -1982,6 +1995,7 @@ def init_session_metadata(
+@@ -1982,6 +1994,7 @@ def init_session_metadata(
          "pin_order": 0,
          "status": "idle",
          "work_mode": resolved_work_mode,
@@ -2680,7 +2028,7 @@ index 090afb6e39b5d245a9f30132f582ae1f265aec44..3f804a23c32b8fe87973ae2cc4cbcddb
      }
      previous = _read_metadata(session_id)
      metadata["organization_runtime"] = (
-@@ -2118,6 +2132,7 @@ def update_session_metadata(
+@@ -2118,6 +2131,7 @@ def update_session_metadata(
      sync: bool = False,
      sync_write: bool = False,
      work_mode: str | None = None,
@@ -2688,7 +2036,7 @@ index 090afb6e39b5d245a9f30132f582ae1f265aec44..3f804a23c32b8fe87973ae2cc4cbcddb
      agent_memory_enabled: bool | None = None,
      session_equipment: dict[str, Any] | None = None,
      session_runtime_binding: dict[str, Any] | None = None,
-@@ -2220,6 +2235,7 @@ def update_session_metadata(
+@@ -2220,6 +2234,7 @@ def update_session_metadata(
              "pin_order": pin_order if pin_order is not None else 0,
              "status": "idle",
              "work_mode": resolved_work_mode,
@@ -2696,7 +2044,7 @@ index 090afb6e39b5d245a9f30132f582ae1f265aec44..3f804a23c32b8fe87973ae2cc4cbcddb
              "is_paused": bool(is_paused) if is_paused is not None else False,
          }
          if session_language is not None:
-@@ -2306,6 +2322,14 @@ def update_session_metadata(
+@@ -2306,6 +2321,14 @@ def update_session_metadata(
              existing_wm = metadata.get("work_mode")
              if not _has_valid_work_mode(existing_wm):
                  metadata["work_mode"] = normalized_wm
@@ -2711,7 +2059,7 @@ index 090afb6e39b5d245a9f30132f582ae1f265aec44..3f804a23c32b8fe87973ae2cc4cbcddb
          # 显式清除优先级高于 title 入参
          if clear_title:
              metadata["title"] = ""
-@@ -2402,7 +2426,9 @@ def sync_session_request_metadata(
+@@ -2402,7 +2425,9 @@ def sync_session_request_metadata(
      explicit_mode_provided: bool = False,
      explicit_model_provided: bool = False,
      work_mode: str | None = None,
@@ -2721,7 +2069,7 @@ index 090afb6e39b5d245a9f30132f582ae1f265aec44..3f804a23c32b8fe87973ae2cc4cbcddb
  ) -> str | None:
      """校验请求带来的参数与磁盘 metadata.json 是否需要更新，并按字段语义写入。
  
-@@ -2509,6 +2535,7 @@ def sync_session_request_metadata(
+@@ -2509,6 +2534,7 @@ def sync_session_request_metadata(
              "pin_order": 0,
              "status": "idle",
              "work_mode": resolved_work_mode,
@@ -2729,7 +2077,7 @@ index 090afb6e39b5d245a9f30132f582ae1f265aec44..3f804a23c32b8fe87973ae2cc4cbcddb
          }
          effective_project_dir = project_dir or None
          if single_use:
-@@ -2586,6 +2613,14 @@ def sync_session_request_metadata(
+@@ -2586,6 +2612,14 @@ def sync_session_request_metadata(
          # 不覆盖用户在该会话用 /model 切换过的模型
          if model is not None and explicit_model_provided:
              metadata["model"] = model
@@ -2744,7 +2092,7 @@ index 090afb6e39b5d245a9f30132f582ae1f265aec44..3f804a23c32b8fe87973ae2cc4cbcddb
          # last_user_message_at：覆盖式
          if last_user_message_at is not None:
              metadata["last_user_message_at"] = last_user_message_at
-@@ -2626,6 +2661,10 @@ def sync_session_request_metadata(
+@@ -2626,6 +2660,10 @@ def sync_session_request_metadata(
          if is_chat_turn:
              metadata["last_message_at"] = _current_timestamp()
  

@@ -363,15 +363,14 @@ class AnalysisRuntimeRail(DeepAgentRail):
         state = view["state"]
         if (state.get("report") or {}).get("delivery_status") == "sent":
             report = state["report"]
-            ctx.request_force_finish({"output": self._delivery_text(report),
-                                      "analysis": report})
+            # 只交出最终回复文本；报告状态留在分析引擎，避免把大对象挂到 invoke result 上。
+            ctx.request_force_finish({"output": self._delivery_text(report)})
             return
         if (state.get("report") or {}).get("validation") == "passed":
             report = dict(state["report"])
             await self._send_budget_artifact(ctx, report)
             if report.get("delivery_status") == "sent":
-                ctx.request_force_finish({"output": self._delivery_text(report),
-                                          "analysis": report})
+                ctx.request_force_finish({"output": self._delivery_text(report)})
                 return
         inputs = ctx.inputs
         context = getattr(inputs, "model_context", None)
@@ -618,7 +617,7 @@ class AnalysisRuntimeRail(DeepAgentRail):
                 continuation()
                 return
             report = (await self._call("budget-report", reason="model_returned_no_deliverable"))["report"]
-            ctx.request_force_finish({"output": report["summary"], "analysis": report})
+            ctx.request_force_finish({"output": report["summary"]})
 
     @staticmethod
     def _needs_report_completion(state: dict) -> bool:

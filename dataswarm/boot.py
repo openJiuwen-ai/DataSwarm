@@ -119,11 +119,6 @@ def _apply_defaults() -> None:
         logger.info("[dataswarm-boot] JIUWENSWARM_DATA_DIR 默认注入: %s", data_dir)
     for key, value in _DEFAULT_PORT_BASES.items():
         os.environ.setdefault(key, value)
-    # 分析链路 shell 统一：Windows 上模型混用 bash/PowerShell 会导致
-    # heredoc、$var、引号语义漂移报错——偏好 bash 时系统提示与
-    # shell_type=auto 路由统一走 Git Bash（不可用的机器自动回退现状判定）。
-    # setdefault：基座裸跑/显式关闭（设为 auto）不受影响
-    os.environ.setdefault("JIUWENSWARM_SHELL_PREFERENCE", "bash")
     # Data-domain routes are served by the engine, independent of the UI port.
     port = os.getenv("DATASWARM_ENGINE_PORT") or "30003"
     os.environ.setdefault("DATASWARM_ENGINE_URL", f"http://127.0.0.1:{port}")

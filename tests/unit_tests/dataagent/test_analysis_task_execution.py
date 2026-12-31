@@ -4000,6 +4000,7 @@ async def test_validated_report_is_sent_without_another_model_call(runtime, monk
 
     assert json.loads(calls[0].arguments)["abs_file_path_list"] == ["C:/artifacts/report.html", "C:/artifacts/report.md"]
     assert final and "已生成、校验并发送" in final[0]["output"]
+    assert set(final[0]) == {"output"}
     assert "826.65" in final[0]["output"] and "C:/artifacts" not in final[0]["output"]
     assert task_store.get(aid)["report"]["status"] == "completed"
     assert task_store.get(aid)["report"]["delivery_status"] == "sent"
@@ -4089,6 +4090,7 @@ async def test_summary_only_finish_resumes_same_analysis_to_render_and_send(runt
     ctx.session = object()
     await rail.before_model_call(ctx)
     assert len(sent) == 1 and sent[0].name == "send_file_to_user"
+    assert set(finished[0]) == {"output"}
     assert "已生成、校验并发送" in finished[0]["output"]
     after = task_store.get(aid)
     assert rail.analysis_id == aid and after["report"]["delivery_status"] == "sent"
@@ -4126,6 +4128,7 @@ async def test_terminal_report_continuation_is_bounded_and_skips_finished_delive
         await rail.after_model_call(ctx)
     if report_state == "missing":
         assert len(continued) == 2 and len(finished) == 1
+        assert set(finished[0]) == {"output"}
         assert "尚未生成可交付报告" in finished[0]["output"]
         assert task_store.get(aid)["report"]["generation_error"] == "model_returned_no_deliverable"
     else:

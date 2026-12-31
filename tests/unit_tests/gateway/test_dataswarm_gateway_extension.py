@@ -28,18 +28,14 @@ class FakeChannel:
         self.responses.append({"id": req_id, **kwargs})
 
 
-def _bound_channel(monkeypatch: pytest.MonkeyPatch) -> FakeChannel:
+def _bound_channel() -> FakeChannel:
     channel = FakeChannel()
-    monkeypatch.setattr(
-        "jiuwenswarm.extensions.dataswarm_gateway.extension.install_http_routes",
-        lambda: None,
-    )
     DataSwarmGatewayExtension().bind_web_channel(channel, services=None)
     return channel
 
 
-def test_binding_registers_dataswarm_methods(monkeypatch):
-    channel = _bound_channel(monkeypatch)
+def test_binding_registers_dataswarm_methods():
+    channel = _bound_channel()
     assert "path.select_file" in channel.methods
     assert "config.validate_embedding" not in channel.methods
 
@@ -107,7 +103,7 @@ def test_unfiltered_or_non_windows_picks_use_the_gateway_picker(monkeypatch, tmp
 
 
 def test_select_file_rejects_invalid_filter_before_opening_a_dialog(monkeypatch):
-    channel = _bound_channel(monkeypatch)
+    channel = _bound_channel()
     monkeypatch.setattr(
         dataswarm_methods,
         "select_file",
@@ -120,7 +116,7 @@ def test_select_file_rejects_invalid_filter_before_opening_a_dialog(monkeypatch)
 
 @pytest.mark.parametrize("initial_is_dir", [True, False])
 def test_select_file_opens_in_the_given_directory_or_the_files_directory(monkeypatch, tmp_path, initial_is_dir):
-    channel = _bound_channel(monkeypatch)
+    channel = _bound_channel()
     picked = tmp_path / "sales.xlsx"
     picked.write_text("x", encoding="utf-8")
     captured: dict[str, Any] = {}
@@ -149,7 +145,7 @@ def test_select_file_opens_in_the_given_directory_or_the_files_directory(monkeyp
 
 
 def test_select_file_reports_cancel_and_unavailable_picker(monkeypatch):
-    channel = _bound_channel(monkeypatch)
+    channel = _bound_channel()
     monkeypatch.setattr(dataswarm_methods, "select_file", lambda **_: None)
     asyncio.run(channel.methods["path.select_file"](object(), "r3", {}, "s"))
     assert channel.responses[-1]["payload"] == {"path": None, "cancelled": True}

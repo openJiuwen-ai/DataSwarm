@@ -39,8 +39,6 @@ from dataclasses import dataclass, field
 from typing import Any, Self
 from urllib.parse import urlencode, urlparse, urlunparse
 
-from dataswarm.knowledge.service.gateway_notify import gateway_base_url
-
 logger = logging.getLogger(__name__)
 
 READY_EVENT = "connection.ack"
@@ -48,6 +46,15 @@ DEFAULT_WS_PATH = "/ws"
 DEFAULT_USER_ID = "dataswarm-service"
 _AUTHORIZATION_ENV = "JIUWENSWARM_GATEWAY_AUTHORIZATION"
 _WS_PATH_ENV = "JIUWENSWARM_GATEWAY_WS_PATH"
+
+
+def gateway_base_url() -> str:
+    """Base URL of the local Gateway WebChannel, or ``""`` when no address is configured."""
+    gateway = os.environ.get("GATEWAY_URL", "").strip()
+    if gateway:
+        return gateway.rstrip("/")
+    port = (os.environ.get("WEB_PORT") or os.environ.get("JIUWENSWARM_WEB_PORT") or "").strip()
+    return f"http://127.0.0.1:{port}" if port else ""
 
 EventHandler = Callable[[dict[str, Any]], None]
 

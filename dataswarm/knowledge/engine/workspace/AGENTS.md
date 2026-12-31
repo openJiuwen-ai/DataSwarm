@@ -6,7 +6,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| 接口 | HTTP 路由在 `../../service/v1/domains/workspaces.py`：`GET/POST /v1/workspaces`、`GET /v1/workspaces:current`、`PATCH/DELETE /v1/workspaces/{workspace_id}`、`GET ...:probe`、`POST ...:select`、`GET ...:context`。页面通过列表拿到可选的工作空间，所以它不要求请求先选定工作空间 |
+| 接口 | HTTP 路由在 `../../service/v1/domains/workspaces.py`：`GET/POST /v1/workspaces`、`GET /v1/workspaces:current`、`PATCH/DELETE /v1/workspaces/{workspace_id}`、`GET ...:probe`、`GET ...:context`。页面通过列表拿到可选的工作空间，所以它不要求请求先选定工作空间 |
 | `service.py` | 列表、新建、修改、删除、探测的实现 |
 
 ## 当前的行为

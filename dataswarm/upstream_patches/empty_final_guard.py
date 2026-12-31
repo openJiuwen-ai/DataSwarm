@@ -8,7 +8,7 @@ nw-14 因此报告未交付）。ReAct 控制器两处 final 发送消费的都�
 在这两个生产者外面包一层做回落：无重试、无死循环风险。
 
 openjiuwen 在 site-packages 改不得，按既有模式（bash_tool_safety /
-powershell_routing / llm_sse_patch）挂 app_agentserver 启动。
+llm_sse_patch）挂 app_agentserver 启动。
 """
 from __future__ import annotations
 

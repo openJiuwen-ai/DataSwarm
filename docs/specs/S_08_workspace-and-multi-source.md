@@ -6,7 +6,7 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/{workspace,datasource}`、`semantic/{source_changes,impact,associations,side_effects}.py`、`jobs.py` |
-| 最近一次修订日期 | 2026-12-25 |
+| 最近一次修订日期 | 2026-12-31 |
 | 关联 feature | [F_03](../features/F_03_standalone-dwcli.md)、[F_10](../features/F_10_analysis-worker-extension.md)、[F_11](../features/F_11_analysis-host-dialogue.md)、[F_12](../features/F_12_graph-settings-extension.md)、[F_13](../features/F_13_backend-system-extensions.md)、[F_14](../features/F_14_settings-plugin-pages.md)、[F_15](../features/F_15_iframe-pages-extension.md)、[F_37](../features/F_37_credential-provider-and-rotation.md)、[F_38](../features/F_38_physical-source-compatibility-and-release-invalidation.md) |
 
 ## 范围 / 边界
@@ -81,7 +81,6 @@
 
 - 请求入口通过 `workspace_context.set_current` 解析并校验工作空间一次；作用域内的 `current_workspace` 及同空间 `metadata_db_ref` 复用该结果，不在每次元库访问时重读登记表或校验所有空间。嵌套作用域退出后恢复外层结果，下一个作用域重新解析；显式 `resolve`、空间列表与配置写入后的读取仍即时校验。未知空间、重复元库和跨空间引用仍拒绝，源代际及快照有效性检查不缓存。空间列表汇总各空间的源摘要时，基于同一次解析得到的 `metadata_db_ref` 直接读取各空间登记表，不再对每个空间重新解析和校验全部元库引用。
 - `datasource/access.py`：`resolve_source(source_id)` 归属校验与连接解析；`read` 只读执行。
-- `service/v1/domains/workspaces.py`（`_notify`）：创建或切换工作空间的请求（`POST /v1/workspaces`、`POST /v1/workspaces/{workspace_id}:select`）带 `session_id` 时，在后台经 `knowledge/service/gateway_notify.py` 向本机 Gateway 的 `/internal/struct-change/notify` 发送 `workspace.changed`（`kind=workspace_change`，含工作空间 ID、动作和名称），Gateway 转成该会话连接上的 `chat.struct_change` 事件。请求带每实例内部令牌；Gateway 地址取 `GATEWAY_URL`，否则取 `WEB_PORT` / `JIUWENSWARM_WEB_PORT`，都没有时不发送。推送结果不影响接口响应。
 - 页面直连引擎（F05）：数据域接口由页面直接请求知识引擎，web 入口不转发。引擎地址默认是「与页面同一台主机、端口 30003」，构建变量 `VITE_DATASWARM_ENGINE_URL` 可覆盖。引擎默认允许所有页面来源跨域访问，需要限制时用环境变量 `DATASWARM_ENGINE_CORS_ORIGINS` 指定名单；监听地址默认是本机，环境变量 `DATASWARM_ENGINE_HOST` 可以改成其他地址。接口没有登录校验，引擎对外开放之前要先补上身份校验。
 - `semantic/source_changes.py`：删源/改址的源级事件、旧快照归档、指标/知识/术语/Verified SQL 失效及源状态写入同一元库事务。
 - `semantic/impact.py`：表列事件事务内传播旧物理影响。
